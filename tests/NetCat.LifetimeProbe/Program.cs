@@ -67,7 +67,7 @@ if(mode=="service-cancel")
     if(service.Running || service.ActiveStrategy.Length>0)throw new Exception("Zapret survives cancellation");
     File.WriteAllText(file,JsonSerializer.Serialize(new[]{id})); return;
 }
-var owner=new ProcessHost(); owner.Start(Environment.ProcessPath!,[mode=="exited-root"?"child-exit":"child",file]);
+var owner=new ProcessHost(new SelfTrust()); owner.Start(Environment.ProcessPath!,[mode=="exited-root"?"child-exit":"child",file]);
 while(!File.Exists(file+".command")) await Task.Delay(20);
 var command=File.ReadAllText(file+".command");
 if(command=="stop") await owner.StopAsync();
@@ -93,4 +93,14 @@ static async Task PublishAsync(string path,string contents,Func<Task>? whileWrit
         File.Move(temporary,path);
     }
     finally{if(File.Exists(temporary))File.Delete(temporary);}
+}
+
+sealed class SelfTrust : IExecutableTrustPolicy
+{
+    public IDisposable AcquireExecutable(string path)
+    {
+        if(Path.GetFullPath(path)!=Environment.ProcessPath)throw new InvalidDataException("Unexpected fixture executable");
+        return new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
+    }
+    public IDisposable AcquirePackage(string key,string folder)=>throw new NotSupportedException();
 }

@@ -11,7 +11,8 @@
     <Product>NetCat</Product>
     <Company>NetCat</Company>
     <Deterministic>true</Deterministic>
-    <CandidateName Condition="'$(CandidateName)' == ''">Candidate30</CandidateName>
+    <CandidateName Condition="'$(CandidateName)' == ''">Candidate31</CandidateName>
+    <RuntimeFrameworkVersion>8.0.31</RuntimeFrameworkVersion>
   </PropertyGroup>
   <ItemGroup>
     <AssemblyMetadata Include="NetCatCandidate">

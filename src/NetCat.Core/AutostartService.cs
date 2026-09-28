@@ -248,7 +248,7 @@ public sealed class WindowsStartupTasks(Action<string>? log = null, string? task
 
         var psi = new ProcessStartInfo
         {
-            FileName = "schtasks.exe",
+            FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "schtasks.exe"),
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardError = true,
@@ -269,6 +269,7 @@ public sealed class WindowsStartupTasks(Action<string>? log = null, string? task
         }
 
         log?.Invoke($"AUTOSTART schtasks command: schtasks.exe /Create /F /TN \"{taskName}\" /TR \"{innerTr}\" /SC ONLOGON {(highest ? "/RL HIGHEST" : "")}");
+        using var executableLease = WindowsExecutableTrust.Acquire(psi.FileName);
         using var proc = Process.Start(psi);
         if (proc == null) throw new IOException("Не удалось запустить schtasks.exe");
         var stderr = proc.StandardError.ReadToEnd();

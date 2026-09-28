@@ -185,7 +185,7 @@ public sealed class Candidate25Tests
     public async Task UpdateCheckRetryWorks()
     {
         int attempts = 0;
-        async Task<ModuleCheck> SimulatedCheckWithRetryAsync()
+        Task<ModuleCheck> SimulatedCheckWithRetryAsync()
         {
             for (int i = 0; i < 3; i++)
             {
@@ -197,9 +197,9 @@ public sealed class Candidate25Tests
                 }
                 // Second attempt: succeeds
                 var release = new ModuleRelease("zapret", "Flowseal/zapret-discord-youtube", "1.5.0", "zapret.zip", "https://example.com/zapret.zip", new string('f', 64));
-                return new ModuleCheck("zapret", "1.4.0", release, "", UpdateStatusKind.UpdateAvailable);
+                return Task.FromResult(new ModuleCheck("zapret", "1.4.0", release, "", UpdateStatusKind.UpdateAvailable));
             }
-            return new ModuleCheck("zapret", "1.4.0", null, "Failed after retries", UpdateStatusKind.NetworkError);
+            return Task.FromResult(new ModuleCheck("zapret", "1.4.0", null, "Failed after retries", UpdateStatusKind.NetworkError));
         }
 
         var result = await SimulatedCheckWithRetryAsync();

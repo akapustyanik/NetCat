@@ -10,10 +10,34 @@ public sealed class LifetimeTests
     private sealed class IsolatedZapret : ZapretService
     {
         private readonly string leaseName;
-        public IsolatedZapret(string bin, string runtime) : base(bin, runtime) => leaseName = "Local\\NetCat.Test.Zapret." + Path.GetFileName(bin);
+        public IsolatedZapret(string bin, string runtime) : base(bin, runtime,new FixtureTrust()) => leaseName = "Local\\NetCat.Test.Zapret." + Path.GetFileName(bin);
         protected override void CheckOtherInstances() { }
         protected override string LeaseName => leaseName;
         public override Task WaitForZapretReadyAsync(TimeSpan timeout, CancellationToken ct) => Task.CompletedTask;
+    }
+    private sealed class FixtureTrust : IExecutableTrustPolicy
+    {
+        public IDisposable AcquireExecutable(string path)
+        {
+            var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
+            try
+            {
+                Assert.Equal(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(Probe)),System.Security.Cryptography.SHA256.HashData(stream));
+                return stream;
+            }
+            catch{stream.Dispose();throw;}
+        }
+        public IDisposable AcquirePackage(string key,string folder)
+        {
+            Assert.Equal("zapret",key);
+            Assert.Equal("\"%BIN%winws.exe\" --filter-tcp=443 --dpi-desync=fake",File.ReadAllText(Path.Combine(folder,"general.bat")));
+            foreach(var file in Directory.GetFiles(Path.Combine(folder,"bin")))
+            {
+                var original=Path.GetFileName(file)=="winws.exe"?Probe:Path.Combine(Path.GetDirectoryName(Probe)!,Path.GetFileName(file));
+                Assert.Equal(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(original)),System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(file)));
+            }
+            return AcquireExecutable(Path.Combine(folder,"bin","winws.exe"));
+        }
     }
     private static string Probe => Path.Combine(RoutingTests.FindRoot(),"tests","NetCat.LifetimeProbe","bin",new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name,"net8.0-windows","NetCat.LifetimeProbe.exe");
     private static bool Alive(int id) {try {using var process=Process.GetProcessById(id);return !process.HasExited;}catch(ArgumentException){return false;}}
@@ -21,7 +45,7 @@ public sealed class LifetimeTests
     public async Task ReadinessFileIsInvisibleUntilWriterCloses()
     {
         var file=RoutingTests.TestArtifacts("publication-"+Guid.NewGuid().ToString("N")+".json");
-        using var host=new ProcessHost();host.Start(Probe,["publication-race",file]);
+        using var host=new ProcessHost(new FixtureTrust());host.Start(Probe,["publication-race",file]);
         using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(10));
         while(!File.Exists(file+".writing"))await Task.Delay(10,deadline.Token);
         Assert.False(File.Exists(file)); // The fixture deliberately holds its writer open.
@@ -34,7 +58,7 @@ public sealed class LifetimeTests
     {
         var file=RoutingTests.TestArtifacts("one-shot-"+Guid.NewGuid().ToString("N")+".json");
         using var ct=new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        var result=await ProcessHost.RunAsync(Probe,["child-exit",file],ct.Token);
+        var result=await ProcessHost.RunAsync(Probe,["child-exit",file],ct.Token,trustPolicy:new FixtureTrust());
         Assert.Equal(0,result.Code);
         foreach(var id in JsonSerializer.Deserialize<int[]>(File.ReadAllText(file))!) Assert.False(Alive(id));
     }
@@ -61,7 +85,7 @@ public sealed class LifetimeTests
     {
         var report=RoutingTests.TestArtifacts("zapret-dry-run-"+Guid.NewGuid().ToString("N")+".txt");
         using var ct=new CancellationTokenSource(TimeSpan.FromSeconds(45));
-        var result=await ProcessHost.RunAsync(Probe,["dry-run",report,Path.Combine(RoutingTests.FindRoot(),"bin")],ct.Token);
+        var result=await ProcessHost.RunAsync(Probe,["dry-run",report,Path.Combine(RoutingTests.FindRoot(),"bin")],ct.Token,trustPolicy:new FixtureTrust());
         Assert.True(result.Code==0,result.Output);Assert.Equal(Directory.GetFiles(Path.Combine(RoutingTests.FindRoot(),"bin","zapret"),"general*.bat").Length*3,int.Parse(File.ReadAllText(report)));
     }
     [Theory][InlineData("cancel")][InlineData("stop")][InlineData("dispose")]

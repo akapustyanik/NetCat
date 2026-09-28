@@ -1,11 +1,16 @@
 using NetCat.Core;
 namespace NetCat.Engine;
+public sealed class SubscriptionSecurityApprovalRequiredException(int count) : IOException($"Подписка отключает проверку TLS-сертификатов в {count} профилях. Обновление не применено; требуется явное подтверждение в настройках подписки.");
 public static class SubscriptionMerge
 {
-    public static AppSettings Prepare(AppSettings current, Guid subscriptionId, IEnumerable<Profile> profiles)
+    public static AppSettings Prepare(AppSettings current, Guid subscriptionId, IEnumerable<Profile> profiles, bool approveSecurityChanges = false)
     {
+        var proposed = profiles.ToArray();
+        int insecureChanges = proposed.Count(p => ProfileSecurity.CertificateValidationDisabled(p) &&
+            !current.Profiles.Any(old => old.SubscriptionId == subscriptionId && ProfileIdentity.Key(old) == ProfileIdentity.Key(p) && ProfileSecurity.CertificateValidationDisabled(old)));
+        if (insecureChanges > 0 && !approveSecurityChanges) throw new SubscriptionSecurityApprovalRequiredException(insecureChanges);
         var next=JsonSettings.Clone(current); var seen=new HashSet<string>();
-        foreach(var profile in profiles)
+        foreach(var profile in proposed)
         {
             var incoming=JsonSettings.Clone(profile); var key=ProfileIdentity.Key(incoming);
             if(!seen.Add(key)) continue;

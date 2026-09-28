@@ -62,6 +62,7 @@ public sealed class Profile : System.ComponentModel.INotifyPropertyChanged
     }
     public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
     [JsonIgnore] public bool IsOpenVpn => Protocol.Equals("openvpn", StringComparison.OrdinalIgnoreCase);
+    [JsonIgnore] public string SecurityWarning => ProfileSecurity.Warning(this);
     public override string ToString() => $"{Name} · {Protocol}";
 }
 public sealed class RoutingRule
@@ -81,6 +82,7 @@ public sealed class Subscription
     public string Url { get; set; } = "";
     public DateTimeOffset? UpdatedAt { get; set; }
     public int UpdateHours { get; set; } = 24;
+    public bool AllowInsecureTransport { get; set; }
     public override string ToString() => Name;
 }
 public sealed class AppSettings : System.ComponentModel.INotifyPropertyChanged

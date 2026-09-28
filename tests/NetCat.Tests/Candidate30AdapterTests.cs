@@ -36,12 +36,18 @@ public sealed class Candidate30AdapterTests : IDisposable
         {
             var thread = new Thread(() =>
             {
-                if (Application.Current == null)
+                try
                 {
-                    _ = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+                    if (Application.Current == null)
+                    {
+                        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+                        app.Resources.MergedDictionaries.Add(new ResourceDictionary
+                        { Source = new Uri("pack://application:,,,/NetCat;component/Theme.xaml", UriKind.Absolute) });
+                    }
+                    DispatcherTcs.SetResult(System.Windows.Threading.Dispatcher.CurrentDispatcher);
+                    System.Windows.Threading.Dispatcher.Run();
                 }
-                DispatcherTcs.SetResult(System.Windows.Threading.Dispatcher.CurrentDispatcher);
-                System.Windows.Threading.Dispatcher.Run();
+                catch (Exception error) { DispatcherTcs.TrySetException(error); }
             });
             thread.SetApartmentState(ApartmentState.STA);
             thread.IsBackground = true;
@@ -61,6 +67,16 @@ public sealed class Candidate30AdapterTests : IDisposable
         {
             await action();
         }).Task.Unwrap().GetAwaiter().GetResult();
+    }
+
+    [Fact]
+    public void Candidate31StaFixtureLoadsThemeBeforeAnyWindowTest()
+    {
+        RunOnStaAsync(() =>
+        {
+            Assert.IsType<Style>(Application.Current.FindResource("Heading"));
+            return Task.CompletedTask;
+        });
     }
 
     [Fact]

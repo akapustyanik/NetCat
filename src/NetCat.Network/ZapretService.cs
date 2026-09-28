@@ -47,7 +47,8 @@ public class ZapretService : IDisposable, IZapretRuntime
 {
     private readonly string bin;
     private readonly string runtime;
-    private readonly ProcessHost process = new();
+    private readonly ProcessHost process;
+    private readonly IExecutableTrustPolicy? trustPolicy;
     private readonly string ownerInstanceId = Guid.NewGuid().ToString("N");
     private readonly SemaphoreSlim gate = new(1);
     private CancellationTokenSource? testCancellation;
@@ -64,8 +65,10 @@ public class ZapretService : IDisposable, IZapretRuntime
     public Func<TimeSpan, CancellationToken, Task>? WaitForZapretReadyOverride { get; set; }
     protected virtual string LeaseName => "Local\\NetCat.Zapret.Owner";
 
-    public ZapretService(string bin, string runtime)
+    public ZapretService(string bin, string runtime,IExecutableTrustPolicy? trustPolicy=null)
     {
+        this.trustPolicy=trustPolicy;
+        process=new ProcessHost(trustPolicy);
         this.bin = bin;
         this.runtime = runtime;
         process.Exited += (pid, code) =>
@@ -325,6 +328,7 @@ public class ZapretService : IDisposable, IZapretRuntime
         if (!logsAttached) { process.Line += line => Log?.Invoke("winws: " + ProcessHost.Redact(line)); logsAttached = true; }
         if (!s.YouTube.Equals(ServiceRoute.Zapret) && !s.Discord.Equals(ServiceRoute.Zapret)) { await process.StopAsync(); ReleaseLease(); ActiveStrategy = ActiveScenario = ""; return; }
         var root = Path.Combine(bin, "zapret");
+        using var trustedStrategy = trustPolicy?.AcquirePackage("zapret",root) ?? ReviewedRuntimeTrust.Acquire("zapret", root);
         if (!Path.GetFullPath(file).StartsWith(Path.GetFullPath(root) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("Стратегия должна находиться в комплекте Flowseal.");
         Directory.CreateDirectory(runtime); var hosts = Path.Combine(runtime, "zapret-hosts.txt");
         await File.WriteAllLinesAsync(hosts, (s.YouTube == ServiceRoute.Zapret ? ServiceDomains.YouTube : []).Concat(s.Discord == ServiceRoute.Zapret ? ServiceDomains.Discord : []), ct);

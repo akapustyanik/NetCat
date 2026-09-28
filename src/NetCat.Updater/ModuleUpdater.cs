@@ -27,7 +27,7 @@ public sealed record ModuleCheck(string Key, string Installed, ModuleRelease? Re
     public bool Available => Release != null && ModuleUpdater.IsNewer(Release.Version, Installed);
     public string Latest => Release?.Version ?? "—";
     public string UpstreamLatest => !string.IsNullOrEmpty(Release?.UpstreamVersion) ? Release.UpstreamVersion : Latest;
-    public bool AutoUpdateSupported => Release != null && !string.IsNullOrEmpty(Release.Url) && !string.IsNullOrEmpty(Release.Asset) && (!ModuleIntegrity.IsPinned(Key) || ModuleUpdater.HasComponentAuthorization(Release)) && Key != "openvpn" && Key != "wintun";
+    public bool AutoUpdateSupported => Release != null && !string.IsNullOrEmpty(Release.Url) && !string.IsNullOrEmpty(Release.Asset) && (!ModuleIntegrity.IsPinned(Key) || ModuleUpdater.HasComponentAuthorization(Release)) && !ReviewedRuntimeTrust.RequiresReviewedPackage(Key) && Key != "openvpn" && Key != "wintun";
     public string Status => GetStatusText();
     public string UpdateBlockedReason=>Key is "sing-box" or "xray" && Release!=null&&!ModuleUpdater.HasComponentAuthorization(Release)
         ? "издатель ещё не выпустил подписанный совместимый пакет EXE и DLL" : "требуется отдельная сборка NetCat";
@@ -248,6 +248,7 @@ public sealed partial class ModuleUpdater(string bin, Func<int>? proxyPort = nul
     {
         ct.ThrowIfCancellationRequested();
         if (settings.PinnedModules.Contains(release.Key)) throw new InvalidOperationException("Версия модуля закреплена.");
+        if (ReviewedRuntimeTrust.RequiresReviewedPackage(release.Key)) throw new InvalidOperationException("Компонент требует проверенный пакет NetCat. Upstream digest не разрешает запуск нового привилегированного runtime.");
         if(release.Key is "sing-box" or "xray") { await PrepareSignedComponentAsync(release,settings,ct); if(!prepareOnly)await InstallPreparedAsync(release,settings,ct);return; }
         var source = Sources[release.Key];
         if (release.Key == "tg-ws-proxy") { await InstallTelegramAsync(release,ct,prepareOnly); return; }
@@ -405,6 +406,8 @@ public sealed partial class ModuleUpdater(string bin, Func<int>? proxyPort = nul
     }
     public async Task InstallPreparedAsync(ModuleRelease release,AppSettings settings,CancellationToken ct,Func<CancellationToken,Task>? postInstallHealth=null,Func<Task>? beforeRollback=null)
     {
+        ct.ThrowIfCancellationRequested();
+        if(ReviewedRuntimeTrust.RequiresReviewedPackage(release.Key))throw new InvalidOperationException("Установка этого runtime разрешена только в проверенном пакете NetCat.");
         if(settings.PinnedModules.Contains(release.Key)) throw new InvalidOperationException("Версия модуля закреплена.");
         var folder=PreparedFolder(release.Key);
         var prepared=System.Text.Json.JsonSerializer.Deserialize<PreparedModule>(await File.ReadAllTextAsync(Path.Combine(folder,"prepared.json"),ct),JsonSettings.Options) ?? throw new InvalidDataException("Нет подготовленного обновления.");

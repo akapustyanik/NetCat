@@ -975,17 +975,17 @@ public sealed class Beta1Tests : IDisposable
             timeout: TimeSpan.FromSeconds(5),
             ct: CancellationToken.None,
             pollInterval: TimeSpan.FromMilliseconds(50),
-            inspectOverride: async ct =>
+            inspectOverride: ct =>
             {
                 readAttempts++;
                 bool settled = readAttempts >= 2;
-                return new RouterHealth(
+                return Task.FromResult(new RouterHealth(
                     CoreProcessHealthy: true,
                     TunInterfacePresent: settled,
                     TunRoutesPresent: settled,
                     LocalDataPathHealthy: true,
                     TunIndex: settled ? 15 : 0
-                );
+                ));
             });
 
         Assert.False(health.StructuralFailure);

@@ -50,11 +50,21 @@ public partial class App : Application
             {
                 var pending=NetCat.Updater.DurableUpdate.Read(AppContext.BaseDirectory);
                 bool restoredExecutable=pending?.Phase==NetCat.Updater.UpdatePhase.Applying && pending.Operations.Any(o=>o.Target=="NetCat.exe");
+                byte[]? restoredHash=null;
+                if(restoredExecutable)
+                {
+                    var backup=NetCat.Updater.PortableUpdate.SafePath(AppContext.BaseDirectory,"metadata/rollback/"+pending!.UpdateId+"/NetCat.exe");
+                    using var verified=NetCat.Updater.PublisherTrust.AcquireRestart(Environment.ProcessPath!,backup);
+                    using var file=File.OpenRead(backup);restoredHash=System.Security.Cryptography.SHA256.HashData(file);
+                }
                 NetCat.Updater.DurableUpdate.Recover(AppContext.BaseDirectory);
                 if(restoredExecutable)
                 {
+                    var executable=Path.Combine(AppContext.BaseDirectory,"NetCat.exe");
+                    using var verified=new FileStream(executable,FileMode.Open,FileAccess.Read,FileShare.Read);
+                    if(!System.Security.Cryptography.SHA256.HashData(verified).AsSpan().SequenceEqual(restoredHash))throw new InvalidDataException("Восстановленный EXE изменён; перезапуск заблокирован.");
                     networkOwner?.Dispose();networkOwner=null;mutex?.Dispose();mutex=null;
-                    using var restarted=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Path.Combine(AppContext.BaseDirectory,"NetCat.exe")){UseShellExecute=false});
+                    using var restarted=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(executable){UseShellExecute=false});
                     Shutdown();return;
                 }
                 NetCat.Updater.UpdateCleanup.RetainRecent(diagnostic:startupMessages.Add);

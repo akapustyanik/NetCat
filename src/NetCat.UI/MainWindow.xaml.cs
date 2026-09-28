@@ -73,7 +73,7 @@ public partial class MainWindow : Window
                 if (new FileInfo(f).Length > 8 * 1024 * 1024) throw new InvalidDataException("Конфигурация слишком большая.");
                 if (f.EndsWith(".ovpn", StringComparison.OrdinalIgnoreCase)) { profiles.Add(OpenVpnBundle.Read(f).ToProfile(System.IO.Path.GetFileNameWithoutExtension(f))); continue; }
                 var raw = await File.ReadAllTextAsync(f);
-                var result = ProfileImporter.Parse(raw, System.IO.Path.GetFileNameWithoutExtension(f)); profiles.AddRange(result.Profiles); errors.AddRange(result.Errors);
+                var result = ProfileImporter.ParseForImport(raw, System.IO.Path.GetFileNameWithoutExtension(f)); profiles.AddRange(result.Profiles); errors.AddRange(result.Errors);
             }
             if (profiles.Count == 0) throw new InvalidDataException(string.Join(Environment.NewLine, errors));
             if (PreviewImport(profiles, errors)) await VM.ImportProfilesAsync(profiles);
@@ -85,6 +85,7 @@ public partial class MainWindow : Window
         var name = dialog.Text("Название группы / подписки", "Моя подписка");
         var text = dialog.Text("URL подписки, ссылки или sing-box JSON", "", true);
         var subscribe = dialog.Check("Сохранить URL как обновляемую подписку", true);
+        var insecure = dialog.Check("Дополнительно: разрешить HTTP и локальную сеть для этой подписки (небезопасно)", false);
         var file = new Button { Content = "Выбрать файлы (.ovpn, .json, .txt)", HorizontalAlignment = HorizontalAlignment.Left }; dialog.Insert(file);
         file.Click += (_, _) => { dialog.Close(); ImportFiles(); };
         dialog.Note("После чтения откроется список найденных профилей. Адрес подписки хранится зашифрованно для текущего пользователя Windows.");
@@ -94,10 +95,10 @@ public partial class MainWindow : Window
             var raw = text.Text.Trim(); Subscription? subscription = null;
             if (Uri.TryCreate(raw, UriKind.Absolute, out var url) && url.Scheme is "http" or "https")
             {
-                var source = raw; raw = await ReadSubscriptionAsync(source, CancellationToken.None);
-                if (subscribe.IsChecked == true) subscription = new Subscription { Name = name.Text, Url = source, UpdatedAt = DateTimeOffset.Now };
+                var source = raw; raw = await ReadSubscriptionAsync(source, CancellationToken.None, insecure.IsChecked == true);
+                if (subscribe.IsChecked == true) subscription = new Subscription { Name = name.Text, Url = source, AllowInsecureTransport = insecure.IsChecked == true, UpdatedAt = DateTimeOffset.Now };
             }
-            var result = ProfileImporter.Parse(raw, name.Text);
+            var result = ProfileImporter.ParseForImport(raw, name.Text);
             if (result.Profiles.Count == 0) throw new InvalidDataException(string.Join(Environment.NewLine, result.Errors.DefaultIfEmpty("Профили не найдены.")));
             if (!PreviewImport(result.Profiles, result.Errors, dialog)) return false;
             if (subscription != null) foreach (var p in result.Profiles) p.SubscriptionId = subscription.Id;
@@ -108,21 +109,14 @@ public partial class MainWindow : Window
     private bool PreviewImport(List<Profile> profiles, List<string> errors, Window? owner = null)
     {
         var dialog = new EditorDialog(owner ?? this, "Предпросмотр импорта"); dialog.Note($"Найдено профилей: {profiles.Count}. Ошибок: {errors.Count}.");
-        var choices = profiles.Select(p => (p, box: dialog.Check(p.ToString(), true))).ToArray();
+        var choices = profiles.Select(p => (p, box: dialog.Check(p.ToString() + (p.SecurityWarning.Length > 0 ? " — " + p.SecurityWarning : ""), true))).ToArray();
         foreach (var e in errors.Take(15)) dialog.Note(e);
         dialog.Accept.Content = "Импортировать выбранные";
         dialog.OnAccept = () => { profiles.RemoveAll(p => choices.First(c => c.p == p).box.IsChecked != true); if (profiles.Count == 0) throw new InvalidOperationException("Выберите хотя бы один профиль."); return Task.FromResult(true); };
         return dialog.ShowDialog() == true;
     }
-    private static async Task<string> ReadSubscriptionAsync(string url, CancellationToken ct)
-    {
-        using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(25) }; client.DefaultRequestHeaders.UserAgent.ParseAdd("NetCat/0.5.0");
-        using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct); response.EnsureSuccessStatusCode();
-        if (response.Content.Headers.ContentLength > 8 * 1024 * 1024) throw new InvalidDataException("Подписка больше 8 МБ.");
-        await using var stream = await response.Content.ReadAsStreamAsync(ct); using var buffer = new MemoryStream(); var chunk = new byte[16384]; int read;
-        while ((read = await stream.ReadAsync(chunk, ct)) > 0) { if (buffer.Length + read > 8 * 1024 * 1024) throw new InvalidDataException("Подписка больше 8 МБ."); buffer.Write(chunk, 0, read); }
-        return Encoding.UTF8.GetString(buffer.ToArray());
-    }
+    private static Task<string> ReadSubscriptionAsync(string url, CancellationToken ct, bool allowInsecureTransport = false) =>
+        new SubscriptionClient().ReadAsync(url, allowInsecureTransport, ct);
     private void EditProfile_Click(object sender, RoutedEventArgs e)
     {
         if (VM.SelectedProfile is not { } original) { VM.Status = "Выберите профиль."; return; }
@@ -173,18 +167,25 @@ public partial class MainWindow : Window
     {
         if (VM.State.Subscriptions.Count == 0) { VM.Status = "Сначала импортируйте URL подписки."; return; }
         var d = new EditorDialog(this, "Подписки"); var choice = d.Choice("Подписка", VM.State.Subscriptions, VM.State.Subscriptions[0]); var interval = d.Text("Интервал обновления, часов (0 — вручную)", VM.State.Subscriptions[0].UpdateHours.ToString());
-        choice.SelectionChanged += (_, _) => interval.Text = ((Subscription)choice.SelectedItem).UpdateHours.ToString();
+        var insecure = d.Check("Дополнительно: разрешить HTTP и локальную сеть (небезопасно)", VM.State.Subscriptions[0].AllowInsecureTransport);
+        choice.SelectionChanged += (_, _) => { var selected=(Subscription)choice.SelectedItem; interval.Text=selected.UpdateHours.ToString(); insecure.IsChecked=selected.AllowInsecureTransport; };
         var update = new Button { Content = "Обновить выбранную сейчас" }; d.Insert(update);
-        update.Click += async (_, _) => { if(VM.Busy) { d.Error.Text="Дождитесь текущей операции."; return; } try { VM.Busy=true; update.IsEnabled = false; await RefreshSubscriptionAsync((Subscription)choice.SelectedItem, CancellationToken.None); d.Error.Text = "Подписка обновлена."; } catch (Exception ex) { d.Error.Text = ProcessHost.Redact(ex.Message); } finally { VM.Busy=false; update.IsEnabled = true; } };
-        d.Note("URL не показывается. Локальные имена и участие в автосмене сохраняются при совпадении сервера, транспорта и учётных данных. Рабочий профиль не удаляется автоматически.");
-        d.OnAccept = async () => { var id=((Subscription)choice.SelectedItem).Id;var hours=int.Parse(interval.Text); await VM.UpdateSettingsAsync(next=>next.Subscriptions.Single(p=>p.Id==id).UpdateHours=hours); return true; }; d.ShowDialog();
+        update.Click += async (_, _) => { if(VM.Busy) { d.Error.Text="Дождитесь текущей операции."; return; } try { VM.Busy=true; update.IsEnabled = false; await RefreshSubscriptionAsync((Subscription)choice.SelectedItem, CancellationToken.None, interactive:true); d.Error.Text = "Подписка обновлена."; } catch (Exception ex) { d.Error.Text = ProcessHost.Redact(ex.Message); } finally { VM.Busy=false; update.IsEnabled = true; } };
+        d.Note("Изменения небезопасного режима сначала сохраните кнопкой принятия, затем откройте подписки и обновите. URL не показывается. Локальные имена и участие в автосмене сохраняются при совпадении сервера, транспорта и учётных данных. Рабочий профиль не удаляется автоматически.");
+        d.OnAccept = async () => { var id=((Subscription)choice.SelectedItem).Id;var hours=int.Parse(interval.Text); await VM.UpdateSettingsAsync(next=>{var selected=next.Subscriptions.Single(p=>p.Id==id);selected.UpdateHours=hours;selected.AllowInsecureTransport=insecure.IsChecked==true;}); return true; }; d.ShowDialog();
     }
-    private async Task RefreshSubscriptionAsync(Subscription sub, CancellationToken ct)
+    private async Task RefreshSubscriptionAsync(Subscription sub, CancellationToken ct, bool interactive=false)
     {
         var revision=VM.SettingsRevision;
-        var result=ProfileImporter.Parse(await ReadSubscriptionAsync(sub.Url,ct),sub.Name);
+        var result=ProfileImporter.ParseForImport(await ReadSubscriptionAsync(sub.Url,ct,sub.AllowInsecureTransport),sub.Name);
         if(result.Profiles.Count==0 || result.Errors.Count>0) throw new InvalidDataException("Подписка содержит ошибки; прежние профили сохранены.");
-        await VM.UpdateSubscriptionAsync(sub.Id,result.Profiles,revision,ct);
+        try { await VM.UpdateSubscriptionAsync(sub.Id,result.Profiles,revision,ct); }
+        catch (SubscriptionSecurityApprovalRequiredException) when (interactive)
+        {
+            var names=string.Join(Environment.NewLine,result.Profiles.Where(ProfileSecurity.CertificateValidationDisabled).Select(p=>p.Name+": проверка TLS-сертификата отключена"));
+            if(MessageBox.Show(this,names+Environment.NewLine+"Применить именно эти небезопасные изменения?", "Изменение безопасности подписки",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes) throw;
+            await VM.UpdateSubscriptionAsync(sub.Id,result.Profiles,revision,ct,approveSecurityChanges:true);
+        }
         VM.WriteLog("Обновлена подписка: "+sub.Name);
     }
     private void AddRule_Click(object sender,RoutedEventArgs e) => EditRule(null);
@@ -327,11 +328,26 @@ public partial class MainWindow : Window
     private async void StartTelegram_Click(object sender, RoutedEventArgs e) => await VM.RunAsync(ct=>VM.SetTelegramEnabledAsync(!telegram.Running,ct));
     private async void StopTelegram_Click(object sender, RoutedEventArgs e) => await VM.RunAsync(ct=>VM.SetTelegramEnabledAsync(false,ct));
     private void TelegramLink_Click(object sender, RoutedEventArgs e) { if(telegram.Running) { Clipboard.SetText(telegram.Link); VM.Status="Ссылка подключения скопирована. Откройте её в Telegram."; } }
-    private void OpenTelegram_Click(object sender, RoutedEventArgs e) { if(telegram.Running) Process.Start(new ProcessStartInfo(telegram.Link) { UseShellExecute=true }); }
+    private void OpenTelegram_Click(object sender, RoutedEventArgs e) { if(telegram.Running) OpenExternal(telegram.Link); }
     private void ModulesPage_Click(object sender,RoutedEventArgs e) => Pages.SelectedIndex=4;
     private void RoutingPage_Click(object sender,RoutedEventArgs e) => Pages.SelectedIndex=2;
     private void ZapretPage_Click(object sender,RoutedEventArgs e) => Pages.SelectedIndex=3;
-    private void OpenModules_Click(object sender, RoutedEventArgs e) => Process.Start(new ProcessStartInfo(VM.Bin) { UseShellExecute = true });
+    private void OpenModules_Click(object sender, RoutedEventArgs e) => OpenExternal(VM.Bin);
+    private void OpenExternal(string target)
+    {
+        try
+        {
+            if(WindowsExecutableTrust.IsElevated)
+            {
+                Clipboard.SetText(target);
+                VM.Status="Путь или ссылка скопированы. Откройте их в обычном приложении: запуск пользовательских программ с правами администратора заблокирован.";
+                return;
+            }
+            WindowsExecutableTrust.RequireShellAssociationAllowed(WindowsExecutableTrust.IsElevated);
+            using var opened=Process.Start(new ProcessStartInfo(target){UseShellExecute=true});
+        }
+        catch(Exception ex){VM.Status="Не удалось открыть: "+ProcessHost.Redact(ex.Message);}
+    }
     private void BaseColor_Click(object sender, RoutedEventArgs e) => PickColor(true);
     private void AccentColor_Click(object sender, RoutedEventArgs e) => PickColor(false);
     private void PickColor(bool primary)
@@ -385,7 +401,7 @@ public partial class MainWindow : Window
         {
             var file = System.IO.Path.Combine(VM.Store.Root, "diagnostic.log");
             if (!File.Exists(file)) File.WriteAllText(file, "");
-            Process.Start(new ProcessStartInfo(file) { UseShellExecute = true });
+            OpenExternal(file);
         }
         catch (Exception ex) { VM.WriteLog("Открытие журнала: " + ex.Message); }
     }
@@ -394,7 +410,7 @@ public partial class MainWindow : Window
         try
         {
             Directory.CreateDirectory(VM.Store.Root);
-            Process.Start(new ProcessStartInfo("explorer.exe", VM.Store.Root) { UseShellExecute = true });
+            OpenExternal(VM.Store.Root);
         }
         catch (Exception ex) { VM.WriteLog("Открытие папки журнала: " + ex.Message); }
     }

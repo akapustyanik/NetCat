@@ -33,3 +33,6 @@ runtime/
 *.dpapi
 *.p12
 *.seed
+*.zip
+__pycache__/
+prompt*.txt

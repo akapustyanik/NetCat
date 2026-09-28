@@ -124,7 +124,9 @@ public static class PortableUpdate
         }
         catch(Exception e) { await File.WriteAllTextAsync(Path.Combine(meta,"last-update.txt"),"Обновление отменено: "+e.Message); throw; }
         finally { updateLock.Dispose(); }
-        var restart=new ProcessStartInfo(Path.Combine(job.Root,"NetCat.exe")) { UseShellExecute=!job.Smoke,CreateNoWindow=job.Smoke,WindowStyle=job.Smoke?ProcessWindowStyle.Hidden:ProcessWindowStyle.Normal };
+        var restartPath=Path.Combine(job.Root,"NetCat.exe");
+        using var restartLease=PublisherTrust.AcquireRestart(Environment.ProcessPath!,restartPath);
+        var restart=new ProcessStartInfo(restartPath) { UseShellExecute=false,CreateNoWindow=job.Smoke,WindowStyle=job.Smoke?ProcessWindowStyle.Hidden:ProcessWindowStyle.Normal };
         if(job.Smoke)restart.ArgumentList.Add("--smoke");
         using var restarted=Process.Start(restart);
         if(job.Smoke && restarted!=null) { await restarted.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(40));if(restarted.ExitCode!=0)throw new IOException("Обновлённый EXE не прошёл smoke-проверку."); }

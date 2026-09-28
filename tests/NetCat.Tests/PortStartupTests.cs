@@ -60,7 +60,12 @@ public sealed class PortStartupTests
     {
         using var occupied=new TcpListener(IPAddress.Loopback,0);occupied.Start();var port=((IPEndPoint)occupied.LocalEndpoint).Port;int allocations=0;
         var root=Path.Combine(Path.GetTempPath(),"NetCat-ManagementPort-"+Guid.NewGuid());
-        using var service=new OpenVpnService("unused-no-driver-or-executable",root){AllocateManagementPort=()=>{allocations++;return port;}};
+        using var service=new OpenVpnService("unused-no-driver-or-executable",root)
+        {
+            AllocateManagementPort=()=>{allocations++;return port;},
+            StartProcessOverride=_=>throw new InvalidOperationException("Collision must prevent executable launch"),
+            CreateAdapterOverride=()=>throw new InvalidOperationException("Collision must prevent adapter creation")
+        };
         await Assert.ThrowsAsync<PortCollisionException>(()=>service.StartAsync(new Profile{Protocol="openvpn",OpenVpnConfig="client\ndev tun\nremote 192.0.2.1 1194\n"},"",CancellationToken.None));
         Assert.Equal(3,allocations);Assert.False(service.Running);Assert.Null(service.ActiveProfileId);Assert.Null(service.Link);
         Assert.False(File.Exists(Path.Combine(root,"management.pass")));Directory.Delete(root,true);

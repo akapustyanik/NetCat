@@ -7,6 +7,16 @@ namespace NetCat.Engine;
 public sealed record ImportResult(List<Profile> Profiles, List<string> Errors);
 public static partial class ProfileImporter
 {
+    public static ImportResult ParseForImport(string input, string name = "Импорт")
+    {
+        var result = Parse(input, name);
+        foreach (var profile in result.Profiles.Where(p => p.IsOpenVpn).ToArray())
+        {
+            try { OpenVpnConfiguration.ValidateNewImport(profile.OpenVpnConfig); }
+            catch (InvalidDataException ex) { result.Profiles.Remove(profile); result.Errors.Add(ex.Message); }
+        }
+        return result;
+    }
     public static ImportResult Parse(string input, string name = "Импорт")
     {
         var result = new ImportResult([], []);
@@ -144,6 +154,12 @@ public static partial class ProfileImporter
 }
 public static class OpenVpnConfiguration
 {
+    public static void ValidateNewImport(string raw)
+    {
+        Validate(raw);
+        if (!ProfileSecurity.HasOpenVpnServerAuthentication(raw))
+            throw new InvalidDataException("Новый профиль OpenVPN должен проверять сервер: remote-cert-tls server, verify-x509-name или peer-fingerprint. Исправьте профиль у его поставщика и импортируйте снова.");
+    }
     public static string? MigrationDiagnostic(Profile profile)
     {
         if (!profile.IsOpenVpn) return null;

@@ -32,8 +32,14 @@ public static class ModuleIntegrity
     }
     public static IDisposable? AcquireForExecutable(string executable)
     {
+        if(!Path.IsPathFullyQualified(executable) || !Path.GetExtension(executable).Equals(".exe",StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Требуется абсолютный путь к доверенному EXE.");
         var module=Path.GetFileNameWithoutExtension(executable).ToLowerInvariant();
-        if (!IsPinned(module)) return null;
+        var folder=Path.GetDirectoryName(Path.GetFullPath(executable))!;
+        if(module=="winws")return ReviewedRuntimeTrust.Acquire("zapret",Path.GetDirectoryName(folder)!);
+        if(module is "netcat.telegram" or "python" or "pythonw")return ReviewedRuntimeTrust.AcquireTelegram(folder);
+        if(module=="openssl" && Path.GetFileName(folder).Equals("openvpn",StringComparison.OrdinalIgnoreCase))return Acquire("openvpn",folder);
+        if (!IsPinned(module)) return NetCat.Core.WindowsExecutableTrust.Acquire(executable);
         return Acquire(module,Path.GetDirectoryName(Path.GetFullPath(executable))!);
     }
     public static IDisposable Acquire(string module,string folder)

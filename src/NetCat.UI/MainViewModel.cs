@@ -889,9 +889,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IDesiredRunti
         }
         finally { settingsGate.Release(); }
     }
-    public Task UpdateSubscriptionAsync(Guid id,List<Profile> profiles,long expectedRevision,CancellationToken ct) => UpdateSettingsAsync(next=>
+    public Task UpdateSubscriptionAsync(Guid id,List<Profile> profiles,long expectedRevision,CancellationToken ct,bool approveSecurityChanges=false) => UpdateSettingsAsync(next=>
     {
-        next.CopyFrom(SubscriptionMerge.Prepare(next,id,profiles));
+        next.CopyFrom(SubscriptionMerge.Prepare(next,id,profiles,approveSecurityChanges));
     },ct:ct,expectedRevision:expectedRevision);
     public async Task CommitFailoverAsync(Guid expectedActiveId,Guid winnerId,long expectedSessionRevision,CancellationToken ct)
     {
@@ -934,8 +934,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IDesiredRunti
     },ct:ct);
     public Task ImportProfilesAsync(IEnumerable<Profile> profiles,Subscription? subscription=null) => UpdateSettingsAsync(next=>
     {
+        var incoming=profiles.Select(JsonSettings.Clone).ToArray();
+        foreach(var profile in incoming.Where(p=>p.IsOpenVpn)) OpenVpnConfiguration.ValidateNewImport(profile.OpenVpnConfig);
         if(subscription!=null) next.Subscriptions.Add(JsonSettings.Clone(subscription));
-        next.Profiles.AddRange(profiles.Select(JsonSettings.Clone));SettingsValidation.RepairSelections(next);
+        next.Profiles.AddRange(incoming);SettingsValidation.RepairSelections(next);
     });
     public async Task ApplyZapretAsync(bool enabled, string? file, CancellationToken ct)
     {

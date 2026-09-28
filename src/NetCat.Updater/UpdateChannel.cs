@@ -24,7 +24,8 @@ public static class UpdateChannel
         if(job.Root!=AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar) && Path.GetFullPath(job.Root).TrimEnd(Path.DirectorySeparatorChar)!=Path.GetFullPath(AppContext.BaseDirectory).TrimEnd(Path.DirectorySeparatorChar)) throw new InvalidDataException("Задание относится к другой копии NetCat.");
         if(job.Stage!=stage || job.ParentId!=Environment.ProcessId || job.ParentStart!=Process.GetCurrentProcess().StartTime.ToUniversalTime().Ticks) throw new InvalidDataException("Задание устарело.");
         var helper=Path.Combine(stage,"NetCat.Update.exe");
-        UpdateAuthentication.HelperHash(Hash(Environment.ProcessPath!),Hash(helper));
+        using var helperLease=new FileStream(helper,FileMode.Open,FileAccess.Read,FileShare.Read);
+        UpdateAuthentication.HelperHash(Hash(Environment.ProcessPath!),SHA256.HashData(helperLease));
         var name="NetCat.Update."+Guid.NewGuid().ToString("N");
         using var pipe=new NamedPipeServerStream(name,PipeDirection.InOut,1,PipeTransmissionMode.Byte,PipeOptions.Asynchronous|PipeOptions.CurrentUserOnly);
         using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(15));

@@ -13,13 +13,14 @@ public sealed class ProcessHost : IDisposable
     private bool disposed, stopping;
     private Task readers = Task.CompletedTask;
     private IDisposable? moduleLease;
+    private readonly IExecutableTrustPolicy? trustPolicy;
     private readonly System.Collections.Concurrent.ConcurrentQueue<string> output = new();
     public event Action<string>? Line;
     public event Action<int, int>? Exited;
     public bool Running { get { lock(sync) return process is { HasExited: false }; } }
     public int Id { get { lock(sync) return process?.Id ?? 0; } }
     public string LastOutput => string.Join(Environment.NewLine, output);
-    public ProcessHost() => job=NewJob();
+    public ProcessHost(IExecutableTrustPolicy? trustPolicy=null) {this.trustPolicy=trustPolicy;job=NewJob();}
     private static SafeFileHandle NewJob()
     {
         var job = CreateJobObject(IntPtr.Zero, null);
@@ -35,7 +36,7 @@ public sealed class ProcessHost : IDisposable
             if (Running || stopping) throw new InvalidOperationException("Процесс уже запущен или останавливается.");
             job.Dispose(); job=NewJob();
             output.Clear(); process?.Dispose(); process=null;
-            moduleLease?.Dispose(); moduleLease=ModuleIntegrity.AcquireForExecutable(executable);
+            moduleLease?.Dispose(); moduleLease=trustPolicy==null?ModuleIntegrity.AcquireForExecutable(executable):trustPolicy.AcquireExecutable(executable);
             OwnedProcess.Started started;
             try { started=OwnedProcess.Start(job,executable,args,directory,environment); process=started.Process; }
             catch { moduleLease?.Dispose(); moduleLease=null; throw; }
@@ -70,9 +71,9 @@ public sealed class ProcessHost : IDisposable
         try { if(current!=null) await current.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10)); await readers.WaitAsync(TimeSpan.FromSeconds(10)); }
         finally { lock(sync) { if(ReferenceEquals(process,current)) { current?.Dispose(); process=null; moduleLease?.Dispose();moduleLease=null; } stopping=false; } }
     }
-    public static async Task<(int Code, string Output)> RunAsync(string executable, IEnumerable<string> args, CancellationToken ct = default, IDictionary<string, string>? environment = null)
+    public static async Task<(int Code, string Output)> RunAsync(string executable, IEnumerable<string> args, CancellationToken ct = default, IDictionary<string, string>? environment = null, IExecutableTrustPolicy? trustPolicy=null)
     {
-        using var host=new ProcessHost(); var text=new System.Text.StringBuilder();
+        using var host=new ProcessHost(trustPolicy); var text=new System.Text.StringBuilder();
         host.Line+=line=> {lock(text) text.AppendLine(line);}; host.Start(executable,args,log:false,environment:environment);
         try
         {
