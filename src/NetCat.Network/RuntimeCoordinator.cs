@@ -7,6 +7,9 @@ namespace NetCat.Network;
 public sealed class RuntimeCoordinator : IDisposable
 {
     private readonly SemaphoreSlim reconcileGate = new(1, 1);
+    private readonly SemaphoreSlim zapretTestGate = new(1, 1);
+    private int zapretTesting;
+    public bool IsZapretTesting => Volatile.Read(ref zapretTesting) != 0;
     private readonly object syncRoot = new();
     private readonly CancellationTokenSource lifetimeCts = new();
     private readonly Dictionary<ComponentId, ComponentRetryState> componentRetries = new();
@@ -775,6 +778,11 @@ public sealed class RuntimeCoordinator : IDisposable
                         return TimeSpan.Zero;
 
                     case PlanActionType.StartZapret:
+                        if (IsZapretTesting)
+                        {
+                            Log?.Invoke("ACTION StartZapret result=skipped reason=zapret-testing-active");
+                            break;
+                        }
                         SetRestoreState(StartupRestoreState.Restoring);
                         try
                         {
@@ -801,6 +809,11 @@ public sealed class RuntimeCoordinator : IDisposable
                         break;
 
                     case PlanActionType.StopZapret:
+                        if (IsZapretTesting)
+                        {
+                            Log?.Invoke("ACTION StopZapret result=skipped reason=zapret-testing-active");
+                            break;
+                        }
                         try
                         {
                             await ZapretRuntime.EnsureStoppedAsync(token).ConfigureAwait(false);
@@ -1349,9 +1362,15 @@ public sealed class RuntimeCoordinator : IDisposable
     public async Task<T> RunZapretTestAsync<T>(Func<CancellationToken, Task<T>> test, CancellationToken ct)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, lifetimeCts.Token);
-        await reconcileGate.WaitAsync(linked.Token).ConfigureAwait(false);
+        await zapretTestGate.WaitAsync(linked.Token).ConfigureAwait(false);
+        Interlocked.Exchange(ref zapretTesting, 1);
         try { return await test(linked.Token).ConfigureAwait(false); }
-        finally { reconcileGate.Release(); RequestReconcile(ReconcileReason.ZapretStateChanged); }
+        finally
+        {
+            Interlocked.Exchange(ref zapretTesting, 0);
+            zapretTestGate.Release();
+            RequestReconcile(ReconcileReason.ZapretStateChanged);
+        }
     }
 
     public async Task StopForShutdownAsync()
@@ -1377,6 +1396,13 @@ public sealed class RuntimeCoordinator : IDisposable
     {
         if(key is not ("sing-box" or "xray" or "zapret" or "geoip" or "geosite" or "tg-ws-proxy"))throw new ArgumentException("Unsupported component maintenance",nameof(key));
         bool routerAffected=key is "sing-box" or "xray" or "geoip" or "geosite";
+        bool zapretAffected=key is "zapret";
+        IDisposable? zapretLock = null;
+        if (zapretAffected)
+        {
+            await zapretTestGate.WaitAsync(ct).ConfigureAwait(false);
+            zapretLock = new ActionDisposable(() => zapretTestGate.Release());
+        }
         await reconcileGate.WaitAsync(ct).ConfigureAwait(false);
         bool restored=false;
         async Task Stop(CancellationToken token)
@@ -1428,8 +1454,14 @@ public sealed class RuntimeCoordinator : IDisposable
                     catch(Exception error){Log?.Invoke($"UPDATE_RESTART module={key} result=deferred errorClass={error.GetType().Name}");}
                 }
             }
-            finally{reconcileGate.Release();RequestReconcile(ReconcileReason.UserChangedSettings);}
+            finally
+            {
+                reconcileGate.Release();
+                zapretLock?.Dispose();
+                RequestReconcile(ReconcileReason.UserChangedSettings);
+            }
         }
     }
+    private sealed class ActionDisposable(Action action) : IDisposable { public void Dispose() => action(); }
 }
 

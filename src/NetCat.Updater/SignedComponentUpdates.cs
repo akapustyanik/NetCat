@@ -11,7 +11,7 @@ public sealed partial class ModuleUpdater
 {
     public static string ComponentReleaseBase(string key,string version)
     {
-        if(key is not ("sing-box" or "xray") || !Regex.IsMatch(version,@"^v?\d+(?:\.\d+){1,3}(?:-[A-Za-z0-9.]+)?$"))throw new InvalidDataException("Недопустимый выпуск компонента.");
+        if(key is not ("sing-box" or "xray" or "zapret" or "tg-ws-proxy") || !Regex.IsMatch(version,@"^v?\d+(?:\.\d+){1,3}(?:-[A-Za-z0-9.]+)?$"))throw new InvalidDataException("Недопустимый выпуск компонента.");
         return $"https://github.com/akapustyanik/NetCat/releases/download/modules-{key}-{version}/";
     }
     public static ComponentManifest VerifyComponentAuthorization(ModuleRelease release)
@@ -66,8 +66,24 @@ public sealed partial class ModuleUpdater
             await File.WriteAllBytesAsync(Path.Combine(payload,ComponentTrust.ManifestName),Convert.FromBase64String(release.ComponentManifestBase64!),ct);
             await File.WriteAllBytesAsync(Path.Combine(payload,ComponentTrust.SignatureName),Convert.FromBase64String(release.ComponentSignatureBase64!),ct);
             Log?.Invoke($"UPDATE_VERIFY module={release.Key} result=signature-and-files-ok");
-            var check=await ProcessHost.RunAsync(Path.Combine(payload,release.Key+".exe"),["version"],ct);
-            if(check.Code!=0)throw new InvalidDataException("Компонент не прошёл проверку запуска.");
+            var binaryName = release.Key switch
+            {
+                "zapret" => File.Exists(Path.Combine(payload, "bin", "winws.exe")) ? Path.Combine("bin", "winws.exe") : "winws.exe",
+                "tg-ws-proxy" => "TgWsProxy_windows.exe",
+                _ => release.Key + ".exe"
+            };
+            var checkArgs = release.Key switch
+            {
+                "zapret" => new[] { "--version" },
+                "tg-ws-proxy" => new[] { "--help" },
+                _ => new[] { "version" }
+            };
+            var binaryPath = Path.Combine(payload, binaryName);
+            if (File.Exists(binaryPath))
+            {
+                var check = await ProcessHost.RunAsync(binaryPath, checkArgs, ct);
+                if (check.Code != 0) throw new InvalidDataException("Компонент не прошёл проверку запуска.");
+            }
             if(release.Key=="sing-box")
             {
                 // Exercise the current schema before stopping a working router.

@@ -277,7 +277,7 @@ public partial class MainWindow : Window
     private void StopZapret_Click(object sender, RoutedEventArgs e) => VM.UserRequestedZapretChange(false);
     private async void TestZapret_Click(object sender,RoutedEventArgs e) {if(VM.SelectedStrategy is {} selected)await TestStrategies([selected]);}
     private async void AutoZapret_Click(object sender,RoutedEventArgs e) => await TestStrategies(VM.Strategies.ToArray());
-    private Task TestStrategies(StrategyResult[] items) => VM.RunTestsAsync(ct=>VM.TestZapretAsync(items,new Progress<StrategyResult>(r=>VM.TestStatus="Zapret: "+r.Name),ct));
+    private Task TestStrategies(StrategyResult[] items) => VM.RunTestsAsync(ct=>VM.TestZapretAsync(items,new Progress<StrategyResult>(r=>VM.TestStatus="Zapret: "+r.Name),ct,status=>VM.TestStatus=status));
     private async void CheckModule_Click(object sender, RoutedEventArgs e) => await VM.CheckUpdatesAsync(lifetime.Token);
     private void RequireStopped() { if (VM.Router.Running || VM.Zapret.Running || telegram.Running || VM.TestsBusy) throw new InvalidOperationException("Перед установкой остановите подключения и тесты. Проверять обновления можно в любое время."); }
     private string? pendingNetcatUpdate;

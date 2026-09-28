@@ -17,26 +17,55 @@ public enum UpdateStatusKind
     IntegrityError
 }
 
+public enum VersionStatus
+{
+    Current,
+    UpdateAvailable,
+    Unknown,
+    CheckFailed
+}
+
+public enum InstallabilityStatus
+{
+    Supported,
+    PublisherManifestRequired,
+    Unsupported,
+    BlockedByPolicy,
+    AwaitingTrustedPackage
+}
+
 public sealed record ModuleRelease(string Key, string Repository, string Version, string Asset, string Url, string Sha256, string SourceTree = "", string UpstreamVersion = "")
 {
     public string? ComponentManifestBase64 { get; init; }
     public string? ComponentSignatureBase64 { get; init; }
 }
-public sealed record ModuleCheck(string Key, string Installed, ModuleRelease? Release, string Error = "", UpdateStatusKind StatusKind = UpdateStatusKind.Current)
+
+public sealed record ModuleCheck(
+    string Key,
+    string Installed,
+    ModuleRelease? Release,
+    string Error = "",
+    UpdateStatusKind StatusKind = UpdateStatusKind.Current,
+    VersionStatus VersionStatus = VersionStatus.Current,
+    InstallabilityStatus Installability = InstallabilityStatus.Supported
+)
 {
     public bool Available => Release != null && ModuleUpdater.IsNewer(Release.Version, Installed);
     public string Latest => Release?.Version ?? "—";
     public string UpstreamLatest => !string.IsNullOrEmpty(Release?.UpstreamVersion) ? Release.UpstreamVersion : Latest;
-    public bool AutoUpdateSupported => Release != null && !string.IsNullOrEmpty(Release.Url) && !string.IsNullOrEmpty(Release.Asset) && (!ModuleIntegrity.IsPinned(Key) || ModuleUpdater.HasComponentAuthorization(Release)) && !ReviewedRuntimeTrust.RequiresReviewedPackage(Key) && Key != "openvpn" && Key != "wintun";
+    public bool AutoUpdateSupported => Release != null && !string.IsNullOrEmpty(Release.Url) && !string.IsNullOrEmpty(Release.Asset) &&
+        (!ModuleIntegrity.IsPinned(Key) || ModuleUpdater.HasComponentAuthorization(Release)) &&
+        (!ReviewedRuntimeTrust.RequiresReviewedPackage(Key) || ModuleUpdater.HasComponentAuthorization(Release)) &&
+        Key != "openvpn" && Key != "wintun";
     public string Status => GetStatusText();
-    public string UpdateBlockedReason=>Key is "sing-box" or "xray" && Release!=null&&!ModuleUpdater.HasComponentAuthorization(Release)
+    public string UpdateBlockedReason => Key is "sing-box" or "xray" or "zapret" or "tg-ws-proxy" && Release != null && !ModuleUpdater.HasComponentAuthorization(Release)
         ? "издатель ещё не выпустил подписанный совместимый пакет EXE и DLL" : "требуется отдельная сборка NetCat";
 
     private string GetStatusText()
     {
         if (StatusKind == UpdateStatusKind.NetworkError)
             return "Не удалось связаться с источником обновлений — Повторить";
-        if (StatusKind == UpdateStatusKind.AutoUpdateUnsupported)
+        if (StatusKind == UpdateStatusKind.AutoUpdateUnsupported && Installability != InstallabilityStatus.PublisherManifestRequired && Installability != InstallabilityStatus.AwaitingTrustedPackage)
             return $"Доступна версия {Latest}, автообновление пока недоступно";
         if (StatusKind == UpdateStatusKind.TemporarilyUnavailable)
             return "Источник временно недоступен — Повторить";
@@ -44,7 +73,9 @@ public sealed record ModuleCheck(string Key, string Installed, ModuleRelease? Re
             return Error.Length > 0 ? Error : "Ошибка источника обновлений";
         if (Error.Length > 0)
             return Error;
-        if (Available)
+        if (Installability is InstallabilityStatus.PublisherManifestRequired or InstallabilityStatus.AwaitingTrustedPackage)
+            return "Обновление найдено, но ещё не одобрено издателем NetCat";
+        if (VersionStatus == VersionStatus.UpdateAvailable || Available)
         {
             if (Key == "openvpn")
                 return $"Доступна версия {Latest} (требует отдельной сборки)";
@@ -131,24 +162,30 @@ public sealed partial class ModuleUpdater(string bin, Func<int>? proxyPort = nul
             sw.Stop();
             var available = release != null && IsNewer(release.Version, installed);
             var initialCheck = new ModuleCheck(key, installed, release);
+            var versionStatus = available ? VersionStatus.UpdateAvailable : VersionStatus.Current;
+            var installability = !available ? InstallabilityStatus.Supported :
+                (key is "openvpn" or "wintun") ? InstallabilityStatus.Unsupported :
+                (key is "sing-box" or "xray" or "zapret" or "tg-ws-proxy" && !HasComponentAuthorization(release!)) ? InstallabilityStatus.PublisherManifestRequired :
+                initialCheck.AutoUpdateSupported ? InstallabilityStatus.Supported : InstallabilityStatus.Unsupported;
+
             var statusKind = available ? (initialCheck.AutoUpdateSupported ? UpdateStatusKind.UpdateAvailable : UpdateStatusKind.AutoUpdateUnsupported) : UpdateStatusKind.Current;
             var result = available ? (initialCheck.AutoUpdateSupported ? "update-available" : "auto-update-unsupported") : "current";
-            Log?.Invoke($"UPDATE_CHECK module={key} provider={repo} result={result} httpStatus=200 errorClass=none duration={sw.ElapsedMilliseconds}ms");
-            return initialCheck with { StatusKind = statusKind };
+            Log?.Invoke($"UPDATE_CHECK module={key} provider={repo} versionStatus={versionStatus} installability={installability} result={result} httpStatus=200 errorClass=none duration={sw.ElapsedMilliseconds}ms");
+            return initialCheck with { StatusKind = statusKind, VersionStatus = versionStatus, Installability = installability };
         }
         catch (HttpRequestException he)
         {
             sw.Stop();
             var status = he.StatusCode.HasValue ? ((int)he.StatusCode.Value).ToString() : "network";
-            Log?.Invoke($"UPDATE_CHECK module={key} provider={repo} result=failed httpStatus={status} errorClass=NetworkError duration={sw.ElapsedMilliseconds}ms");
-            return new ModuleCheck(key, installed, PreparedRelease(key), "Не удалось связаться с источником обновлений — Повторить", UpdateStatusKind.NetworkError);
+            Log?.Invoke($"UPDATE_CHECK module={key} provider={repo} versionStatus=CheckFailed installability=Unsupported result=failed httpStatus={status} errorClass=NetworkError duration={sw.ElapsedMilliseconds}ms");
+            return new ModuleCheck(key, installed, PreparedRelease(key), "Не удалось связаться с источником обновлений — Повторить", UpdateStatusKind.NetworkError, VersionStatus.CheckFailed, InstallabilityStatus.Unsupported);
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
             sw.Stop();
-            Log?.Invoke($"UPDATE_CHECK module={key} provider={repo} result=failed errorClass={e.GetType().Name} duration={sw.ElapsedMilliseconds}ms");
+            Log?.Invoke($"UPDATE_CHECK module={key} provider={repo} versionStatus=CheckFailed installability=Unsupported result=failed errorClass={e.GetType().Name} duration={sw.ElapsedMilliseconds}ms");
             var kind = e is InvalidDataException ? UpdateStatusKind.ProviderError : UpdateStatusKind.TemporarilyUnavailable;
-            return new ModuleCheck(key, installed, PreparedRelease(key), "Не удалось связаться с источником обновлений — Повторить", kind);
+            return new ModuleCheck(key, installed, PreparedRelease(key), "Не удалось связаться с источником обновлений — Повторить", kind, VersionStatus.CheckFailed, InstallabilityStatus.Unsupported);
         }
     }
 
@@ -233,7 +270,7 @@ public sealed partial class ModuleUpdater(string bin, Func<int>? proxyPort = nul
         var asset = matches[0]!; var digest = asset["digest"]?.ToString() ?? "";
         if (!System.Text.RegularExpressions.Regex.IsMatch(digest, "^sha256:[a-f0-9]{64}$")) throw new InvalidDataException("У релиза нет проверяемой SHA-256 суммы.");
         var release=new ModuleRelease(key, source.Repo, root["tag_name"]!.ToString(), asset["name"]!.ToString(), asset["browser_download_url"]!.ToString(), digest[7..]);
-        return key is "sing-box" or "xray" ? await AuthorizeComponentAsync(release,ct) : release;
+        return key is "sing-box" or "xray" or "zapret" or "tg-ws-proxy" ? await AuthorizeComponentAsync(release,ct) : release;
     }
     public static JsonNode SelectNetCatRelease(JsonArray releases, string channel)
     {
@@ -248,8 +285,8 @@ public sealed partial class ModuleUpdater(string bin, Func<int>? proxyPort = nul
     {
         ct.ThrowIfCancellationRequested();
         if (settings.PinnedModules.Contains(release.Key)) throw new InvalidOperationException("Версия модуля закреплена.");
-        if (ReviewedRuntimeTrust.RequiresReviewedPackage(release.Key)) throw new InvalidOperationException("Компонент требует проверенный пакет NetCat. Upstream digest не разрешает запуск нового привилегированного runtime.");
-        if(release.Key is "sing-box" or "xray") { await PrepareSignedComponentAsync(release,settings,ct); if(!prepareOnly)await InstallPreparedAsync(release,settings,ct);return; }
+        if (ReviewedRuntimeTrust.RequiresReviewedPackage(release.Key) && !HasComponentAuthorization(release)) throw new InvalidOperationException("Компонент требует проверенный пакет NetCat. Upstream digest не разрешает запуск нового привилегированного runtime.");
+        if(release.Key is "sing-box" or "xray" or "zapret" or "tg-ws-proxy" && HasComponentAuthorization(release)) { await PrepareSignedComponentAsync(release,settings,ct); if(!prepareOnly)await InstallPreparedAsync(release,settings,ct);return; }
         var source = Sources[release.Key];
         if (release.Key == "tg-ws-proxy") { await InstallTelegramAsync(release,ct,prepareOnly); return; }
         if (release.Key is "openvpn" or "wintun") { await InstallSignedWindowsModuleAsync(release,ct,prepareOnly); return; }

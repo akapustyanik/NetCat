@@ -737,10 +737,15 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IDesiredRunti
     }
     public async Task RunTestsAsync(Func<CancellationToken,Task> work)
     {
-        if(TestsBusy) return;
+        if(TestsBusy)
+        {
+            WriteLog("ZAPRET_TEST_IGNORED · test already running");
+            return;
+        }
         TestsBusy=true; TestsCancellation.Dispose(); TestsCancellation=new();
         try { await work(TestsCancellation.Token); TestStatus="Проверка завершена"; }
         catch(OperationCanceledException) { TestStatus="Проверка отменена"; foreach(var profile in Profiles.Where(p=>p.Result=="Проверяется…")) profile.SetTestResult(new(false,-1,"Проверка отменена пользователем")); }
+        catch(TimeoutException te) { TestStatus="Превышено общее время проверки: " + ProcessHost.Redact(te.Message); WriteLog(TestStatus); }
         catch(Exception e) { TestStatus=ProcessHost.Redact(e.Message); WriteLog(TestStatus); }
         finally { TestsBusy=false; }
     }
@@ -795,7 +800,21 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IDesiredRunti
     public Task SaveAsync() => CommitDraftAsync(CancellationToken.None);
     public async Task InstallPreparedModuleAsync(ModuleRelease release,CancellationToken ct)
     {
-        if(TestsBusy)throw new InvalidOperationException("Дождитесь завершения теста или отмените его перед установкой.");
+        if(release.Key == "zapret" && TestsBusy)
+        {
+            WriteLog("INSTALL_ZAPRET_REQUESTED · canceling active zapret tests");
+            TestsCancellation.Cancel();
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            while(TestsBusy && sw.ElapsedMilliseconds < 5000)
+            {
+                await Task.Delay(50, ct);
+            }
+            if(TestsBusy) throw new InvalidOperationException("Дождитесь завершения теста или отмените его перед установкой.");
+        }
+        else if (TestsBusy && release.Key != "geoip" && release.Key != "geosite")
+        {
+            throw new InvalidOperationException("Дождитесь завершения теста или отмените его перед установкой.");
+        }
         bool telegramWasRunning=Telegram.Running;
         await RuntimeCoordinator.RunModuleUpdateAsync(release.Key,async(restore,stop,token)=>
         {
@@ -950,11 +969,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IDesiredRunti
             await RuntimeCoordinator.ReconcileAsync(ReconcileReason.UserToggledZapret, ct);
         }
     }
-    public async Task TestZapretAsync(StrategyResult[] items,IProgress<StrategyResult> progress,CancellationToken ct)
+    public async Task TestZapretAsync(StrategyResult[] items,IProgress<StrategyResult> progress,CancellationToken ct,Action<string>? statusCallback=null)
     {
         if(State.YouTube!=ServiceRoute.Zapret && State.Discord!=ServiceRoute.Zapret) throw new InvalidOperationException("Выберите хотя бы один сервис через Zapret.");
         var tested=JsonSettings.Clone(State); tested.ApplyBestZapret=false;
-        var best=await RuntimeCoordinator.RunZapretTestAsync(token => Zapret.TestAsync(tested,items,progress,token), ct);
+        var best=await RuntimeCoordinator.RunZapretTestAsync(token => Zapret.TestAsync(tested,items,progress,token,statusCallback), ct);
         await UpdateSettingsAsync(next=>
         {
             next.ZapretResults=tested.ZapretResults; next.BestZapretByScenario=tested.BestZapretByScenario;
@@ -1087,6 +1106,8 @@ public sealed class ModuleRow : ObservableObject
     public string Installed => Check.Installed;
     public string Latest => Check.Latest;
     public bool Available => Check.Available;
+    public VersionStatus VersionStatus => Check.VersionStatus;
+    public InstallabilityStatus Installability => Check.Installability;
     public bool CanSelectUpdate => Available && Check.AutoUpdateSupported && !Pinned;
     public string DisplayName => Key switch { "geoip" => "GeoIP", "geosite" => "GeoSite", "netcat" => "NetCat", "xray" => "Xray", "openvpn" => "OpenVPN", "wintun" => "Wintun", "zapret" => "Zapret", _ => Key };
     public string Description => Key switch { "geoip" => "Геоданные · страны и сети · Loyalsoldier", "geosite" => "Геоданные · группы доменов · Loyalsoldier", "netcat" => "Программа · перезапуск после обновления", "sing-box" => "Маршрутизация", "xray" => "VPN-ядро", "zapret" => "Обход DPI", "tg-ws-proxy" => "Telegram", "openvpn" => "Корпоративный VPN", "wintun" => "Сетевой адаптер", _ => "" };
@@ -1098,8 +1119,12 @@ public sealed class ModuleRow : ObservableObject
     public ModuleRow(ModuleCheck check,bool pinned,bool checkedAlready=true)
     {
         Check=check;Pinned=pinned;
-        var blocked=check.StatusKind==UpdateStatusKind.AutoUpdateUnsupported || check.Error.Length==0&&check.Available&&!check.AutoUpdateSupported;
-        Status=pinned?"Версия закреплена":!checkedAlready?"Ожидает проверки":check.Status+(blocked?": "+check.UpdateBlockedReason:"");
+        if (pinned)
+            Status = "Версия закреплена";
+        else if (!checkedAlready)
+            Status = "Ожидает проверки";
+        else
+            Status = check.Status;
         Selected=CanSelectUpdate;
     }
 }

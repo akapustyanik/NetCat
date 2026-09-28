@@ -375,65 +375,112 @@ public class ZapretService : IDisposable, IZapretRuntime
         }
         catch { await process.StopAsync(); ReleaseLease(); ActiveStrategy=ActiveScenario=""; throw; }
     }
-    public async Task<StrategyResult?> TestAsync(AppSettings settings, IEnumerable<StrategyResult> candidates, IProgress<StrategyResult> progress, CancellationToken ct)
+    public async Task<StrategyResult?> TestAsync(AppSettings settings, IEnumerable<StrategyResult> candidates, IProgress<StrategyResult> progress, CancellationToken ct, Action<string>? statusCallback = null, TimeSpan? globalDeadline = null)
     {
-        ObjectDisposedException.ThrowIf(disposed,this);
-        var revision=Interlocked.Increment(ref intent);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct,lifetime.Token); ct=linked.Token;
-        await gate.WaitAsync(ct);
-        if(revision!=Interlocked.Read(ref intent)) {gate.Release(); throw new OperationCanceledException("Тест Zapret отменён.");}
-        testCancellation = linked; stopRequested = false;
-        var old = ActiveStrategy; var wasRunning = Running; var s = JsonSettings.Clone(settings); StrategyResult? best = null; StrategyResult? current = null;
+        ObjectDisposedException.ThrowIf(disposed, this);
+        var testId = Guid.NewGuid().ToString("N")[..8];
+        var testWatch = Stopwatch.StartNew();
+        var revision = Interlocked.Increment(ref intent);
         var candidateRows = candidates.ToArray();
+        var s = JsonSettings.Clone(settings);
+        var budget = globalDeadline ?? TimeSpan.FromSeconds(Math.Clamp(candidateRows.Length * (s.TestTimeoutSeconds + 4) + 30, 45, 180));
+        using var globalCts = new CancellationTokenSource(budget);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, lifetime.Token, globalCts.Token);
+        var testToken = linked.Token;
+
+        Log?.Invoke($"ZAPRET_TEST_BEGIN testId={testId} candidates={candidateRows.Length} scenario={s.Scenario} budgetSeconds={budget.TotalSeconds:F0}");
+        statusCallback?.Invoke("Подготовка к проверке Zapret…");
+
+        bool lockAcquired = false;
+        var old = ActiveStrategy; var wasRunning = Running; StrategyResult? best = null; StrategyResult? current = null;
         try
         {
+            Log?.Invoke($"ZAPRET_TEST_WAIT_LOCK_BEGIN testId={testId}");
+            await gate.WaitAsync(testToken);
+            lockAcquired = true;
+            Log?.Invoke($"ZAPRET_TEST_WAIT_LOCK_END testId={testId} elapsedMs={testWatch.ElapsedMilliseconds}");
+
+            if (revision != Interlocked.Read(ref intent))
+            {
+                Log?.Invoke($"ZAPRET_TEST_FAILED testId={testId} elapsedMs={testWatch.ElapsedMilliseconds} reason=superseded");
+                throw new OperationCanceledException("Тест Zapret отменён.");
+            }
+            testCancellation = linked; stopRequested = false;
             var snapshot = PhysicalNetwork.Capture(s.PhysicalInterface); var port = OpenVpnService.FreePort();
-            var conf = ZapretProbes.BuildPhysicalConfig(s,snapshot,port);
+            var conf = ZapretProbes.BuildPhysicalConfig(s, snapshot, port);
             Directory.CreateDirectory(runtime); var configPath = Path.Combine(runtime, "zapret-test.json");
-            await File.WriteAllTextAsync(configPath, conf.ToJsonString(JsonSettings.Options), ct);
-            using var test = new ProcessHost(); test.Start(Path.Combine(bin, "sing-box", "sing-box.exe"), ["run", "-c", configPath]); await RouterService.WaitPortAsync(port, test, ct);
-            using var client = CreateTestClient(port,s.TestTimeoutSeconds);
-            var probes=ZapretProbes.Defaults.Where(p=>p.Service=="YouTube"?s.YouTube==ServiceRoute.Zapret:s.Discord==ServiceRoute.Zapret).ToArray();
+            await File.WriteAllTextAsync(configPath, conf.ToJsonString(JsonSettings.Options), testToken);
+            using var test = new ProcessHost(); test.Start(Path.Combine(bin, "sing-box", "sing-box.exe"), ["run", "-c", configPath]); await RouterService.WaitPortAsync(port, test, testToken);
+            using var client = CreateTestClient(port, s.TestTimeoutSeconds);
+            var probes = ZapretProbes.Defaults.Where(p => p.Service == "YouTube" ? s.YouTube == ServiceRoute.Zapret : s.Discord == ServiceRoute.Zapret).ToArray();
             // Baseline uses exactly the same explicitly physical-bound proxy as
             // enabled probes. Existing main VPN routing cannot satisfy this test.
-            await process.StopAsync(); ReleaseLease(); ActiveStrategy=ActiveScenario="";
-            current=candidateRows.FirstOrDefault();
-            if(current!=null){current.YouTube=s.YouTube==ServiceRoute.Zapret?"Проверяется…":"Через VPN";current.Discord=s.Discord==ServiceRoute.Zapret?"Проверяется…":"Через VPN";progress.Report(current);}
-            var baseline=await ZapretProbes.RunAsync(client,probes,ct,(uri,token)=>ZapretProbes.GatewayHelloAsync(uri,port,s.TestTimeoutSeconds,token));
-            foreach(var outcome in baseline)Log?.Invoke(ZapretStrategyValidation.Diagnostic("baseline",snapshot.Index,outcome,outcome));
-            foreach (var candidate in candidateRows)
+            await process.StopAsync(); ReleaseLease(); ActiveStrategy = ActiveScenario = "";
+            current = candidateRows.FirstOrDefault();
+            if (current != null) { current.YouTube = s.YouTube == ServiceRoute.Zapret ? "Проверяется…" : "Через VPN"; current.Discord = s.Discord == ServiceRoute.Zapret ? "Проверяется…" : "Через VPN"; progress.Report(current); }
+
+            statusCallback?.Invoke("Проверка базового соединения…");
+            Log?.Invoke($"ZAPRET_TEST_BASELINE_BEGIN testId={testId} timeoutSec={s.TestTimeoutSeconds} elapsedMs={testWatch.ElapsedMilliseconds}");
+            var baseline = await ZapretProbes.RunAsync(client, probes, testToken, (uri, token) => ZapretProbes.GatewayHelloAsync(uri, port, s.TestTimeoutSeconds, token));
+            Log?.Invoke($"ZAPRET_TEST_BASELINE_END testId={testId} elapsedMs={testWatch.ElapsedMilliseconds} outcomes={baseline.Count}");
+            foreach (var outcome in baseline) Log?.Invoke(ZapretStrategyValidation.Diagnostic("baseline", snapshot.Index, outcome, outcome));
+
+            for (int i = 0; i < candidateRows.Length; i++)
             {
+                var candidate = candidateRows[i];
                 current = candidate;
-                if(!ZapretProbes.SamePhysicalPath(snapshot,PhysicalNetwork.TryCapture(s.PhysicalInterface)))
-                {best=null;throw new IOException("Физическое подключение изменилось. Повторите тест Zapret для нового подключения.");}
-                ct.ThrowIfCancellationRequested(); candidate.Score = 0; candidate.Delay = 0; candidate.Scenario = s.Scenario; candidate.Passed = false;
+                if (!ZapretProbes.SamePhysicalPath(snapshot, PhysicalNetwork.TryCapture(s.PhysicalInterface)))
+                { best = null; throw new IOException("Физическое подключение изменилось. Повторите тест Zapret для нового подключения."); }
+                testToken.ThrowIfCancellationRequested();
+                var strategyAlias = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Path.GetFileName(candidate.File))))[..12];
+                Log?.Invoke($"ZAPRET_TEST_STRATEGY_BEGIN testId={testId} strategy={strategyAlias} alias={Path.GetFileName(candidate.File)} index={i + 1}/{candidateRows.Length} elapsedMs={testWatch.ElapsedMilliseconds}");
+                statusCallback?.Invoke($"Стратегия {i + 1}/{candidateRows.Length}: {candidate.Name}…");
+
+                candidate.Score = 0; candidate.Delay = 0; candidate.Scenario = s.Scenario; candidate.Passed = false;
                 candidate.YouTube = s.YouTube == ServiceRoute.Zapret ? "Проверяется…" : "Через VPN";
                 candidate.Discord = s.Discord == ServiceRoute.Zapret ? "Проверяется…" : "Через VPN";
                 var detail = new System.Text.StringBuilder($"{DateTime.Now:dd.MM HH:mm:ss} · YouTube → {RussianLabels.Of(s.YouTube)}, Discord → {RussianLabels.Of(s.Discord)}\n");
                 progress.Report(candidate);
                 try
                 {
-                    await StartInternal(s, candidate.File, ct);
-                    var outcomes=await ZapretProbes.RunAsync(client,probes,ct,(uri,token)=>ZapretProbes.GatewayHelloAsync(uri,port,s.TestTimeoutSeconds,token));
-                    if(!ZapretProbes.SamePhysicalPath(snapshot,PhysicalNetwork.TryCapture(s.PhysicalInterface)))
-                    {best=null;throw new IOException("Физическое подключение изменилось во время проверки Zapret.");}
-                    var validation=ZapretStrategyValidation.Evaluate(baseline,outcomes,probes.Select(p=>p.Service));
-                    var strategyAlias=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Path.GetFileName(candidate.File))))[..12];
-                    foreach(var outcome in outcomes)Log?.Invoke(ZapretStrategyValidation.Diagnostic(strategyAlias,snapshot.Index,baseline.FirstOrDefault(b=>b.Service==outcome.Service&&b.Name==outcome.Name),outcome));
+                    await StartInternal(s, candidate.File, testToken);
+                    if (s.YouTube == ServiceRoute.Zapret) statusCallback?.Invoke($"Стратегия {i + 1}/{candidateRows.Length}: {candidate.Name} · Проверка YouTube…");
+                    else if (s.Discord == ServiceRoute.Zapret) statusCallback?.Invoke($"Стратегия {i + 1}/{candidateRows.Length}: {candidate.Name} · Проверка Discord…");
+
+                    var outcomes = await ZapretProbes.RunAsync(client, probes, testToken, (uri, token) => ZapretProbes.GatewayHelloAsync(uri, port, s.TestTimeoutSeconds, token));
+                    if (!ZapretProbes.SamePhysicalPath(snapshot, PhysicalNetwork.TryCapture(s.PhysicalInterface)))
+                    { best = null; throw new IOException("Физическое подключение изменилось во время проверки Zapret."); }
+                    var validation = ZapretStrategyValidation.Evaluate(baseline, outcomes, probes.Select(p => p.Service));
+                    foreach (var outcome in outcomes) Log?.Invoke(ZapretStrategyValidation.Diagnostic(strategyAlias, snapshot.Index, baseline.FirstOrDefault(b => b.Service == outcome.Service && b.Name == outcome.Name), outcome));
                     Log?.Invoke($"ZAPRET_VALIDATION strategy={strategyAlias} accepted={validation.Accepted} reason={validation.Reason} improved={validation.ImprovedTargets} groups={validation.AvailableGroups}");
-                    candidate.YouTube=ZapretProbes.Summary(outcomes,"YouTube");candidate.Discord=ZapretProbes.Summary(outcomes,"Discord");
-                    foreach(var outcome in outcomes)detail.AppendLine(outcome.Service+" · "+outcome.Name+": "+outcome.Detail);
+                    candidate.YouTube = ZapretProbes.Summary(outcomes, "YouTube"); candidate.Discord = ZapretProbes.Summary(outcomes, "Discord");
+                    foreach (var outcome in outcomes) detail.AppendLine(outcome.Service + " · " + outcome.Name + ": " + outcome.Detail);
                     detail.AppendLine("YouTube playback: не проверялось. Discord Voice UDP: автоматически не проверяется.");
-                    candidate.Score=outcomes.Count(p=>p.Success);candidate.Delay=outcomes.Where(p=>p.Success).Sum(p=>p.Milliseconds);
-                    candidate.Passed=validation.Accepted;
-                    detail.AppendLine("Результат: "+validation.Reason+". Доступность HTTPS не подтверждает воспроизведение видео или голос.");
-                    if (candidate.Passed && (best == null || candidate.Score > best.Score || candidate.Score == best.Score && candidate.Delay < best.Delay)) best = candidate;
+                    candidate.Score = outcomes.Count(p => p.Success); candidate.Delay = outcomes.Where(p => p.Success).Sum(p => p.Milliseconds);
+                    candidate.Passed = validation.Accepted;
+                    detail.AppendLine("Результат: " + validation.Reason + ". Доступность HTTPS не подтверждает воспроизведение видео или голос.");
+                    Log?.Invoke($"ZAPRET_TEST_STRATEGY_END testId={testId} strategy={strategyAlias} elapsedMs={testWatch.ElapsedMilliseconds} passed={candidate.Passed}");
+
+                    if (candidate.Passed)
+                    {
+                        best = candidate;
+                        Log?.Invoke($"ZAPRET_TEST_ACCEPTED testId={testId} strategy={strategyAlias} elapsedMs={testWatch.ElapsedMilliseconds} reason={validation.Reason} improved={validation.ImprovedTargets} groups={validation.AvailableGroups}");
+                        statusCallback?.Invoke($"Найдена рабочая стратегия: {candidate.Name}");
+                        // Early accept: stop testing remaining strategies immediately
+                        break;
+                    }
+                    if (best == null || candidate.Score > best.Score || candidate.Score == best.Score && candidate.Delay < best.Delay) best = candidate;
                 }
-                catch (Exception e) when (e is not OperationCanceledException) { candidate.YouTube = "Ошибка запуска"; candidate.Discord = "Ошибка запуска"; detail.AppendLine(ProcessHost.Redact(e.ToString())); Log?.Invoke(ProcessHost.Redact(e.Message)); }
+                catch (Exception e) when (e is not OperationCanceledException)
+                {
+                    candidate.YouTube = "Ошибка запуска"; candidate.Discord = "Ошибка запуска"; detail.AppendLine(ProcessHost.Redact(e.ToString()));
+                    Log?.Invoke(ProcessHost.Redact(e.Message));
+                    Log?.Invoke($"ZAPRET_TEST_STRATEGY_END testId={testId} strategy={strategyAlias} elapsedMs={testWatch.ElapsedMilliseconds} passed=false error={e.GetType().Name}");
+                }
                 detail.AppendLine($"YouTube: {candidate.YouTube}\nDiscord: {candidate.Discord}");
-                settings.ZapretResults.RemoveAll(r=>r.File==Path.GetFileName(candidate.File) && r.Scenario==s.Scenario);
-                settings.ZapretResults.Add(new(Path.GetFileName(candidate.File),s.Scenario,DateTimeOffset.Now,candidate.YouTube,candidate.Discord,candidate.Passed,candidate.Score,candidate.Delay,detail.ToString()));
-                candidate.Details=string.Join("\n\n",settings.ZapretResults.Where(r=>r.File==Path.GetFileName(candidate.File)).OrderByDescending(r=>r.At).Select(r=>r.Details));
+                settings.ZapretResults.RemoveAll(r => r.File == Path.GetFileName(candidate.File) && r.Scenario == s.Scenario);
+                settings.ZapretResults.Add(new(Path.GetFileName(candidate.File), s.Scenario, DateTimeOffset.Now, candidate.YouTube, candidate.Discord, candidate.Passed, candidate.Score, candidate.Delay, detail.ToString()));
+                candidate.Details = string.Join("\n\n", settings.ZapretResults.Where(r => r.File == Path.GetFileName(candidate.File)).OrderByDescending(r => r.At).Select(r => r.Details));
                 progress.Report(candidate);
             }
             if (best?.Passed != true) best = null;
@@ -444,13 +491,70 @@ public class ZapretService : IDisposable, IZapretRuntime
         {
             try
             {
-                if (ct.IsCancellationRequested && current != null) { if(current.YouTube == "Проверяется…") current.YouTube = "Отменён"; if(current.Discord == "Проверяется…") current.Discord = "Отменён"; progress.Report(current); }
+                // StopAsync cancels the test-owned linked CTS rather than the
+                // caller's token. Treat that path as cancellation too, so UI
+                // rows cannot remain "Проверяется…" after an explicit stop.
+                bool wasCanceled = testToken.IsCancellationRequested || ct.IsCancellationRequested || globalCts.IsCancellationRequested;
+                if (wasCanceled)
+                {
+                    Log?.Invoke($"ZAPRET_TEST_CANCEL_BEGIN testId={testId} elapsedMs={testWatch.ElapsedMilliseconds}");
+                    if (globalCts.IsCancellationRequested && !ct.IsCancellationRequested)
+                    {
+                        statusCallback?.Invoke("Превышено время проверки (таймаут)");
+                        Log?.Invoke($"ZAPRET_TEST_FAILED testId={testId} elapsedMs={testWatch.ElapsedMilliseconds} reason=global-deadline-exceeded");
+                    }
+                    else
+                    {
+                        statusCallback?.Invoke("Проверка отменена");
+                        Log?.Invoke($"ZAPRET_TEST_FAILED testId={testId} elapsedMs={testWatch.ElapsedMilliseconds} reason=canceled");
+                    }
+                    if (current != null)
+                    {
+                        if (current.YouTube == "Проверяется…") current.YouTube = "Отменён";
+                        if (current.Discord == "Проверяется…") current.Discord = "Отменён";
+                        progress.Report(current);
+                    }
+                }
+                else if (best?.Passed == true)
+                {
+                    Log?.Invoke($"ZAPRET_TEST_COMPLETE testId={testId} elapsedMs={testWatch.ElapsedMilliseconds} best={best.Name} state=accepted");
+                }
+                else
+                {
+                    Log?.Invoke($"ZAPRET_TEST_COMPLETE testId={testId} elapsedMs={testWatch.ElapsedMilliseconds} best=none state=no-strategy-passed");
+                }
+
                 using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(4));
-                if (!disposed && revision==Interlocked.Read(ref intent) && !stopRequested && !ct.IsCancellationRequested && s.ApplyBestZapret && best?.Passed == true) { await StartInternal(s, best.File, cleanup.Token); FunctionalValidation = "HTTPS доступен; видео и голос не проверены"; settings.ZapretStrategy = Path.GetFileName(best.File); }
-                else if (!disposed && revision==Interlocked.Read(ref intent) && !stopRequested && wasRunning && old.Length > 0) await StartInternal(s, Path.Combine(bin, "zapret", old), cleanup.Token);
-                else { await process.StopAsync(); ReleaseLease(); ActiveStrategy = ActiveScenario = ""; }
+                if (!disposed && revision == Interlocked.Read(ref intent) && !stopRequested && !wasCanceled && s.ApplyBestZapret && best?.Passed == true)
+                {
+                    await StartInternal(s, best.File, cleanup.Token);
+                    FunctionalValidation = "HTTPS доступен; видео и голос не проверены";
+                    settings.ZapretStrategy = Path.GetFileName(best.File);
+                }
+                else if (!disposed && revision == Interlocked.Read(ref intent) && !stopRequested && wasRunning && old.Length > 0)
+                {
+                    await StartInternal(s, Path.Combine(bin, "zapret", old), cleanup.Token);
+                }
+                else
+                {
+                    await process.StopAsync();
+                    ReleaseLease();
+                    ActiveStrategy = ActiveScenario = "";
+                }
+                if (wasCanceled)
+                {
+                    Log?.Invoke($"ZAPRET_TEST_CANCEL_END testId={testId} elapsedMs={testWatch.ElapsedMilliseconds}");
+                }
+                if (globalCts.IsCancellationRequested && !ct.IsCancellationRequested)
+                {
+                    throw new TimeoutException($"Превышен общий лимит времени проверки Zapret ({budget.TotalSeconds:F0}с).");
+                }
             }
-            finally { testCancellation = null; gate.Release(); }
+            finally
+            {
+                testCancellation = null;
+                if (lockAcquired) gate.Release();
+            }
         }
     }
     public bool IsRunning => Running;
