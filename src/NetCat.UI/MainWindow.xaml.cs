@@ -59,7 +59,6 @@ public partial class MainWindow : Window
     private async void Apply_Click(object sender, RoutedEventArgs e) => await VM.RunAsync(VM.ApplyRoutesAsync);
     private void Cancel_Click(object sender, RoutedEventArgs e) => VM.CancelCurrentOperation();
     private void CancelTests_Click(object sender, RoutedEventArgs e) => VM.TestsCancellation.Cancel();
-    private async void StopAll_Click(object sender, RoutedEventArgs e) => await VM.RunAsync(_=>VM.StopComponentsAsync());
     private void ImportOvpn_Click(object sender, RoutedEventArgs e) => ImportFiles(true);
     private void ImportFiles(bool ovpn = false)
     {
@@ -333,20 +332,33 @@ public partial class MainWindow : Window
     private void RoutingPage_Click(object sender,RoutedEventArgs e) => Pages.SelectedIndex=2;
     private void ZapretPage_Click(object sender,RoutedEventArgs e) => Pages.SelectedIndex=3;
     private void OpenModules_Click(object sender, RoutedEventArgs e) => OpenExternal(VM.Bin);
-    private void OpenExternal(string target)
+    private bool OpenExternal(string target, string? journalAction = null)
     {
+        if (journalAction != null) VM.WriteLog($"UI_ACTION page=log action={journalAction} begin");
         try
         {
             if(WindowsExecutableTrust.IsElevated)
             {
-                Clipboard.SetText(target);
-                VM.Status="Путь или ссылка скопированы. Откройте их в обычном приложении: запуск пользовательских программ с правами администратора заблокирован.";
-                return;
+                var copied = JournalActionFeedback.TryCopy(target, Clipboard.SetText);
+                VM.Status = copied
+                    ? "Путь скопирован. Откройте его в обычном приложении: запуск пользовательских программ с правами администратора заблокирован."
+                    : "Не удалось скопировать путь: буфер обмена занят. Повторите действие.";
+                if (journalAction != null) VM.WriteLog($"UI_ACTION page=log action={journalAction} result={(copied ? "copied" : "clipboard-unavailable")}");
+                return copied;
             }
             WindowsExecutableTrust.RequireShellAssociationAllowed(WindowsExecutableTrust.IsElevated);
             using var opened=Process.Start(new ProcessStartInfo(target){UseShellExecute=true});
+            if (opened == null) throw new InvalidOperationException("Windows не смогла открыть выбранный объект.");
+            VM.Status = "Открыто в Windows.";
+            if (journalAction != null) VM.WriteLog($"UI_ACTION page=log action={journalAction} result=ok");
+            return true;
         }
-        catch(Exception ex){VM.Status="Не удалось открыть: "+ProcessHost.Redact(ex.Message);}
+        catch(Exception ex)
+        {
+            VM.Status="Не удалось открыть: "+ProcessHost.Redact(ex.Message);
+            if (journalAction != null) VM.WriteLog($"UI_ACTION page=log action={journalAction} result=failed");
+            return false;
+        }
     }
     private void BaseColor_Click(object sender, RoutedEventArgs e) => PickColor(true);
     private void AccentColor_Click(object sender, RoutedEventArgs e) => PickColor(false);
@@ -401,7 +413,7 @@ public partial class MainWindow : Window
         {
             var file = System.IO.Path.Combine(VM.Store.Root, "diagnostic.log");
             if (!File.Exists(file)) File.WriteAllText(file, "");
-            OpenExternal(file);
+            OpenExternal(file, "open-log");
         }
         catch (Exception ex) { VM.WriteLog("Открытие журнала: " + ex.Message); }
     }
@@ -410,7 +422,7 @@ public partial class MainWindow : Window
         try
         {
             Directory.CreateDirectory(VM.Store.Root);
-            OpenExternal(VM.Store.Root);
+            OpenExternal(VM.Store.Root, "open-folder");
         }
         catch (Exception ex) { VM.WriteLog("Открытие папки журнала: " + ex.Message); }
     }
@@ -419,8 +431,15 @@ public partial class MainWindow : Window
         await VM.SaveAsync();
         VM.WriteLog("Порт Telegram применён. Подключите Telegram по новой ссылке.");
     });
-    private async void RetryNetwork_Click(object sender, RoutedEventArgs e) => await VM.RunAsync(VM.RetryNetworkAsync);
-    private async void NetworkInfo_Click(object sender, RoutedEventArgs e) => await VM.RunAsync(_ => { var n = PhysicalNetwork.Capture(VM.State.PhysicalInterface); VM.WriteLog($"Физический адаптер: {n.Name}; DNS: {n.Dns}; суффиксы: {string.Join(", ", n.Suffixes)}. Прямые локальные домены используют этот DNS."); return Task.CompletedTask; });
+    private async Task RunJournalActionAsync(string action, Func<CancellationToken, Task> work)
+    {
+        VM.WriteLog($"UI_ACTION page=log action={action} begin");
+        await VM.RunAsync(work);
+        VM.WriteLog($"UI_ACTION page=log action={action} result={(VM.Status == "Готово" ? "ok" : "failed")}");
+    }
+    private async void StopAll_Click(object sender, RoutedEventArgs e) => await RunJournalActionAsync("stop-all", _ => VM.StopComponentsAsync());
+    private async void RetryNetwork_Click(object sender, RoutedEventArgs e) => await RunJournalActionAsync("retry-network", VM.RetryNetworkAsync);
+    private async void NetworkInfo_Click(object sender, RoutedEventArgs e) => await RunJournalActionAsync("check-physical-dns", _ => { var n = PhysicalNetwork.Capture(VM.State.PhysicalInterface); VM.WriteLog($"Физический адаптер: {n.Name}; DNS: {n.Dns}; суффиксы: {string.Join(", ", n.Suffixes)}. Прямые локальные домены используют этот DNS."); return Task.CompletedTask; });
     private async void TimerTick(object? sender, EventArgs e)
     {
         backgroundTicks++;
