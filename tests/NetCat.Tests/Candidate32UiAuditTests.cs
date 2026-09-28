@@ -17,6 +17,16 @@ public sealed class Candidate32UiAuditTests : IDisposable
         try { Directory.Delete(root, true); } catch { }
     }
 
+    private sealed class ShellFixture : IUnelevatedShellLauncher
+    {
+        public int FileCalls { get; private set; }
+        public int FolderCalls { get; private set; }
+        public ShellHandoffResult OpenFile(string path, string allowedRoot, Action<string> copyToClipboard, out string message)
+        { FileCalls++; Assert.True(File.Exists(path)); Assert.Equal(allowedRoot, Path.GetDirectoryName(path)); message = "opened file through fixture shell"; return ShellHandoffResult.OpenedUnelevatedShell; }
+        public ShellHandoffResult OpenFolder(string path, string allowedRoot, Action<string> copyToClipboard, out string message)
+        { FolderCalls++; Assert.Equal(allowedRoot, path); message = "opened folder through fixture shell"; return ShellHandoffResult.OpenedUnelevatedShell; }
+    }
+
     private static class Sta
     {
         private static readonly TaskCompletionSource<System.Windows.Threading.Dispatcher> dispatcher = new();
@@ -104,11 +114,54 @@ public sealed class Candidate32UiAuditTests : IDisposable
     }
 
     [Fact]
+    public async Task JournalOpenButtonsClickUseRestrictedUnelevatedShell()
+    {
+        await Sta.Run(async () =>
+        {
+            using var vm = new MainViewModel(new SettingsStore(root), new AppSettings());
+            var shell = new ShellFixture(); var window = new MainWindow(vm, shell);
+            try
+            {
+                Assert.IsType<Button>(window.FindName("JournalOpenLogButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.IsType<Button>(window.FindName("JournalOpenFolderButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                for (var attempt = 0; attempt < 20 && vm.Logs.Count < 4; attempt++) await Task.Delay(25);
+                Assert.Equal(1, shell.FileCalls); Assert.Equal(1, shell.FolderCalls);
+                Assert.Contains("opened folder through fixture shell", vm.JournalActionStatus);
+                Assert.Contains(vm.Logs, x => x.Contains("action=open-log result=ok method=unelevated-shell", StringComparison.Ordinal));
+                Assert.Contains(vm.Logs, x => x.Contains("action=open-folder result=ok method=unelevated-shell", StringComparison.Ordinal));
+            }
+            finally { window.Close(); }
+        });
+    }
+
+    [Fact]
+    public async Task JournalRetryAndStopClicksHaveExactlyOneTerminalResult()
+    {
+        await Sta.Run(async () =>
+        {
+            using var vm = new MainViewModel(new SettingsStore(root), new AppSettings());
+            var window = new MainWindow(vm);
+            try
+            {
+                Assert.IsType<Button>(window.FindName("JournalRetryButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.IsType<Button>(window.FindName("JournalStopButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                for (var attempt = 0; attempt < 120 && (vm.Busy || !vm.Logs.Any(x => x.Contains("action=stop-all result=", StringComparison.Ordinal))); attempt++) await Task.Delay(25);
+                Assert.False(vm.Busy);
+                Assert.Contains(vm.Logs, x => x.Contains("action=retry-network begin", StringComparison.Ordinal));
+                Assert.Contains(vm.Logs, x => x.Contains("action=retry-network result=", StringComparison.Ordinal));
+                Assert.Contains(vm.Logs, x => x.Contains("action=stop-all begin", StringComparison.Ordinal));
+                Assert.Contains(vm.Logs, x => x.Contains("action=stop-all result=", StringComparison.Ordinal));
+            }
+            finally { window.Close(); }
+        });
+    }
+
+    [Fact]
     public void JournalMarkupExposesAutomationIdsAndVisibleActionFeedback()
     {
         var xaml = File.ReadAllText(Path.Combine(RoutingTests.FindRoot(), "src", "NetCat.UI", "MainWindow.xaml"));
         foreach (var id in new[] { "journal-check-dns", "journal-retry-network", "journal-stop-all", "journal-open-log", "journal-open-folder", "journal-action-status" })
             Assert.Contains($"AutomationId=\"{id}\"", xaml);
-        Assert.Contains("Text=\"{Binding Status}\"", xaml);
+        Assert.Contains("Text=\"{Binding JournalActionStatus}\"", xaml);
     }
 }

@@ -429,6 +429,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IDesiredRunti
     }
     private string status = "Готов к настройке";
     public string Status { get => status; set => SetProperty(ref status, value); }
+    private string journalActionStatus = "";
+    public string JournalActionStatus { get => journalActionStatus; set => SetProperty(ref journalActionStatus, value); }
     private bool busy;
     public bool Busy { get => busy; set { SetProperty(ref busy, value); OnPropertyChanged(nameof(Idle)); OnPropertyChanged(nameof(CanCancelOperation)); } }
     public bool Idle => !Busy;

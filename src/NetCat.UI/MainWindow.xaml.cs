@@ -25,12 +25,14 @@ public partial class MainWindow : Window
     private bool exiting, timerBusy;
     private DateTime nextTest = DateTime.Now, nextSubscriptions = DateTime.Now.AddMinutes(1);
     private readonly CancellationTokenSource lifetime = new();
+    private readonly IUnelevatedShellLauncher journalShell;
+    private int journalActionRunning;
     private DateTime nextModuleCheck = DateTime.Now.AddHours(6);
     private int backgroundTicks;
     private readonly Queue<double> traffic = new();
-    public MainWindow(MainViewModel vm)
+    public MainWindow(MainViewModel vm, IUnelevatedShellLauncher? journalShell = null)
     {
-        InitializeComponent(); VM = vm; DataContext = vm;
+        InitializeComponent(); VM = vm; this.journalShell = journalShell ?? new UnelevatedExplorerShellLauncher(); DataContext = vm;
         WindowFrame.Apply(this);
         Closing += WindowClosing;
         StateChanged += (_, _) => SaveCurrentPresentationState();
@@ -409,22 +411,36 @@ public partial class MainWindow : Window
     }
     private void OpenDiagnosticLog_Click(object sender, RoutedEventArgs e)
     {
+        VM.WriteLog("UI_ACTION page=log action=open-log begin");
         try
         {
             var file = System.IO.Path.Combine(VM.Store.Root, "diagnostic.log");
             if (!File.Exists(file)) File.WriteAllText(file, "");
-            OpenExternal(file, "open-log");
+            var result = journalShell.OpenFile(file, VM.Store.Root, Clipboard.SetText, out var message);
+            VM.JournalActionStatus = message;
+            VM.WriteLog($"UI_ACTION page=log action=open-log result={JournalResult(result)}");
         }
-        catch (Exception ex) { VM.WriteLog("Открытие журнала: " + ex.Message); }
+        catch (Exception ex)
+        {
+            VM.JournalActionStatus = "Не удалось открыть журнал: " + ProcessHost.Redact(ex.Message);
+            VM.WriteLog("UI_ACTION page=log action=open-log result=failed");
+        }
     }
     private void OpenLogFolder_Click(object sender, RoutedEventArgs e)
     {
+        VM.WriteLog("UI_ACTION page=log action=open-folder begin");
         try
         {
             Directory.CreateDirectory(VM.Store.Root);
-            OpenExternal(VM.Store.Root, "open-folder");
+            var result = journalShell.OpenFolder(VM.Store.Root, VM.Store.Root, Clipboard.SetText, out var message);
+            VM.JournalActionStatus = message;
+            VM.WriteLog($"UI_ACTION page=log action=open-folder result={JournalResult(result)}");
         }
-        catch (Exception ex) { VM.WriteLog("Открытие папки журнала: " + ex.Message); }
+        catch (Exception ex)
+        {
+            VM.JournalActionStatus = "Не удалось открыть папку журнала: " + ProcessHost.Redact(ex.Message);
+            VM.WriteLog("UI_ACTION page=log action=open-folder result=failed");
+        }
     }
     private async void ApplyTelegramPort_Click(object sender, RoutedEventArgs e) => await VM.RunAsync(async ct =>
     {
@@ -433,10 +449,17 @@ public partial class MainWindow : Window
     });
     private async Task RunJournalActionAsync(string action, Func<CancellationToken, Task> work)
     {
+        if (Interlocked.CompareExchange(ref journalActionRunning, 1, 0) != 0) return;
         VM.WriteLog($"UI_ACTION page=log action={action} begin");
-        await VM.RunAsync(work);
-        VM.WriteLog($"UI_ACTION page=log action={action} result={(VM.Status == "Готово" ? "ok" : "failed")}");
+        try
+        {
+            await VM.RunAsync(work);
+            VM.JournalActionStatus = VM.Status;
+            VM.WriteLog($"UI_ACTION page=log action={action} result={(VM.Status == "Готово" ? "ok" : "failed")}");
+        }
+        finally { Interlocked.Exchange(ref journalActionRunning, 0); }
     }
+    private static string JournalResult(ShellHandoffResult result) => result switch { ShellHandoffResult.OpenedUnelevatedShell => "ok method=unelevated-shell", ShellHandoffResult.FallbackCopied => "fallback-copied", _ => "failed" };
     private async void StopAll_Click(object sender, RoutedEventArgs e) => await RunJournalActionAsync("stop-all", _ => VM.StopComponentsAsync());
     private async void RetryNetwork_Click(object sender, RoutedEventArgs e) => await RunJournalActionAsync("retry-network", VM.RetryNetworkAsync);
     private async void NetworkInfo_Click(object sender, RoutedEventArgs e) => await RunJournalActionAsync("check-physical-dns", _ => { var n = PhysicalNetwork.Capture(VM.State.PhysicalInterface); VM.WriteLog($"Физический адаптер: {n.Name}; DNS: {n.Dns}; суффиксы: {string.Join(", ", n.Suffixes)}. Прямые локальные домены используют этот DNS."); return Task.CompletedTask; });
