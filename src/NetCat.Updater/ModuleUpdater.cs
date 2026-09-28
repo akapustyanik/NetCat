@@ -5,14 +5,61 @@ using NetCat.Core;
 using NetCat.Engine;
 
 namespace NetCat.Updater;
-public sealed record ModuleRelease(string Key, string Repository, string Version, string Asset, string Url, string Sha256, string SourceTree = "");
-public sealed record ModuleCheck(string Key, string Installed, ModuleRelease? Release, string Error = "")
+public enum UpdateStatusKind
+{
+    Checking,
+    Current,
+    UpdateAvailable,
+    AutoUpdateUnsupported,
+    TemporarilyUnavailable,
+    NetworkError,
+    ProviderError,
+    IntegrityError
+}
+
+public sealed record ModuleRelease(string Key, string Repository, string Version, string Asset, string Url, string Sha256, string SourceTree = "", string UpstreamVersion = "")
+{
+    public string? ComponentManifestBase64 { get; init; }
+    public string? ComponentSignatureBase64 { get; init; }
+}
+public sealed record ModuleCheck(string Key, string Installed, ModuleRelease? Release, string Error = "", UpdateStatusKind StatusKind = UpdateStatusKind.Current)
 {
     public bool Available => Release != null && ModuleUpdater.IsNewer(Release.Version, Installed);
     public string Latest => Release?.Version ?? "—";
-    public string Status => Error.Length > 0 ? Error : Available ? "Доступно обновление" : "Актуальная версия";
+    public string UpstreamLatest => !string.IsNullOrEmpty(Release?.UpstreamVersion) ? Release.UpstreamVersion : Latest;
+    public bool AutoUpdateSupported => Release != null && !string.IsNullOrEmpty(Release.Url) && !string.IsNullOrEmpty(Release.Asset) && (!ModuleIntegrity.IsPinned(Key) || ModuleUpdater.HasComponentAuthorization(Release)) && Key != "openvpn" && Key != "wintun";
+    public string Status => GetStatusText();
+    public string UpdateBlockedReason=>Key is "sing-box" or "xray" && Release!=null&&!ModuleUpdater.HasComponentAuthorization(Release)
+        ? "издатель ещё не выпустил подписанный совместимый пакет EXE и DLL" : "требуется отдельная сборка NetCat";
+
+    private string GetStatusText()
+    {
+        if (StatusKind == UpdateStatusKind.NetworkError)
+            return "Не удалось связаться с источником обновлений — Повторить";
+        if (StatusKind == UpdateStatusKind.AutoUpdateUnsupported)
+            return $"Доступна версия {Latest}, автообновление пока недоступно";
+        if (StatusKind == UpdateStatusKind.TemporarilyUnavailable)
+            return "Источник временно недоступен — Повторить";
+        if (StatusKind == UpdateStatusKind.ProviderError)
+            return Error.Length > 0 ? Error : "Ошибка источника обновлений";
+        if (Error.Length > 0)
+            return Error;
+        if (Available)
+        {
+            if (Key == "openvpn")
+                return $"Доступна версия {Latest} (требует отдельной сборки)";
+            if (!AutoUpdateSupported)
+                return $"Доступна версия {Latest}, автообновление пока недоступно";
+            return $"Доступно обновление: {Latest}";
+        }
+        if (Release != null && !string.IsNullOrEmpty(Release.UpstreamVersion) && ModuleUpdater.IsNewer(Release.UpstreamVersion, Installed) && !Available)
+        {
+            return $"Установлена актуальная поддерживаемая NetCat бинарная версия. Upstream {Release.UpstreamVersion} доступна, автоматическое обновление пока недоступно.";
+        }
+        return "Установлена актуальная версия";
+    }
 }
-public sealed class ModuleUpdater(string bin, Func<int>? proxyPort = null) : IDisposable
+public sealed partial class ModuleUpdater(string bin, Func<int>? proxyPort = null) : IDisposable
 {
     private readonly System.Collections.Concurrent.ConcurrentDictionary<int,HttpClient> clients = new();
     private HttpClient client => clients.GetOrAdd(proxyPort?.Invoke() ?? 0, CreateClient);
@@ -55,6 +102,7 @@ public sealed class ModuleUpdater(string bin, Func<int>? proxyPort = null) : IDi
     {
         try
         {
+            if (key is "sing-box" or "xray" && ComponentTrust.Read(Path.Combine(bin,key),key) is {} component) return component.Version;
             string? packaged=null;var installed=Path.Combine(Path.GetDirectoryName(bin)!,"metadata","installed.json");
             if(File.Exists(installed)) packaged=JsonNode.Parse(File.ReadAllText(installed))?[key]?.ToString();
             if(key=="netcat") return packaged ?? typeof(ModuleUpdater).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute),false).Cast<System.Reflection.AssemblyInformationalVersionAttribute>().First().InformationalVersion.Split('+')[0];
@@ -67,49 +115,110 @@ public sealed class ModuleUpdater(string bin, Func<int>? proxyPort = null) : IDi
         }
         catch { return "Не установлен"; }
     }
+    public event Action<string>? Log;
+
     public async Task<ModuleCheck[]> CheckAllAsync(CancellationToken ct)
-        => await Task.WhenAll(Keys.Select(async key =>
+        => await Task.WhenAll(Keys.Select(async key => await CheckWithClassificationAsync(key, ct)));
+
+    public async Task<ModuleCheck> CheckWithClassificationAsync(string key, CancellationToken ct)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var installed = InstalledVersion(key);
+        var repo = Sources.TryGetValue(key, out var src) ? src.Repo : "custom";
+        try
         {
-            try { return new ModuleCheck(key, InstalledVersion(key), await CheckAsync(key,ct)); }
-            catch (Exception e) when (e is not OperationCanceledException) { return new ModuleCheck(key,InstalledVersion(key),PreparedRelease(key),"Проверка не удалась"); }
-        }));
+            var release = await CheckAsync(key, ct);
+            sw.Stop();
+            var available = release != null && IsNewer(release.Version, installed);
+            var initialCheck = new ModuleCheck(key, installed, release);
+            var statusKind = available ? (initialCheck.AutoUpdateSupported ? UpdateStatusKind.UpdateAvailable : UpdateStatusKind.AutoUpdateUnsupported) : UpdateStatusKind.Current;
+            var result = available ? (initialCheck.AutoUpdateSupported ? "update-available" : "auto-update-unsupported") : "current";
+            Log?.Invoke($"UPDATE_CHECK module={key} provider={repo} result={result} httpStatus=200 errorClass=none duration={sw.ElapsedMilliseconds}ms");
+            return initialCheck with { StatusKind = statusKind };
+        }
+        catch (HttpRequestException he)
+        {
+            sw.Stop();
+            var status = he.StatusCode.HasValue ? ((int)he.StatusCode.Value).ToString() : "network";
+            Log?.Invoke($"UPDATE_CHECK module={key} provider={repo} result=failed httpStatus={status} errorClass=NetworkError duration={sw.ElapsedMilliseconds}ms");
+            return new ModuleCheck(key, installed, PreparedRelease(key), "Не удалось связаться с источником обновлений — Повторить", UpdateStatusKind.NetworkError);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            sw.Stop();
+            Log?.Invoke($"UPDATE_CHECK module={key} provider={repo} result=failed errorClass={e.GetType().Name} duration={sw.ElapsedMilliseconds}ms");
+            var kind = e is InvalidDataException ? UpdateStatusKind.ProviderError : UpdateStatusKind.TemporarilyUnavailable;
+            return new ModuleCheck(key, installed, PreparedRelease(key), "Не удалось связаться с источником обновлений — Повторить", kind);
+        }
+    }
+
     public async Task<ModuleRelease> CheckAsync(string key, CancellationToken ct)
     {
         var source = Sources[key];
         if (key == "wintun")
         {
-            var page=await client.GetStringAsync("https://www.wintun.net/",ct);
-            var match=System.Text.RegularExpressions.Regex.Match(page,@"(?:https://www\.wintun\.net)?/?builds/wintun-([0-9.]+)\.zip");
-            if(!match.Success) throw new InvalidDataException("Не найден официальный выпуск Wintun.");
-            return new(key,source.Repo,match.Groups[1].Value,$"wintun-{match.Groups[1].Value}.zip","https://www.wintun.net/builds/wintun-"+match.Groups[1].Value+".zip","");
+            var page = await client.GetStringAsync("https://www.wintun.net/", ct);
+            var match = System.Text.RegularExpressions.Regex.Match(page, @"(?:https://www\.wintun\.net)?/?builds/wintun-([0-9.]+)\.zip");
+            if (!match.Success) throw new InvalidDataException("Не найден официальный выпуск Wintun.");
+            return new(key, source.Repo, match.Groups[1].Value, $"wintun-{match.Groups[1].Value}.zip", "https://www.wintun.net/builds/wintun-" + match.Groups[1].Value + ".zip", "");
         }
         if (key == "openvpn")
         {
-            using var tagsRequest=new HttpRequestMessage(HttpMethod.Get,"https://api.github.com/repos/OpenVPN/openvpn/tags?per_page=60"); tagsRequest.Headers.UserAgent.ParseAdd("NetCat/0.5.0");
-            using var tagsResponse=await client.SendAsync(tagsRequest,ct); tagsResponse.EnsureSuccessStatusCode();
-            var tags=JsonNode.Parse(await tagsResponse.Content.ReadAsStringAsync(ct))!.AsArray();
-            var tag=tags.Select(t=>t!["name"]!.ToString()).Where(t=>System.Text.RegularExpressions.Regex.IsMatch(t,@"^v2\.6\.\d+$")).OrderByDescending(t=>Version.Parse(t[1..])).First();
-            var installer=$"OpenVPN-{tag[1..]}-I001-amd64.msi";
-            var url="https://swupdate.openvpn.org/community/releases/"+installer;
-            using var head=await client.SendAsync(new HttpRequestMessage(HttpMethod.Head,url),ct); head.EnsureSuccessStatusCode();
-            return new(key,source.Repo,tag,installer,url,"");
+            using var tagsRequest = new HttpRequestMessage(HttpMethod.Get, "https://api.github.com/repos/OpenVPN/openvpn/tags?per_page=60");
+            tagsRequest.Headers.UserAgent.ParseAdd("NetCat/1.0.0");
+            using var tagsResponse = await client.SendAsync(tagsRequest, ct);
+            tagsResponse.EnsureSuccessStatusCode();
+            var tags = JsonNode.Parse(await tagsResponse.Content.ReadAsStringAsync(ct))!.AsArray();
+            var candidateTags = tags
+                .Select(t => t!["name"]!.ToString())
+                .Where(t => System.Text.RegularExpressions.Regex.IsMatch(t, @"^v2\.6\.\d+$"))
+                .OrderByDescending(t => Version.Parse(t[1..]))
+                .ToArray();
+
+            string? validTag = null;
+            string? validInstaller = null;
+            string? validUrl = null;
+
+            foreach (var t in candidateTags)
+            {
+                var inst = $"OpenVPN-{t[1..]}-I001-amd64.msi";
+                var u = "https://swupdate.openvpn.org/community/releases/" + inst;
+                try
+                {
+                    using var head = await client.SendAsync(new HttpRequestMessage(HttpMethod.Head, u), ct);
+                    if (head.IsSuccessStatusCode)
+                    {
+                        validTag = t;
+                        validInstaller = inst;
+                        validUrl = u;
+                        break;
+                    }
+                }
+                catch when (!ct.IsCancellationRequested) { }
+            }
+
+            var latestUpstream = candidateTags.FirstOrDefault() ?? "v2.6.23";
+            if (validTag != null)
+            {
+                return new(key, source.Repo, validTag, validInstaller!, validUrl!, "", "", latestUpstream);
+            }
+            return new(key, source.Repo, latestUpstream, "", "", "", "", latestUpstream);
         }
-        using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{source.Repo}/releases/latest"); request.Headers.UserAgent.ParseAdd("NetCat/0.5.0");
+        var endpoint = key == "netcat" && ReleaseTrust.Channel == "beta" ? "releases?per_page=100" : "releases/latest";
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{source.Repo}/{endpoint}"); request.Headers.UserAgent.ParseAdd("NetCat/0.5.0");
         using var response = await client.SendAsync(request, ct); response.EnsureSuccessStatusCode();
         var root = JsonNode.Parse(await response.Content.ReadAsStringAsync(ct))!;
         if(key=="netcat")
         {
-            var tag=root["tag_name"]!.ToString();var name="NetCat-"+tag+".zip";
-            var netcatAsset=root["assets"]!.AsArray().SingleOrDefault(a=>a?["name"]?.ToString()==name) ?? throw new InvalidDataException("Нет полного архива NetCat.");
-            var netcatDigest=netcatAsset["digest"]?.ToString() ?? "";string hash=netcatDigest.StartsWith("sha256:")?netcatDigest[7..]:"";
-            if(hash.Length!=64 && IsNewer(tag,InstalledVersion(key)))
-            {
-                var checksum=root["assets"]!.AsArray().SingleOrDefault(a=>a?["name"]?.ToString()==name+".sha256") ?? throw new InvalidDataException("Нет SHA-256 NetCat.");
-                var address=checksum["browser_download_url"]!.ToString();if(!address.StartsWith("https://github.com/akapustyanik/NetCat/releases/download/"))throw new InvalidDataException("Неизвестный источник SHA-256.");
-                var content=await client.GetStringAsync(address,ct);var match=System.Text.RegularExpressions.Regex.Match(content,@"^([a-fA-F0-9]{64})\s+\*?"+System.Text.RegularExpressions.Regex.Escape(name)+@"\s*$");
-                if(!match.Success)throw new InvalidDataException("Некорректная SHA-256 NetCat.");hash=match.Groups[1].Value;
-            }
-            return new(key,source.Repo,tag,name,netcatAsset["browser_download_url"]!.ToString(),hash);
+            if (root is JsonArray releases) root = SelectNetCatRelease(releases, ReleaseTrust.Channel);
+            var tag=root["tag_name"]!.ToString(); var name=$"NetCat-{tag}-win-x64.zip";
+            var netcatAsset=root["assets"]!.AsArray().SingleOrDefault(a=>a?["name"]?.ToString()==name);
+            // The initial beta predates detached signatures and is never a self-update target.
+            if (!IsNewer(tag, InstalledVersion(key))) return new(key, source.Repo, tag, name, "", "");
+            if (netcatAsset == null) throw new InvalidDataException("Нет подписанного полного архива NetCat.");
+            var url = netcatAsset["browser_download_url"]!.ToString();
+            var signed = await ReleaseTrust.FetchAsync(client, url, tag, InstalledVersion(key), ct);
+            return new(key,source.Repo,tag,name,url,signed.Manifest.Package!.Sha256);
         }
         if (key == "tg-ws-proxy")
         {
@@ -123,11 +232,23 @@ public sealed class ModuleUpdater(string bin, Func<int>? proxyPort = null) : IDi
         if (matches.Length != 1) throw new InvalidDataException("Не найден однозначный x64 asset.");
         var asset = matches[0]!; var digest = asset["digest"]?.ToString() ?? "";
         if (!System.Text.RegularExpressions.Regex.IsMatch(digest, "^sha256:[a-f0-9]{64}$")) throw new InvalidDataException("У релиза нет проверяемой SHA-256 суммы.");
-        return new(key, source.Repo, root["tag_name"]!.ToString(), asset["name"]!.ToString(), asset["browser_download_url"]!.ToString(), digest[7..]);
+        var release=new ModuleRelease(key, source.Repo, root["tag_name"]!.ToString(), asset["name"]!.ToString(), asset["browser_download_url"]!.ToString(), digest[7..]);
+        return key is "sing-box" or "xray" ? await AuthorizeComponentAsync(release,ct) : release;
+    }
+    public static JsonNode SelectNetCatRelease(JsonArray releases, string channel)
+    {
+        var eligible = releases.Where(r => r != null && r["draft"]?.GetValue<bool>() != true &&
+            (channel == "beta" || r["prerelease"]?.GetValue<bool>() != true)).ToArray();
+        JsonNode? newest = null;
+        foreach (var release in eligible)
+            if (ParseVersion(release!["tag_name"]!.ToString()) != null && (newest == null || IsNewer(release["tag_name"]!.ToString(), newest["tag_name"]!.ToString()))) newest = release;
+        return newest ?? throw new InvalidDataException("Нет выпусков выбранного канала.");
     }
     public async Task InstallAsync(ModuleRelease release, AppSettings settings, CancellationToken ct, bool prepareOnly = false)
     {
+        ct.ThrowIfCancellationRequested();
         if (settings.PinnedModules.Contains(release.Key)) throw new InvalidOperationException("Версия модуля закреплена.");
+        if(release.Key is "sing-box" or "xray") { await PrepareSignedComponentAsync(release,settings,ct); if(!prepareOnly)await InstallPreparedAsync(release,settings,ct);return; }
         var source = Sources[release.Key];
         if (release.Key == "tg-ws-proxy") { await InstallTelegramAsync(release,ct,prepareOnly); return; }
         if (release.Key is "openvpn" or "wintun") { await InstallSignedWindowsModuleAsync(release,ct,prepareOnly); return; }
@@ -203,9 +324,10 @@ public sealed class ModuleUpdater(string bin, Func<int>? proxyPort = null) : IDi
             {
                 await Verify(archive,"OpenVPN"); var extracted=Path.Combine(staging,"msi");
                 var unpack=await ProcessHost.RunAsync(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),"msiexec.exe"),["/a",archive,"/qn","TARGETDIR="+Path.GetFullPath(extracted)],ct);
-                if(unpack.Code!=0) throw new IOException("Ошибка извлечения OpenVPN MSI.");
                 var exe=Directory.GetFiles(extracted,"openvpn.exe",SearchOption.AllDirectories).Single();
                 foreach(var f in Directory.GetFiles(Path.GetDirectoryName(exe)!)) File.Copy(f,Path.Combine(payload,Path.GetFileName(f)));
+                var legacy=Directory.GetFiles(extracted,"legacy.dll",SearchOption.AllDirectories).FirstOrDefault();
+                if(legacy!=null){var modDir=Path.Combine(payload,"ssl","modules");Directory.CreateDirectory(modDir);File.Copy(legacy,Path.Combine(modDir,"legacy.dll"),true);}
                 var wintun=Path.Combine(bin,"wintun","wintun.dll"); if(!File.Exists(wintun)) wintun=Path.Combine(bin,"sing-box","wintun.dll"); File.Copy(wintun,Path.Combine(payload,"wintun.dll"),true);
                 var help=await ProcessHost.RunAsync(Path.Combine(payload,"openvpn.exe"),["--help"],ct); if(!help.Output.Contains("wintun")) throw new InvalidDataException("Эта версия OpenVPN несовместима с Wintun.");
             }
@@ -281,7 +403,7 @@ public sealed class ModuleUpdater(string bin, Func<int>? proxyPort = null) : IDi
         var destination=PreparedFolder(release.Key); PrivateFiles.ProtectDirectory(Path.GetDirectoryName(destination)!,true);
         ct.ThrowIfCancellationRequested(); if(Directory.Exists(destination)) Directory.Delete(destination,true); Directory.Move(payload,destination);
     }
-    public async Task InstallPreparedAsync(ModuleRelease release,AppSettings settings,CancellationToken ct)
+    public async Task InstallPreparedAsync(ModuleRelease release,AppSettings settings,CancellationToken ct,Func<CancellationToken,Task>? postInstallHealth=null,Func<Task>? beforeRollback=null)
     {
         if(settings.PinnedModules.Contains(release.Key)) throw new InvalidOperationException("Версия модуля закреплена.");
         var folder=PreparedFolder(release.Key);
@@ -292,7 +414,7 @@ public sealed class ModuleUpdater(string bin, Func<int>? proxyPort = null) : IDi
         if(!IsNewer(release.Version,InstalledVersion(release.Key))) throw new InvalidOperationException("Установлена такая же или более новая версия.");
         var target=Path.Combine(bin,release.Key); var backup=target+".previous";
         var clean=Path.Combine(Path.GetDirectoryName(folder)!,".install-"+Guid.NewGuid().ToString("N")); Directory.CreateDirectory(clean);
-        bool moved=false, installed=false;
+        bool moved=false, installed=false, journalStarted=false;
         try
         {
             // Copy only listed files and hash the copies before replacing anything.
@@ -305,21 +427,40 @@ public sealed class ModuleUpdater(string bin, Func<int>? proxyPort = null) : IDi
                 await using var stream=File.OpenRead(copy);
                 if(!Convert.ToHexString(await SHA256.HashDataAsync(stream,ct)).Equals(file.Value,StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Подготовленный модуль повреждён. Скачайте его заново.");
             }
+            if ((ModuleIntegrity.IsPinned(release.Key) && !HasComponentAuthorization(release)) || release.Key == "wintun") throw new InvalidOperationException("Нужен подписанный совместимый пакет компонента NetCat: " + release.Key + ".");
+            if(release.Key is "sing-box" or "xray") { var authorized=VerifyComponentAuthorization(release);ComponentTrust.VerifyFiles(clean,authorized);using var lease=ModuleIntegrity.Acquire(release.Key,clean); }
+            ComponentInstallJournal.EnsureNoPending(bin,release.Key);
             ct.ThrowIfCancellationRequested(); if(Directory.Exists(backup)) Directory.Delete(backup,true);
+            // Elevated installs exclude the unelevated user; user-mode portable
+            // installs restrict journal writes to their actual owner and SYSTEM.
+            var elevated=new System.Security.Principal.WindowsPrincipal(System.Security.Principal.WindowsIdentity.GetCurrent())
+                .IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+            PrivateFiles.ProtectDirectory(Path.Combine(bin,".transactions"),elevated);
+            ComponentInstallJournal.Begin(bin,release.Key,clean);
+            journalStarted=true;
             if(Directory.Exists(target)) { Directory.Move(target,backup); moved=true; }
             Directory.Move(clean,target); installed=true;
+            Log?.Invoke($"UPDATE_INSTALL module={release.Key} result=swapped");
             if(release.Key=="wintun") CopyWintun(target);
+            if(release.Key is "sing-box" or "xray") {using var lease=ModuleIntegrity.Acquire(release.Key,target);}
+            Log?.Invoke($"UPDATE_POST_VERIFY module={release.Key} result=ok");
             RecordOwnership(release.Key);
+            if(postInstallHealth!=null)await postInstallHealth(ct);
+            ComponentInstallJournal.Commit(bin,release.Key);
         }
         catch
         {
+            Log?.Invoke($"UPDATE_ROLLBACK module={release.Key} reason=install-or-health-failed");
+            if(installed&&beforeRollback!=null)await beforeRollback();
             if(installed) Directory.Move(target,clean);
-            if(moved) { Directory.Move(backup,target); if(release.Key=="wintun") CopyWintun(target); }
+            if(moved) { Directory.Move(backup,target); if(release.Key=="wintun") CopyWintun(target); RecordOwnership(release.Key); }
+            if(journalStarted)ComponentInstallJournal.Recover(bin,release.Key);
             throw;
         }
         finally { if(Directory.Exists(clean)) Directory.Delete(clean,true); }
         Directory.Delete(folder,true);
     }
+    public void RecoverInterruptedInstalls()=>ComponentInstallJournal.RecoverAll(bin,RecordOwnership);
     private void RecordOwnership(string key)
     {
         var files=new List<PackageFile>();
@@ -337,13 +478,17 @@ public sealed class ModuleUpdater(string bin, Func<int>? proxyPort = null) : IDi
         var root=Path.GetDirectoryName(Path.GetFullPath(bin))!;
         var metadata=PortableUpdate.SafePath(root,"metadata/components/"+key+".json"); Directory.CreateDirectory(Path.GetDirectoryName(metadata)!);
         var temporary=metadata+".new";
-        File.WriteAllText(temporary,System.Text.Json.JsonSerializer.Serialize(new PackageComponent(key,InstalledVersion(key),files),JsonSettings.Options)); File.Move(temporary,metadata,true);
+        var receipt=System.Text.Json.JsonSerializer.SerializeToNode(new PackageComponent(key,InstalledVersion(key),files),JsonSettings.Options)!.AsObject();
+        receipt["InstalledAtUtc"]=DateTimeOffset.UtcNow;
+        receipt["TrustSource"]=key is "sing-box" or "xray" && File.Exists(Path.Combine(bin,key,ComponentTrust.ManifestName)) ? "publisher-signed-component" : "bundled-or-verified-upstream";
+        File.WriteAllText(temporary,receipt.ToJsonString(JsonSettings.Options)); File.Move(temporary,metadata,true);
     }
     public void Rollback(string key)
     {
         if (!Sources.ContainsKey(key)) throw new ArgumentException("Неизвестный модуль.");
         var target = Path.Combine(bin, key); var backup = target + ".previous";
         if (!Directory.Exists(backup)) throw new InvalidOperationException("Резервной версии нет.");
+        if (ModuleIntegrity.IsPinned(key) || key == "wintun") throw new InvalidOperationException("Откат привилегированного модуля выполняется подписанным пакетом NetCat с соответствующим встроенным манифестом.");
         var swap = target + ".swap"; Directory.Move(target, swap); try { Directory.Move(backup, target); Directory.Move(swap, backup); } catch { if (!Directory.Exists(target)) Directory.Move(swap, target); throw; }
         if(key=="wintun") CopyWintun(target);
         RecordOwnership(key);

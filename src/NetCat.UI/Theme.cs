@@ -5,6 +5,7 @@ public static class Theme
 {
     public static void Apply(string baseHex, string accentHex)
     {
+        if (Application.Current == null) return;
         var surface = (Color)ColorConverter.ConvertFromString(baseHex); var accent = (Color)ColorConverter.ConvertFromString(accentHex);
         bool dark = Luminance(surface) < .35;
         Color Mix(Color a, Color b, double amount) => Color.FromRgb((byte)(a.R + (b.R - a.R) * amount), (byte)(a.G + (b.G - a.G) * amount), (byte)(a.B + (b.B - a.B) * amount));

@@ -1,9 +1,11 @@
-﻿param([string]$Root=(Split-Path $PSScriptRoot -Parent))
+param([string]$Root=(Split-Path $PSScriptRoot -Parent))
 $ErrorActionPreference='Stop'
 $taskRoot=(Resolve-Path -LiteralPath $Root).Path
-$taskRun=Join-Path $taskRoot ('artifacts/zapret-live-'+[guid]::NewGuid().ToString('N'))
+$taskLogs=Join-Path $taskRoot 'artifacts/test-logs'
+New-Item -ItemType Directory -Path $taskLogs -Force | Out-Null
+$taskRun=Join-Path $taskLogs ('zapret-live-'+[guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $taskRun | Out-Null
-$taskReport=Join-Path $taskRoot 'artifacts/zapret-live-report.json'
+$taskReport=Join-Path $taskLogs 'zapret-live-report.json'
 $taskResults=@(); $taskOrphans=@()
 function Test-Alive([int]$ProcessId) { return $null -ne (Get-Process -Id $ProcessId -ErrorAction SilentlyContinue) }
 function Wait-Check([scriptblock]$Check) { $taskLimit=[DateTime]::UtcNow.AddSeconds(15); while(-not (& $Check)) { if([DateTime]::UtcNow -gt $taskLimit) {throw 'Lifecycle verification timed out.'}; Start-Sleep -Milliseconds 30 } }

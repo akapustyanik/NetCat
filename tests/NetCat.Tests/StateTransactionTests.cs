@@ -5,7 +5,7 @@ using Xunit;
 namespace NetCat.Tests;
 public sealed class StateTransactionTests
 {
-    private static string Folder()=>Path.Combine(RoutingTests.FindRoot(),"artifacts","state-"+Guid.NewGuid().ToString("N"));
+    private static string Folder() { var f = RoutingTests.TestArtifacts("state-"+Guid.NewGuid().ToString("N")); Directory.CreateDirectory(f); return f; }
     private static AppSettings Settings() {var p=ProfileImporter.ParseLink("socks://192.0.2.1:1080");return new(){Tun=false,Profiles=[p],MainProfileId=p.Id,SocksPort=OpenVpnService.FreePort()};}
     [Fact]
     public async Task InvalidEditLeavesStateRuntimeAndSavedSettingsUntouchedAndCanRetryById()
@@ -15,7 +15,7 @@ public sealed class StateTransactionTests
         var port=router.LatencyPort; var next=JsonSettings.Clone(old); next.Profiles[0].Port=0;
         var transaction=new SettingsTransaction();
         Task Validate(AppSettings s,CancellationToken _) {SettingsValidation.Validate(s);return Task.CompletedTask;}
-        await Assert.ThrowsAsync<FormatException>(()=>transaction.ExecuteAsync(old,next,Validate,(s,t)=>router.SwitchProfileAsync(s,t),store.SaveAsync,(s,t)=>router.SetVpnAsync(s,true,t),router.StopAllAsync));
+        await Assert.ThrowsAsync<FormatException>(()=>transaction.ExecuteAsync(old,next,Validate,(s,t)=>router.EnsureRunningAsync(s,PhysicalNetwork.Capture(""),"test-transaction",t),store.SaveAsync,(s,t)=>router.SetVpnAsync(s,true,t),router.StopAllAsync));
         Assert.Equal(1080,old.Profiles[0].Port); Assert.Equal(1080,store.Load().Profiles[0].Port);Assert.True(router.VpnRunning);Assert.Equal(port,router.LatencyPort);
         var id=old.Profiles[0].Id;next=JsonSettings.Clone(old);next.Profiles[next.Profiles.FindIndex(p=>p.Id==id)].Name="Retry";
         var result=await transaction.ExecuteAsync(old,next,Validate,null,store.SaveAsync,null,router.StopAllAsync);
@@ -29,7 +29,7 @@ public sealed class StateTransactionTests
         var next=JsonSettings.Clone(old);var newer=ProfileImporter.ParseLink("socks://192.0.2.2:1080");next.Profiles.Add(newer);next.MainProfileId=newer.Id;
         var transaction=new SettingsTransaction(); bool applied=false, rolledBack=false;
         await Assert.ThrowsAnyAsync<Exception>(()=>transaction.ExecuteAsync(old,next,(s,_)=>Task.CompletedTask,
-            async (s,t)=>{await router.SwitchProfileAsync(s,t,preflight:false);applied=router.ActiveProfileId==newer.Id;},
+            async (s,t)=>{await router.EnsureRunningAsync(s,PhysicalNetwork.Capture(""),"test-transaction",t);applied=router.ActiveProfileId==newer.Id;},
             _=>throw new IOException("injected save failure"),async(s,t)=>{rolledBack=true;if(rollbackFails)throw new IOException("injected rollback failure");await router.SetVpnAsync(s,true,t);},router.StopAllAsync));
         Assert.True(applied);Assert.True(rolledBack);Assert.Equal(old.MainProfileId,store.Load().MainProfileId);
         if(rollbackFails)AssertStopped(router);else {Assert.True(router.VpnRunning);Assert.Equal(old.MainProfileId,router.ActiveProfileId);}

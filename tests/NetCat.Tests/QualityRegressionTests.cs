@@ -120,7 +120,7 @@ public sealed class QualityRegressionTests
         using var handler=new ProbeHandler();using var client=new HttpClient(handler);bool ws=false;
         var result=await ZapretProbes.RunAsync(client,ZapretProbes.Defaults,CancellationToken.None,(uri,_)=>{Assert.Equal("gateway.discord.gg",uri.Host);ws=true;return Task.CompletedTask;});
         Assert.True(ws);Assert.Equal(5,result.Count);Assert.All(result,r=>Assert.True(r.Success));Assert.Equal(4,handler.Seen.Count);
-        Assert.Contains("Voice UDP: не проверялось",ZapretProbes.Summary(result,"Discord"));
+        Assert.Contains("Voice UDP: автоматически не проверяется",ZapretProbes.Summary(result,"Discord"));
         handler.BadGateway=true;ws=false;result=await ZapretProbes.RunAsync(client,ZapretProbes.Defaults,CancellationToken.None,(_,_)=>{ws=true;return Task.CompletedTask;});
         Assert.False(ws);Assert.Contains(result,r=>r.Name=="Gateway discovery"&&!r.Success);
     }

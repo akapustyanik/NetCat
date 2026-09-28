@@ -7,6 +7,31 @@ public enum RuleKind { Domain, ExactDomain, Process, ExecutablePath, IpCidr, Geo
 public enum RouteTarget { Direct, Vpn, OpenVpn, Block }
 public enum ServiceRoute { Vpn, Zapret }
 public enum RoutingMode { Rules, Global, SelectiveVpn, SelectiveDirect }
+public enum NetworkLifecycleState { Normal, NetworkTransition, Rebuilding, NetworkUnavailable }
+public enum WindowPresentationState { VisibleNormal, VisibleMaximized, HiddenToTray }
+public enum ConvergencePhase { Starting, WaitingForPhysicalNetwork, Reconciling, Degraded, Converged }
+
+public sealed record ZapretObservedState(
+    bool IsRunning,
+    bool IsReady,
+    bool Owned,
+    int ProcessId,
+    DateTimeOffset ProcessStartTime,
+    int BoundPhysicalInterfaceIndex,
+    string ConfigFingerprint,
+    string? LastExitReason
+);
+
+public sealed record DesiredRuntimeState
+{
+    public bool MainVpnEnabled { get; init; }
+    public bool TunEnabled { get; init; } = true;
+    public bool ZapretEnabled { get; init; }
+    public bool OpenVpnEnabled { get; init; }
+    public Guid? SelectedVpnProfileId { get; init; }
+    public Guid? SelectedOpenVpnProfileId { get; init; }
+    public DateTimeOffset LastUpdatedUtc { get; init; } = DateTimeOffset.UtcNow;
+}
 
 public sealed class Profile : System.ComponentModel.INotifyPropertyChanged
 {
@@ -18,11 +43,14 @@ public sealed class Profile : System.ComponentModel.INotifyPropertyChanged
     public int Port { get; set; } = 443;
     public string OutboundJson { get; set; } = "{}";
     public string OpenVpnConfig { get; set; } = "";
+    public bool OpenVpnLegacyProviderRequired { get; set; } = false;
     public string Username { get; set; } = "";
     public string Password { get; set; } = "";
     public Guid? SubscriptionId { get; set; }
     public string SubscriptionItemId { get; set; } = "";
     public bool Candidate { get; set; } = true;
+    public List<string> LearnedRoutes { get; set; } = [];
+    public bool AllowPublicPushedRoutes { get; set; } = false;
     private string result = "Не проверен";
     [JsonIgnore] public string Result { get => result; set { result = value; PropertyChanged?.Invoke(this,new(nameof(Result))); } }
     private string resultDetails = "Проверка ещё не выполнялась.";
@@ -86,6 +114,10 @@ public sealed class AppSettings : System.ComponentModel.INotifyPropertyChanged
     public ServiceRoute YouTube { get => _youTube; set => SetField(ref _youTube, value); }
     private ServiceRoute _discord = ServiceRoute.Vpn;
     public ServiceRoute Discord { get => _discord; set => SetField(ref _discord, value); }
+    private bool? _autostart;
+    public bool? Autostart { get => _autostart; set => SetField(ref _autostart, value); }
+    private bool _restoreConnectionsOnStartup = true;
+    public bool RestoreConnectionsOnStartup { get => _restoreConnectionsOnStartup; set => SetField(ref _restoreConnectionsOnStartup, value); }
     private bool _telegramSocks;
     public bool TelegramSocks { get => _telegramSocks; set => SetField(ref _telegramSocks, value); }
     private bool _telegramVpnDefault = true;
@@ -141,8 +173,15 @@ public sealed class AppSettings : System.ComponentModel.INotifyPropertyChanged
     public HashSet<string> PinnedModules { get; set; } = [];
     [JsonIgnore] public string Scenario => $"youtube-{YouTube}_discord-{Discord}";
 }
-public sealed record NetworkSnapshot(string Name, int Index, string Address, string Dns, string[] Suffixes, bool HasIpv6DefaultRoute = false, string Ipv6Address = "");
-public sealed record OpenVpnLink(string Name, int Index, string Address, string Gateway, string Dns);
+public sealed record NetworkSnapshot(string Name, int Index, string Address, string Dns, string[] Suffixes, bool HasIpv6DefaultRoute = false, string Ipv6Address = "", string DefaultRoute = "");
+public sealed record OpenVpnLink(string Name, int Index, string Address, string Gateway, string Dns, IReadOnlyList<string>? PushedRoutes = null)
+{
+    public int DnsPort { get; init; } = 53;
+    public Guid? ProfileId { get; init; }
+    public long Generation { get; init; }
+    public Guid RouteOwnerId { get; init; }
+    public IReadOnlyList<string> LearnedRoutes => PushedRoutes ?? Array.Empty<string>();
+}
 public sealed record DelayResult(bool Success, int Milliseconds, string Error = "");
 public sealed record ZapretTestRecord(string File, string Scenario, DateTimeOffset At, string YouTube, string Discord, bool Passed, int Score, int Delay, string Details);
 public static class JsonSettings

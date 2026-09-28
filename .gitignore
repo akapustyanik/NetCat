@@ -29,3 +29,7 @@ runtime/
 
 # Geodata and binary databases
 *.dat
+
+*.dpapi
+*.p12
+*.seed

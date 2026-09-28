@@ -4,6 +4,13 @@ using NetCat.Engine;
 using NetCat.Network;
 using NetCat.Core;
 
+if(args.Length>=2 && args[0]=="--config")
+{
+    // Harmless preflight stand-in: records that the client would have launched.
+    const string marker="# NETCAT_TEST_PREFLIGHT_MARKER ";
+    var line=File.ReadLines(args[1]).Single(s=>s.StartsWith(marker,StringComparison.Ordinal));
+    File.WriteAllText(line[marker.Length..],"launched");return;
+}
 if(args[0].StartsWith("--wf-",StringComparison.Ordinal)) {await Task.Delay(TimeSpan.FromMinutes(2));return;} // Harmless winws stand-in for cancellation tests.
 var mode=args[0]; var file=Path.GetFullPath(args[1]);
 if(mode=="dry-run")
@@ -19,11 +26,20 @@ if(mode=="dry-run")
     File.WriteAllText(file,checkedCount.ToString());return;
 }
 if(mode=="leaf") { await Task.Delay(TimeSpan.FromMinutes(2)); return; }
+if(mode=="publication-race")
+{
+    await PublishAsync(file,"[1,2]",async()=>
+    {
+        File.WriteAllText(file+".writing","");
+        while(!File.Exists(file+".release"))await Task.Delay(20);
+    });
+    return;
+}
 if(mode is "child" or "child-exit")
 {
     var psi=new ProcessStartInfo(Environment.ProcessPath!) {UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden}; psi.ArgumentList.Add("leaf"); psi.ArgumentList.Add(file);
     using var leaf=Process.Start(psi)!;
-    File.WriteAllText(file,JsonSerializer.Serialize(new[]{Environment.ProcessId,leaf.Id}));
+    await PublishAsync(file,JsonSerializer.Serialize(new[]{Environment.ProcessId,leaf.Id}));
     if(mode=="child") await Task.Delay(TimeSpan.FromMinutes(2));
     return;
 }
@@ -60,3 +76,21 @@ File.WriteAllText(file+".done","done");
 GC.KeepAlive(owner);
 if(command=="exit") Environment.Exit(0);
 await Task.Delay(TimeSpan.FromMinutes(2));
+
+// File existence is the parent's readiness signal. Publish only after the writer
+// is closed; a visible Create/Write file can still be locked or contain partial JSON.
+static async Task PublishAsync(string path,string contents,Func<Task>? whileWriting=null)
+{
+    var temporary=path+"."+Guid.NewGuid().ToString("N")+".pending";
+    try
+    {
+        await using(var stream=new FileStream(temporary,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+        {
+            await using var writer=new StreamWriter(stream);
+            await writer.WriteAsync(contents);await writer.FlushAsync();
+            if(whileWriting!=null)await whileWriting();
+        }
+        File.Move(temporary,path);
+    }
+    finally{if(File.Exists(temporary))File.Delete(temporary);}
+}

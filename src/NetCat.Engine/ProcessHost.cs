@@ -12,8 +12,10 @@ public sealed class ProcessHost : IDisposable
     private readonly object sync = new();
     private bool disposed, stopping;
     private Task readers = Task.CompletedTask;
+    private IDisposable? moduleLease;
     private readonly System.Collections.Concurrent.ConcurrentQueue<string> output = new();
     public event Action<string>? Line;
+    public event Action<int, int>? Exited;
     public bool Running { get { lock(sync) return process is { HasExited: false }; } }
     public int Id { get { lock(sync) return process?.Id ?? 0; } }
     public string LastOutput => string.Join(Environment.NewLine, output);
@@ -25,7 +27,7 @@ public sealed class ProcessHost : IDisposable
         if (job.IsInvalid || !SetInformationJobObject(job, 9, ref info, (uint)Marshal.SizeOf<JobInfo>())) { var error=new System.ComponentModel.Win32Exception(); job.Dispose(); throw error; }
         return job;
     }
-    public void Start(string executable, IEnumerable<string> args, string? directory = null, bool log = true)
+    public void Start(string executable, IEnumerable<string> args, string? directory = null, bool log = true, IDictionary<string, string>? environment = null)
     {
         lock(sync)
         {
@@ -33,7 +35,26 @@ public sealed class ProcessHost : IDisposable
             if (Running || stopping) throw new InvalidOperationException("Процесс уже запущен или останавливается.");
             job.Dispose(); job=NewJob();
             output.Clear(); process?.Dispose(); process=null;
-            var started=OwnedProcess.Start(job,executable,args,directory); process=started.Process;
+            moduleLease?.Dispose(); moduleLease=ModuleIntegrity.AcquireForExecutable(executable);
+            OwnedProcess.Started started;
+            try { started=OwnedProcess.Start(job,executable,args,directory,environment); process=started.Process; }
+            catch { moduleLease?.Dispose(); moduleLease=null; throw; }
+            var currentProc = process;
+            try
+            {
+                currentProc.EnableRaisingEvents = true;
+                currentProc.Exited += (_, _) =>
+                {
+                    int pid = 0, exitCode = -1;
+                    try { pid = currentProc.Id; exitCode = currentProc.ExitCode; } catch { }
+                    lock (sync)
+                    {
+                        if (stopping || disposed) return;
+                    }
+                    Exited?.Invoke(pid, exitCode);
+                };
+            }
+            catch { }
             async Task Read(StreamReader reader)
             {
                 using(reader) while(await reader.ReadLineAsync().ConfigureAwait(false) is { } data)
@@ -47,12 +68,12 @@ public sealed class ProcessHost : IDisposable
         Process? current;
         lock(sync) { if(disposed)return; if(!TerminateJobObject(job,1)) throw new System.ComponentModel.Win32Exception(); current=process; stopping=true; }
         try { if(current!=null) await current.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10)); await readers.WaitAsync(TimeSpan.FromSeconds(10)); }
-        finally { lock(sync) { if(ReferenceEquals(process,current)) { current?.Dispose(); process=null; } stopping=false; } }
+        finally { lock(sync) { if(ReferenceEquals(process,current)) { current?.Dispose(); process=null; moduleLease?.Dispose();moduleLease=null; } stopping=false; } }
     }
-    public static async Task<(int Code, string Output)> RunAsync(string executable, IEnumerable<string> args, CancellationToken ct = default)
+    public static async Task<(int Code, string Output)> RunAsync(string executable, IEnumerable<string> args, CancellationToken ct = default, IDictionary<string, string>? environment = null)
     {
         using var host=new ProcessHost(); var text=new System.Text.StringBuilder();
-        host.Line+=line=> {lock(text) text.AppendLine(line);}; host.Start(executable,args,log:false);
+        host.Line+=line=> {lock(text) text.AppendLine(line);}; host.Start(executable,args,log:false,environment:environment);
         try
         {
             await host.process!.WaitForExitAsync(ct); var code=host.process.ExitCode;
@@ -69,7 +90,7 @@ public sealed class ProcessHost : IDisposable
         if (Regex.IsMatch(text, "(?i)(password|secret|private.key|auth.token|uuid)")) return "[строка с параметрами авторизации скрыта]";
         return text;
     }
-    public void Dispose() { lock(sync) { if(disposed)return; disposed=true; job.Dispose(); process?.Dispose(); process=null; } }
+    public void Dispose() { lock(sync) { if(disposed)return; disposed=true; job.Dispose(); process?.Dispose(); process=null; moduleLease?.Dispose();moduleLease=null; } }
     [StructLayout(LayoutKind.Sequential)] private struct BasicLimits { public long PerProcessUserTimeLimit, PerJobUserTimeLimit; public uint LimitFlags; public UIntPtr MinimumWorkingSetSize, MaximumWorkingSetSize; public uint ActiveProcessLimit; public UIntPtr Affinity; public uint PriorityClass, SchedulingClass; }
     [StructLayout(LayoutKind.Sequential)] private struct IoCounters { public ulong ReadOperationCount, WriteOperationCount, OtherOperationCount, ReadTransferCount, WriteTransferCount, OtherTransferCount; }
     [StructLayout(LayoutKind.Sequential)] private struct JobInfo { public BasicLimits BasicLimitInformation; public IoCounters IoInfo; public UIntPtr ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed; }

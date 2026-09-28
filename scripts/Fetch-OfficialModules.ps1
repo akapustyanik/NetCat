@@ -56,6 +56,11 @@ if (-not $openvpn) { throw 'OpenVPN executable missing from MSI' }
 $dest = Join-Path $moduleRoot 'openvpn'
 New-Item -ItemType Directory -Force $dest | Out-Null
 Copy-Item -Path (Join-Path $openvpn.DirectoryName '*') -Destination $dest -Recurse -Force
+$openVpnParent = Split-Path $openvpn.DirectoryName -Parent
+$sslDir = Join-Path $openVpnParent 'ssl'
+if (Test-Path $sslDir) {
+    Copy-Item -Path $sslDir -Destination $dest -Recurse -Force
+}
 Copy-Item -LiteralPath $wintunDll -Destination (Join-Path $dest 'wintun.dll') -Force
 $records += @{key='openvpn';version='2.6.22';url='https://swupdate.openvpn.org/community/releases/OpenVPN-2.6.22-I001-amd64.msi';sha256=(Get-FileHash $msi).Hash.ToLowerInvariant();verified='Authenticode: OpenVPN'}
 $records | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $moduleRoot 'modules.lock.json') -Encoding utf8

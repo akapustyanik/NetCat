@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using NetCat.Core;
@@ -14,7 +14,11 @@ public static partial class ProfileImporter
         if (input.StartsWith('<') && !input.StartsWith("<ca>")) { result.Errors.Add("Ответ содержит HTML/XML вместо конфигурации."); return result; }
         if (Regex.IsMatch(input, @"(?m)^\s*(client|dev\s+(tun|tap))\s*$"))
         {
-            try { OpenVpnConfiguration.Validate(input); result.Profiles.Add(new Profile { Name = name, Protocol = "openvpn", Core = "OpenVPN", OpenVpnConfig = input, Candidate = false, Host = Regex.Match(input, @"(?m)^\s*remote\s+(\S+)").Groups[1].Value }); }
+            try {
+                input = OpenVpnConfiguration.Normalize(input);
+                OpenVpnConfiguration.Validate(input);
+                result.Profiles.Add(new Profile { Name = name, Protocol = "openvpn", Core = "OpenVPN", OpenVpnConfig = input, Candidate = false, Host = Regex.Match(input, @"(?m)^\s*remote\s+(\S+)").Groups[1].Value });
+            }
             catch (Exception e) { result.Errors.Add(e.Message); }
             return result;
         }
@@ -140,39 +144,130 @@ public static partial class ProfileImporter
 }
 public static class OpenVpnConfiguration
 {
-    private static readonly HashSet<string> Forbidden = ["up", "down", "route-up", "route-pre-down", "ipchange", "plugin", "tls-verify", "auth-user-pass-verify", "client-connect", "client-disconnect", "config", "cd", "chroot", "management", "management-client", "log", "log-append", "status", "writepid", "daemon"];
+    public static string? MigrationDiagnostic(Profile profile)
+    {
+        if (!profile.IsOpenVpn) return null;
+        try { Validate(Normalize(profile.OpenVpnConfig)); return null; }
+        catch (InvalidDataException error) { return "Профиль «" + profile.Name + "»: " + error.Message + " Исходная конфигурация сохранена; исправьте её или повторно импортируйте совместимый профиль."; }
+    }
+    // Privileged child boundary: unknown directives are rejected, not forwarded.
+    private static readonly HashSet<string> Allowed = new(("client dev proto remote remote-random remote-random-hostname resolv-retry nobind " +
+        "persist-key persist-tun remote-cert-tls verify-x509-name peer-fingerprint auth cipher data-ciphers data-ciphers-fallback ncp-ciphers " +
+        "tls-client tls-version-min tls-version-max tls-cipher tls-ciphersuites tls-timeout reneg-sec reneg-bytes reneg-pkts " +
+        "key-direction auth-user-pass auth-nocache auth-retry auth-token-user connect-retry connect-retry-max connect-timeout server-poll-timeout " +
+        "keepalive ping ping-restart ping-exit explicit-exit-notify float tun-mtu tun-mtu-extra mssfix fragment sndbuf rcvbuf " +
+        "verb mute mute-replay-warnings replay-window pull route-nopull route-noexec redirect-gateway redirect-private " +
+        "dhcp-option register-dns block-outside-dns windows-driver dev-node script-security " +
+        "ca cert key pkcs12 tls-auth tls-crypt tls-crypt-v2 crl-verify compress comp-lzo allow-compression fast-io topology").Split(' '), StringComparer.Ordinal);
+    private static readonly HashSet<string> InlineOptions = ["ca", "cert", "key", "pkcs12", "tls-auth", "tls-crypt", "tls-crypt-v2", "crl-verify"];
     public static void Validate(string raw)
     {
-        bool inline = false;
+        string? inline = null;
         foreach (var line in raw.Split('\n'))
         {
-            var text = line.Trim(); if (text.StartsWith("</")) { inline = false; continue; } if (text.StartsWith('<')) { inline = true; continue; } if (inline || text.StartsWith('#') || text.StartsWith(';')) continue;
+            var text = line.Trim();
+            if (inline != null)
+            {
+                if (text == "</" + inline + ">") inline = null;
+                else if (text.StartsWith('<')) throw new InvalidDataException("Некорректный inline-блок OpenVPN.");
+                continue;
+            }
+            if (text.Length == 0 || text.StartsWith('#') || text.StartsWith(';')) continue;
+            if (text.StartsWith('<'))
+            {
+                if (!text.EndsWith('>') || !InlineOptions.Contains(text[1..^1])) throw new InvalidDataException("Неподдерживаемый inline-блок OpenVPN.");
+                inline = text[1..^1]; continue;
+            }
             var key = text.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.TrimStart('-') ?? "";
-            if (Forbidden.Contains(key) || (key == "dev" && text.Contains("tap"))) throw new InvalidDataException("Не поддерживается директива OpenVPN: " + key + ". Нужен клиентский TUN-профиль без внешних скриптов.");
+            var args = OpenVpnBundle.Tokens(text);
+            if (key is "route" or "route-ipv6" or "route-gateway" or "route-metric")
+                throw new InvalidDataException("Статические маршруты .ovpn пока не поддерживаются: " + key + ". Удалите эту директиву; NetCat устанавливает только проверенные IPv4-маршруты PUSH. IPv6 и перехват default route не поддерживаются.");
+            if (OpenVpnBundle.FileOptions.Contains(key) && args.Length > 1 && args[1] != "[inline]")
+                throw new InvalidDataException("Внешняя зависимость OpenVPN: " + key + ". Импортируйте исходный .ovpn вместе с файлами из его папки.");
+            if (!Allowed.Contains(key) || (key == "dev" && (args.Length != 2 || args[1] != "tun"))) throw new InvalidDataException("Не поддерживается директива OpenVPN: " + key + ". Импортируйте совместимый клиентский TUN-профиль без внешних скриптов и системных DNS-настроек.");
         }
+        if (inline != null) throw new InvalidDataException("Незакрытый inline-блок OpenVPN: " + inline);
+    }
+    public static string Normalize(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return raw;
+        var lines = raw.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+        string? inline = null;
+        bool hasDataCiphers = false;
+        foreach (var line in lines)
+        {
+            var text = line.Trim();
+            if (inline != null)
+            {
+                if (text == "</" + inline + ">") inline = null;
+                continue;
+            }
+            if (text.StartsWith('<') && text.EndsWith('>') && !text.StartsWith("</"))
+            {
+                inline = text[1..^1];
+                continue;
+            }
+            if (text.Length == 0 || text.StartsWith('#') || text.StartsWith(';')) continue;
+            var key = text.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.TrimStart('-') ?? "";
+            if (string.Equals(key, "data-ciphers", StringComparison.OrdinalIgnoreCase))
+            {
+                hasDataCiphers = true;
+                break;
+            }
+        }
+
+        inline = null;
+        var output = new List<string>(lines.Length);
+        foreach (var line in lines)
+        {
+            var text = line.Trim();
+            if (inline != null)
+            {
+                if (text == "</" + inline + ">") inline = null;
+                output.Add(line);
+                continue;
+            }
+            if (text.StartsWith('<') && text.EndsWith('>') && !text.StartsWith("</"))
+            {
+                inline = text[1..^1];
+                output.Add(line);
+                continue;
+            }
+            if (text.Length == 0 || text.StartsWith('#') || text.StartsWith(';'))
+            {
+                output.Add(line);
+                continue;
+            }
+            var key = text.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.TrimStart('-') ?? "";
+            if (string.Equals(key, "ncp-ciphers", StringComparison.OrdinalIgnoreCase))
+            {
+                if (hasDataCiphers) continue;
+                var replaced = Regex.Replace(line, @"^(\s*)(--)?ncp-ciphers\b", "${1}data-ciphers", RegexOptions.IgnoreCase);
+                output.Add(replaced);
+                hasDataCiphers = true;
+                continue;
+            }
+            output.Add(line);
+        }
+        return string.Join("\n", output);
     }
     public static string Prepare(string raw)
     {
+        raw = Normalize(raw);
         Validate(raw); var output = new List<string>(); bool inline = false;
         foreach (var line in raw.Split('\n'))
         {
             var t = line.Trim(); if (t.StartsWith('<')) { inline = !t.StartsWith("</"); output.Add(line); continue; }
-            if (!inline && Regex.IsMatch(t, @"^(redirect-gateway|redirect-private|route|route-ipv6|route-gateway|dhcp-option|register-dns|block-outside-dns|windows-driver|dev-node|script-security|auth-user-pass|management|route-nopull|route-noexec)\b")) continue;
+            if (!inline && Regex.IsMatch(t, @"^(--)?(redirect-gateway|redirect-private|route|route-ipv6|route-gateway|dhcp-option|register-dns|block-outside-dns|windows-driver|dev-node|script-security|auth-user-pass|management|route-nopull|route-noexec|ncp-ciphers)\b")) continue;
             output.Add(line);
         }
-        output.AddRange(["route-nopull", "route-noexec", "pull-filter ignore redirect-gateway", "pull-filter ignore block-outside-dns", "script-security 1", "windows-driver wintun", "dev-node NetCat-OpenVPN"]);
+        output.AddRange(["route-nopull", "route-noexec", "pull-filter ignore redirect-gateway", "pull-filter ignore block-outside-dns", "pull-filter ignore \"dns \"", "pull-filter ignore \"dhcp-option \"", "script-security 1", "windows-driver wintun", "dev-node NetCat-OpenVPN"]);
         return string.Join(Environment.NewLine, output);
     }
     public static string ReadWithCertificates(string path)
     {
-        var root = Path.GetDirectoryName(Path.GetFullPath(path))!; var raw = File.ReadAllText(path);
-        raw = Regex.Replace(raw, @"(?m)^\s*(ca|cert|key|tls-auth|tls-crypt)\s+(?:""([^""]+)""|(\S+))(?:\s+([01]))?\s*$", m =>
-        {
-            var kind = m.Groups[1].Value; var f = m.Groups[2].Success ? m.Groups[2].Value : m.Groups[3].Value;
-            if (f == "[inline]") return m.Value;
-            var full = Path.GetFullPath(f, root); if (!File.Exists(full)) throw new FileNotFoundException("Не найден связанный сертификат/ключ: " + Path.GetFileName(full));
-            return $"<{kind}>\n{File.ReadAllText(full)}\n</{kind}>" + (m.Groups[4].Success ? "\nkey-direction " + m.Groups[4].Value : "");
-        });
-        Validate(raw); return raw;
+        var bundle = OpenVpnBundle.Read(path);
+        if (bundle.Username.Length > 0) throw new InvalidDataException("Используйте импорт OpenVPN bundle для безопасного сохранения логина и пароля.");
+        return bundle.Config;
     }
 }

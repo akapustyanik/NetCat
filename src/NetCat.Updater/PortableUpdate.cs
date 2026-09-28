@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -7,8 +7,8 @@ using NetCat.Core;
 namespace NetCat.Updater;
 public sealed record PackageFile(string Path,string Sha256);
 public sealed record PackageComponent(string Key,string Version,List<PackageFile> Files);
-public sealed record PackageManifest(int Schema,string Version,List<PackageComponent> Components);
-public sealed record UpdateJob(string Root,string Stage,int ParentId,long ParentStart,string ArchiveHash,string[] Pinned,bool Smoke=false);
+public sealed record PackageManifest(int Schema,string Version,List<PackageComponent> Components, string? Channel = null, ReleasePackage? Package = null, List<PackageFile>? ExtraFiles = null);
+public sealed record UpdateJob(string Root,string Stage,int ParentId,long ParentStart,string ArchiveHash,string[] Pinned,bool Smoke=false, string Version="", string Asset="");
 
 public static class PortableUpdate
 {
@@ -54,7 +54,6 @@ public static class PortableUpdate
     public static async Task<string> PrepareAsync(ModuleRelease release,string root,ISet<string> pinned,CancellationToken ct,int proxyPort=0)
     {
         if(release.Key!="netcat" || release.Repository!="akapustyanik/NetCat" || !release.Url.StartsWith("https://github.com/akapustyanik/NetCat/releases/download/",StringComparison.Ordinal) || !System.Text.RegularExpressions.Regex.IsMatch(release.Sha256,"^[a-fA-F0-9]{64}$")) throw new InvalidDataException("Непроверенный источник NetCat.");
-        PublisherTrust.RequireSamePublisher(Environment.ProcessPath!,Environment.ProcessPath!);
         var updateRoot=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),"NetCat");
         PrivateFiles.ProtectDirectory(updateRoot,true); updateRoot=Path.Combine(updateRoot,"updates"); PrivateFiles.ProtectDirectory(updateRoot,true);
         var stage=Path.Combine(updateRoot,Guid.NewGuid().ToString("N")); PrivateFiles.ProtectDirectory(stage,true);
@@ -62,6 +61,11 @@ public static class PortableUpdate
         {
         using var stageLease=new FileStream(Path.Combine(stage,"active.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
         using var http=ModuleUpdater.CreateClient(proxyPort); http.Timeout=TimeSpan.FromMinutes(15);
+        var signed = await ReleaseTrust.FetchAsync(http, release.Url, release.Version, ReleaseTrust.CurrentVersion, ct);
+        ReleaseTrust.RememberVersion(root, signed.Manifest);
+        if (!signed.Manifest.Package!.Sha256.Equals(release.Sha256, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Подписанный SHA-256 изменился после проверки.");
+        await File.WriteAllBytesAsync(Path.Combine(stage, "release-manifest.json"), signed.Bytes, ct);
+        await File.WriteAllBytesAsync(Path.Combine(stage, "release-manifest.sig"), signed.Signature, ct);
         using var response=await http.GetAsync(release.Url,HttpCompletionOption.ResponseHeadersRead,ct); response.EnsureSuccessStatusCode();
         await using(var input=await response.Content.ReadAsStreamAsync(ct)) await using(var output=File.Create(Path.Combine(stage,"package.zip")))
         {
@@ -71,10 +75,10 @@ public static class PortableUpdate
         await ExtractVerifiedAsync(stage,release.Sha256,ct);
         var manifest=await VerifyAsync(Path.Combine(stage,"payload"),ct);
         if(manifest.Version.TrimStart('v')!=release.Version.TrimStart('v')) throw new InvalidDataException("Манифест не соответствует GitHub-релизу.");
-        PublisherTrust.RequireSamePublisher(Environment.ProcessPath!,Path.Combine(stage,"payload","NetCat.exe"));
+        await ReleaseTrust.VerifyPayloadAsync(signed.Manifest, Path.Combine(stage,"payload"), ct);
         var updater=new ModuleUpdater(Path.Combine(root,"modules"));
         if(Plan(manifest,updater.InstalledVersion,pinned).Count==0) throw new InvalidOperationException("В пакете нет более новых незакреплённых компонентов.");
-        var job=new UpdateJob(root,stage,Environment.ProcessId,Process.GetCurrentProcess().StartTime.ToUniversalTime().Ticks,release.Sha256,pinned.ToArray());
+        var job=new UpdateJob(root,stage,Environment.ProcessId,Process.GetCurrentProcess().StartTime.ToUniversalTime().Ticks,release.Sha256,pinned.ToArray(),Version:release.Version,Asset:release.Asset);
         var jobPath=Path.Combine(stage,"job.json"); await File.WriteAllTextAsync(jobPath,JsonSerializer.Serialize(job,JsonSettings.Options),ct);
         File.Copy(Environment.ProcessPath!,Path.Combine(stage,"NetCat.Update.exe"));
         return jobPath;
@@ -108,9 +112,11 @@ public static class PortableUpdate
         {
             try { using var parent=Process.GetProcessById(job.ParentId); if(parent.StartTime.ToUniversalTime().Ticks==job.ParentStart) await parent.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(90)); } catch(ArgumentException) { }
             using var deadline=new CancellationTokenSource(TimeSpan.FromMinutes(10));
+            var signed = await ReleaseTrust.VerifyStageAsync(job, deadline.Token);
+            ReleaseTrust.RememberVersion(job.Root, signed);
             await ExtractVerifiedAsync(job.Stage,job.ArchiveHash,deadline.Token);
             var payload=Path.Combine(job.Stage,"payload");var manifest=await VerifyAsync(payload,deadline.Token);
-            PublisherTrust.RequireSamePublisher(Environment.ProcessPath!,Path.Combine(payload,"NetCat.exe"));
+            await ReleaseTrust.VerifyPayloadAsync(signed, payload, deadline.Token);
             var updater=new ModuleUpdater(Path.Combine(job.Root,"modules"));
             var plan=Plan(manifest,updater.InstalledVersion,job.Pinned.ToHashSet());
             ApplyFiles(job.Root,payload,plan,manifest.Components.ToDictionary(c=>c.Key,c=>updater.InstalledVersion(c.Key)),stage:job.Stage);

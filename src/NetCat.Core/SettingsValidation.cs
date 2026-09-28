@@ -12,6 +12,11 @@ public static class SettingsValidation
         foreach(var dns in new[]{s.DirectDns,s.OpenVpnDns}) if(dns.Length>0 && !IPAddress.TryParse(dns,out _)) throw new FormatException("DNS должен быть IP-адресом сервера.");
         if(s.TelegramSocks && s.TelegramSocksHost is "localhost" or "127.0.0.1" && s.TelegramSocksPort==s.SocksPort) throw new FormatException("Telegram SOCKS не должен указывать на вход самого NetCat.");
         RuleValidation.Domains(s.LocalDomains); RuleValidation.Domains(s.OpenVpnDomains);
+        var directSet = RuleValidation.Domains(s.LocalDomains).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var ovpnSet = RuleValidation.Domains(s.OpenVpnDomains).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var overlaps = directSet.Intersect(ovpnSet, StringComparer.OrdinalIgnoreCase).ToArray();
+        if (overlaps.Length > 0)
+            throw new FormatException($"Домен «{overlaps[0]}» не может одновременно быть настроен напрямую и через OpenVPN.");
         foreach(var rule in s.Rules) RuleValidation.Validate(rule);
         foreach(var profile in s.Profiles)
         {

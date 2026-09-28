@@ -11,7 +11,7 @@ public sealed class PortStartupTests
     public async Task OccupiedInternalPortRetriesAndLeavesNoPartialCore(bool alwaysOccupied)
     {
         using var occupied=new TcpListener(IPAddress.Loopback,0);occupied.Start();var port=((IPEndPoint)occupied.LocalEndpoint).Port;int allocations=0;
-        var started=new List<int>();var root=Path.Combine(RoutingTests.FindRoot(),"artifacts","ports-"+Guid.NewGuid().ToString("N"));
+        var started=new List<int>();var root=RoutingTests.TestArtifacts("ports-"+Guid.NewGuid().ToString("N"));
         using var router=new RouterService(Path.Combine(RoutingTests.FindRoot(),"bin"),root)
         {
             AllocatePort=()=>++allocations==1 || alwaysOccupied?port:OpenVpnService.FreePort(),

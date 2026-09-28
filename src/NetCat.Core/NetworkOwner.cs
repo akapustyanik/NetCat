@@ -40,7 +40,8 @@ public sealed class NetworkOwner : IDisposable
         }) {IsBackground=true,Name="NetCat network ownership"};
         owner.Start();ready.WaitOne();if(failure!=null)throw failure;
     }
-    public void Listen(Func<Task> show,string? pipeName=null)
+    public void Listen(Func<Task> show, string? pipeName = null) => Listen(show, null, pipeName);
+    public void Listen(Func<Task> show, Func<Task>? exit, string? pipeName = null)
     {
         if(!Acquired || server!=null)throw new InvalidOperationException("Нет владения сетью.");
         server=Task.Run(async ()=>
@@ -51,10 +52,18 @@ public sealed class NetworkOwner : IDisposable
                 {
                     using var pipe=new NamedPipeServerStream(pipeName ?? ActivationName,PipeDirection.InOut,1,PipeTransmissionMode.Byte,PipeOptions.Asynchronous|PipeOptions.CurrentUserOnly);
                     await pipe.WaitForConnectionAsync(lifetime.Token);
-                    using var deadline=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);deadline.CancelAfter(TimeSpan.FromSeconds(2));
+                    using var deadline=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);deadline.CancelAfter(TimeSpan.FromSeconds(5));
                     var command=new byte[1];await pipe.ReadExactlyAsync(command,deadline.Token);
-                    if(command[0]!=1)continue;
-                    await show();await pipe.WriteAsync(new byte[]{1},deadline.Token);
+                    if(command[0]==1)
+                    {
+                        await show();
+                        await pipe.WriteAsync(new byte[]{1},deadline.Token);
+                    }
+                    else if(command[0]==2 && exit!=null)
+                    {
+                        await pipe.WriteAsync(new byte[]{2},deadline.Token);
+                        await exit();
+                    }
                 }
                 catch(OperationCanceledException) { }
                 catch(IOException) { }
@@ -69,6 +78,19 @@ public sealed class NetworkOwner : IDisposable
             using var pipe=new NamedPipeClientStream(".",pipeName ?? ActivationName,PipeDirection.InOut,PipeOptions.Asynchronous|PipeOptions.CurrentUserOnly);
             await pipe.ConnectAsync(deadline.Token);await pipe.WriteAsync(new byte[]{1},deadline.Token);
             var ack=new byte[1];await pipe.ReadExactlyAsync(ack,deadline.Token);return ack[0]==1;
+        }
+        catch(OperationCanceledException) {return false;}
+        catch(IOException) {return false;}
+        catch(UnauthorizedAccessException) {return false;}
+    }
+    public static async Task<bool> ExitExistingAsync(string? pipeName=null)
+    {
+        try
+        {
+            using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var pipe=new NamedPipeClientStream(".",pipeName ?? ActivationName,PipeDirection.InOut,PipeOptions.Asynchronous|PipeOptions.CurrentUserOnly);
+            await pipe.ConnectAsync(deadline.Token);await pipe.WriteAsync(new byte[]{2},deadline.Token);
+            var ack=new byte[1];await pipe.ReadExactlyAsync(ack,deadline.Token);return ack[0]==2;
         }
         catch(OperationCanceledException) {return false;}
         catch(IOException) {return false;}

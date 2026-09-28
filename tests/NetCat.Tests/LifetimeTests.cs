@@ -13,13 +13,26 @@ public sealed class LifetimeTests
         public IsolatedZapret(string bin, string runtime) : base(bin, runtime) => leaseName = "Local\\NetCat.Test.Zapret." + Path.GetFileName(bin);
         protected override void CheckOtherInstances() { }
         protected override string LeaseName => leaseName;
+        public override Task WaitForZapretReadyAsync(TimeSpan timeout, CancellationToken ct) => Task.CompletedTask;
     }
     private static string Probe => Path.Combine(RoutingTests.FindRoot(),"tests","NetCat.LifetimeProbe","bin",new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name,"net8.0-windows","NetCat.LifetimeProbe.exe");
     private static bool Alive(int id) {try {using var process=Process.GetProcessById(id);return !process.HasExited;}catch(ArgumentException){return false;}}
     [Fact]
+    public async Task ReadinessFileIsInvisibleUntilWriterCloses()
+    {
+        var file=RoutingTests.TestArtifacts("publication-"+Guid.NewGuid().ToString("N")+".json");
+        using var host=new ProcessHost();host.Start(Probe,["publication-race",file]);
+        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        while(!File.Exists(file+".writing"))await Task.Delay(10,deadline.Token);
+        Assert.False(File.Exists(file)); // The fixture deliberately holds its writer open.
+        File.WriteAllText(file+".release","");
+        while(!File.Exists(file))await Task.Delay(10,deadline.Token);
+        Assert.Equal(new[]{1,2},JsonSerializer.Deserialize<int[]>(File.ReadAllText(file)));
+    }
+    [Fact]
     public async Task CompletedOneShotCommandDoesNotLeaveDetachedDescendants()
     {
-        var file=Path.Combine(RoutingTests.FindRoot(),"artifacts","one-shot-"+Guid.NewGuid().ToString("N")+".json");
+        var file=RoutingTests.TestArtifacts("one-shot-"+Guid.NewGuid().ToString("N")+".json");
         using var ct=new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var result=await ProcessHost.RunAsync(Probe,["child-exit",file],ct.Token);
         Assert.Equal(0,result.Code);
@@ -34,7 +47,7 @@ public sealed class LifetimeTests
     [Fact]
     public async Task OnlyOneZapretOwnerCanRunAndLeaseAllowsRestart()
     {
-        var root=Path.Combine(RoutingTests.FindRoot(),"artifacts","zapret-owner-"+Guid.NewGuid().ToString("N"));var bin=Path.Combine(root,"zapret","bin");Directory.CreateDirectory(bin);
+        var root=RoutingTests.TestArtifacts("zapret-owner-"+Guid.NewGuid().ToString("N"));var bin=Path.Combine(root,"zapret","bin");Directory.CreateDirectory(bin);
         foreach(var path in Directory.GetFiles(Path.GetDirectoryName(Probe)!))File.Copy(path,Path.Combine(bin,Path.GetFileName(path)));
         File.Copy(Probe,Path.Combine(bin,"winws.exe"));var strategy=Path.Combine(root,"zapret","general.bat");File.WriteAllText(strategy,"\"%BIN%winws.exe\" --filter-tcp=443 --dpi-desync=fake");
         using var first=new IsolatedZapret(root,Path.Combine(root,"first"));using var second=new IsolatedZapret(root,Path.Combine(root,"second"));
@@ -46,7 +59,7 @@ public sealed class LifetimeTests
     [Fact]
     public async Task RealWinwsAcceptsEveryPackagedStrategyAndScenario()
     {
-        var report=Path.Combine(RoutingTests.FindRoot(),"artifacts","zapret-dry-run-"+Guid.NewGuid().ToString("N")+".txt");
+        var report=RoutingTests.TestArtifacts("zapret-dry-run-"+Guid.NewGuid().ToString("N")+".txt");
         using var ct=new CancellationTokenSource(TimeSpan.FromSeconds(45));
         var result=await ProcessHost.RunAsync(Probe,["dry-run",report,Path.Combine(RoutingTests.FindRoot(),"bin")],ct.Token);
         Assert.True(result.Code==0,result.Output);Assert.Equal(Directory.GetFiles(Path.Combine(RoutingTests.FindRoot(),"bin","zapret"),"general*.bat").Length*3,int.Parse(File.ReadAllText(report)));
@@ -54,7 +67,7 @@ public sealed class LifetimeTests
     [Theory][InlineData("cancel")][InlineData("stop")][InlineData("dispose")]
     public async Task CancelledZapretStartupCannotLeaveAnInvisibleProcess(string action)
     {
-        var root=Path.Combine(RoutingTests.FindRoot(),"artifacts","zapret-cancel-"+Guid.NewGuid().ToString("N"));var bin=Path.Combine(root,"zapret","bin");Directory.CreateDirectory(bin);
+        var root=RoutingTests.TestArtifacts("zapret-cancel-"+Guid.NewGuid().ToString("N"));var bin=Path.Combine(root,"zapret","bin");Directory.CreateDirectory(bin);
         foreach(var path in Directory.GetFiles(Path.GetDirectoryName(Probe)!))File.Copy(path,Path.Combine(bin,Path.GetFileName(path)));
         File.Copy(Probe,Path.Combine(bin,"winws.exe"));var strategy=Path.Combine(root,"zapret","general.bat");File.WriteAllText(strategy,"\"%BIN%winws.exe\" --filter-tcp=443 --dpi-desync=fake");
         using var service=new IsolatedZapret(root,Path.Combine(root,"runtime"));using var ct=new CancellationTokenSource();
@@ -72,7 +85,8 @@ public sealed class LifetimeTests
     [InlineData("stop","owner")][InlineData("dispose","owner")][InlineData("kill","owner")][InlineData("exit","owner")][InlineData("stop","exited-root")]
     public async Task ChildrenAndGrandchildrenCannotOutliveOwner(string command,string mode)
     {
-        var root=RoutingTests.FindRoot(); var file=Path.Combine(root,"artifacts","lifetime-"+Guid.NewGuid().ToString("N")+".json");
+        var root=RoutingTests.FindRoot();
+        var file=RoutingTests.TestArtifacts("lifetime-"+Guid.NewGuid().ToString("N")+".json");
         var configuration=new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name;
         var exe=Path.Combine(root,"tests","NetCat.LifetimeProbe","bin",configuration,"net8.0-windows","NetCat.LifetimeProbe.exe");
         var psi=new ProcessStartInfo(exe) {UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden}; psi.ArgumentList.Add(mode); psi.ArgumentList.Add(file);
@@ -84,7 +98,7 @@ public sealed class LifetimeTests
             await Until(()=>File.Exists(file)); ids=JsonSerializer.Deserialize<int[]>(File.ReadAllText(file))!;
             Assert.Equal(2,ids.Length); Assert.True(Alive(ids[1]));
             if(command=="kill") { owner.Kill(false); await owner.WaitForExitAsync(); }
-            else { File.WriteAllText(file+".command",command); await Until(()=>File.Exists(file+".done")); }
+            else { File.WriteAllText(file+".command.pending",command); File.Move(file+".command.pending",file+".command"); await Until(()=>File.Exists(file+".done")); }
             await Until(()=>ids.All(id=>!Alive(id)));
             if(command is "stop" or "dispose") Assert.False(owner.HasExited);
         }

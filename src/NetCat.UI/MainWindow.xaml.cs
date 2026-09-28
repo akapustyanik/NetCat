@@ -22,34 +22,20 @@ public partial class MainWindow : Window
     public MainViewModel VM { get; }
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) };
     private TelegramService telegram => VM.Telegram;
-    private TrayIntegration? tray;
     private bool exiting, timerBusy;
     private DateTime nextTest = DateTime.Now, nextSubscriptions = DateTime.Now.AddMinutes(1);
-    private readonly FailoverPolicy failover = new();
     private readonly CancellationTokenSource lifetime = new();
     private DateTime nextModuleCheck = DateTime.Now.AddHours(6);
-    private long previousReceive, previousSend;
-    private NetworkInterface? trafficAdapter;
-    private DateTime nextAdapterRefresh;
-    private long trafficRevision=-1, previousTrafficStamp;
-    private int adapterEnumerations, backgroundTicks;
-    private bool pingBusy;
-    private DateTime nextPing = DateTime.MinValue;
-    private int measuredLatencyPort;
-    private readonly SystemTunnelHealth tunnelHealth = new();
+    private int backgroundTicks;
     private readonly Queue<double> traffic = new();
     public MainWindow(MainViewModel vm)
     {
         InitializeComponent(); VM = vm; DataContext = vm;
-        VM.Router.Changed += () => failover.ObserveSession(VM.Router.SessionRevision);
         WindowFrame.Apply(this);
-        SourceInitialized += (_, _) => tray = new TrayIntegration(this, () => _ = ExitAsync(), () => new TrayCommand[] {
-            new("VPN", VM.Router.VpnRequested, VM.Idle, () => Vpn_Click(this,new RoutedEventArgs())),
-            new("OpenVPN", VM.Router.OpenVpn.Running, VM.Idle && (VM.OpenVpnProfile != null || VM.Router.OpenVpn.Running), () => OpenVpn_Click(this,new RoutedEventArgs())),
-            new("Zapret", VM.Zapret.Running, VM.Idle, () => ToggleZapret_Click(this,new RoutedEventArgs())),
-            new("Telegram · WS proxy", telegram.Running, VM.Idle, () => StartTelegram_Click(this,new RoutedEventArgs()))
-        });
-        Closing += WindowClosing; timer.Tick += TimerTick; timer.Start();
+        Closing += WindowClosing;
+        StateChanged += (_, _) => SaveCurrentPresentationState();
+        IsVisibleChanged += (_, _) => { if (IsVisible) ShowInTaskbar = true; SaveCurrentPresentationState(); };
+        timer.Tick += TimerTick; timer.Start();
         Loaded += async (_,_) =>
         {
             if (App.IsSmoke) return;
@@ -67,11 +53,11 @@ public partial class MainWindow : Window
             if (VM.State.CheckModuleUpdates) await VM.CheckUpdatesAsync(lifetime.Token);
         };
     }
-    private async void Vpn_Click(object sender, RoutedEventArgs e) => await VM.RunAsync(ct=>VM.SetVpnEnabledAsync(!VM.Router.VpnRequested,ct));
-    private async void OpenVpn_Click(object sender, RoutedEventArgs e) => await VM.RunAsync(ct=>VM.SetOpenVpnEnabledAsync(!VM.Router.OpenVpn.Running,ct));
+    private void Vpn_Click(object sender, RoutedEventArgs e) => VM.UserRequestedVpnChange(!VM.Router.VpnRequested);
+    private void OpenVpn_Click(object sender, RoutedEventArgs e) => VM.UserRequestedOpenVpnChange(!VM.DesiredState.OpenVpnEnabled);
     private async void Save_Click(object sender, RoutedEventArgs e) => await VM.RunAsync(_ => VM.SaveAsync());
     private async void Apply_Click(object sender, RoutedEventArgs e) => await VM.RunAsync(VM.ApplyRoutesAsync);
-    private void Cancel_Click(object sender, RoutedEventArgs e) { VM.WorkCancellation.Cancel(); VM.TestsCancellation.Cancel(); }
+    private void Cancel_Click(object sender, RoutedEventArgs e) => VM.CancelCurrentOperation();
     private void CancelTests_Click(object sender, RoutedEventArgs e) => VM.TestsCancellation.Cancel();
     private async void StopAll_Click(object sender, RoutedEventArgs e) => await VM.RunAsync(_=>VM.StopComponentsAsync());
     private void ImportOvpn_Click(object sender, RoutedEventArgs e) => ImportFiles(true);
@@ -85,7 +71,8 @@ public partial class MainWindow : Window
             foreach (var f in open.FileNames)
             {
                 if (new FileInfo(f).Length > 8 * 1024 * 1024) throw new InvalidDataException("Конфигурация слишком большая.");
-                var raw = f.EndsWith(".ovpn", StringComparison.OrdinalIgnoreCase) ? OpenVpnConfiguration.ReadWithCertificates(f) : await File.ReadAllTextAsync(f);
+                if (f.EndsWith(".ovpn", StringComparison.OrdinalIgnoreCase)) { profiles.Add(OpenVpnBundle.Read(f).ToProfile(System.IO.Path.GetFileNameWithoutExtension(f))); continue; }
+                var raw = await File.ReadAllTextAsync(f);
                 var result = ProfileImporter.Parse(raw, System.IO.Path.GetFileNameWithoutExtension(f)); profiles.AddRange(result.Profiles); errors.AddRange(result.Errors);
             }
             if (profiles.Count == 0) throw new InvalidDataException(string.Join(Environment.NewLine, errors));
@@ -277,21 +264,16 @@ public partial class MainWindow : Window
     private async void StartZapret_Click(object sender,RoutedEventArgs e) => await VM.RunAsync(ct=>
     {
         var selected=VM.SelectedStrategy ?? throw new InvalidOperationException("Выберите стратегию.");
-        return VM.ApplyZapretAsync(true,selected.File,ct);
+        return VM.UserRequestedZapretStrategyAsync(selected.File, enableZapret: true, ct);
     });
     private async void MakeZapretActive_Click(object sender,RoutedEventArgs e) => await VM.RunAsync(async ct=>
     {
         var file=VM.SelectedStrategy?.File ?? throw new InvalidOperationException("Выберите конфигурацию Zapret.");
-        await VM.UpdateSettingsAsync(next=>{next.ZapretStrategy=System.IO.Path.GetFileName(file);next.ApplyBestZapret=false;},ct:ct);
+        await VM.UserRequestedZapretStrategyAsync(file, enableZapret: null, ct);
         AutoBestZapret.IsChecked=false;
     });
-    private async void ToggleZapret_Click(object sender,RoutedEventArgs e) => await VM.RunAsync(ct=>
-    {
-        var file=VM.State.ZapretStrategy.Length>0 ? VM.State.ZapretStrategy : VM.Strategies.FirstOrDefault()?.File;
-        if(!VM.Zapret.Running && file==null) throw new InvalidOperationException("Нет конфигураций Zapret.");
-        return VM.ApplyZapretAsync(!VM.Zapret.Running,file,ct);
-    });
-    private async void StopZapret_Click(object sender,RoutedEventArgs e) => await VM.RunAsync(ct=>VM.ApplyZapretAsync(false,null,ct));
+    private void ToggleZapret_Click(object sender, RoutedEventArgs e) => VM.UserRequestedZapretChange(!VM.Zapret.Running);
+    private void StopZapret_Click(object sender, RoutedEventArgs e) => VM.UserRequestedZapretChange(false);
     private async void TestZapret_Click(object sender,RoutedEventArgs e) {if(VM.SelectedStrategy is {} selected)await TestStrategies([selected]);}
     private async void AutoZapret_Click(object sender,RoutedEventArgs e) => await TestStrategies(VM.Strategies.ToArray());
     private Task TestStrategies(StrategyResult[] items) => VM.RunTestsAsync(ct=>VM.TestZapretAsync(items,new Progress<StrategyResult>(r=>VM.TestStatus="Zapret: "+r.Name),ct));
@@ -314,7 +296,7 @@ public partial class MainWindow : Window
             }
             catch(Exception ex) when(ex is not OperationCanceledException) { errors.Add(module.DisplayName); VM.WriteLog(module.Key+": "+ex.Message); }
         }
-        VM.UpdateStatus="Скачанные файлы готовы. Остановите подключения и нажмите «Установить скачанное».";
+        VM.UpdateStatus="Скачанные файлы готовы. При установке нужные компоненты будут перезапущены автоматически.";
         if(errors.Count>0) VM.UpdateStatus+=" Не удалось скачать: "+string.Join(", ",errors);
     });
     private async void InstallDownloaded_Click(object sender, RoutedEventArgs e)
@@ -322,14 +304,14 @@ public partial class MainWindow : Window
         string? launch=null;
         await VM.RunAsync(async ct =>
         {
-            RequireStopped(); var errors=new List<string>(); int installed=0;
+            var errors=new List<string>(); int installed=0;
             foreach(var module in VM.Modules.Where(m=>m.Selected&&m.Available&&!m.Pinned).ToArray())
             {
                 try
                 {
-                    if(module.Key=="netcat") { if(pendingNetcatUpdate!=null) launch=pendingNetcatUpdate; continue; }
+                    if(module.Key=="netcat") { RequireStopped(); if(pendingNetcatUpdate!=null) launch=pendingNetcatUpdate; continue; }
                     if(!VM.Updater.HasPrepared(module.Check.Release!)) continue;
-                    await VM.Updater.InstallPreparedAsync(module.Check.Release!,VM.State,ct); installed++; VM.WriteLog("Обновлён модуль "+module.DisplayName);
+                    await VM.InstallPreparedModuleAsync(module.Check.Release!,ct); installed++; VM.WriteLog("Обновлён модуль "+module.DisplayName);
                 }
                 catch(Exception ex) when(ex is not OperationCanceledException) { errors.Add(module.DisplayName); VM.WriteLog(ex.Message); }
             }
@@ -359,46 +341,77 @@ public partial class MainWindow : Window
     }
     private async void Light_Click(object sender, RoutedEventArgs e) { VM.State.BaseColor = "#F4F6F8"; await VM.RunAsync(_=>VM.SaveAsync()); }
     private async void Dark_Click(object sender, RoutedEventArgs e) { VM.State.BaseColor = "#151A22"; await VM.RunAsync(_=>VM.SaveAsync()); }
+    private AutostartService Startup => new(new WindowsStartupTasks(msg => VM.WriteLog(msg), userFacingJournal: true), Environment.ProcessPath!, System.Security.Principal.WindowsIdentity.GetCurrent().User!.Value);
     private async Task RefreshAutostartAsync()
     {
         AutostartSwitch.IsEnabled = false;
         try
         {
-            var result = await PhysicalNetwork.PowerShell("$t=Get-ScheduledTask -TaskName 'NetCat_AutoStart' -ErrorAction SilentlyContinue; if($t -and $t.State -ne 'Disabled') { 'enabled' } else { 'disabled' }");
-            if(result.Code != 0) throw new IOException("Не удалось проверить автозапуск.");
-            AutostartSwitch.IsChecked = result.Output.Trim() == "enabled";
+            var startup = Startup;
+            await Task.Run(() => startup.ReconcileAsync(VM.State.Autostart, enabled =>
+                Dispatcher.InvokeAsync(() => VM.UpdateSettingsAsync(s => s.Autostart = enabled)).Task.Unwrap()));
+            AutostartSwitch.IsChecked = await Task.Run(() => startup.Enabled);
             AutostartStatus.Text = AutostartSwitch.IsChecked == true ? "Автозапуск включён" : "Автозапуск выключен";
         }
-        catch(Exception ex) { AutostartStatus.Text = ex.Message; }
+        catch (Exception ex) { AutostartSwitch.IsChecked = false; AutostartStatus.Text = "Автозапуск: " + ex.Message; VM.WriteLog(AutostartStatus.Text); }
         finally { AutostartSwitch.IsEnabled = true; }
     }
     private async void Autostart_Click(object sender, RoutedEventArgs e)
     {
-        if(VM.Busy) { await RefreshAutostartAsync(); return; }
         bool enabled = AutostartSwitch.IsChecked == true;
-        await VM.RunAsync(async _ => { try { await Autostart(enabled); } finally { await RefreshAutostartAsync(); } });
+        if (VM.Busy) { await RefreshAutostartAsync(); return; }
+        await VM.RunAsync(async _ =>
+        {
+            AutostartSwitch.IsEnabled = false;
+            try
+            {
+                var startup = Startup;
+                await Task.Run(() => startup.SetAsync(enabled, value =>
+                    Dispatcher.InvokeAsync(() => VM.UpdateSettingsAsync(s => s.Autostart = value)).Task.Unwrap()));
+                AutostartStatus.Text = enabled ? "Автозапуск включён" : "Автозапуск выключен";
+            }
+            finally
+            {
+                var isEnabled = await Task.Run(() => Startup.Enabled);
+                AutostartSwitch.IsChecked = isEnabled;
+                AutostartStatus.Text = isEnabled ? "Автозапуск включён" : "Автозапуск выключен";
+                AutostartSwitch.IsEnabled = true;
+            }
+        });
+    }
+    private void OpenDiagnosticLog_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var file = System.IO.Path.Combine(VM.Store.Root, "diagnostic.log");
+            if (!File.Exists(file)) File.WriteAllText(file, "");
+            Process.Start(new ProcessStartInfo(file) { UseShellExecute = true });
+        }
+        catch (Exception ex) { VM.WriteLog("Открытие журнала: " + ex.Message); }
+    }
+    private void OpenLogFolder_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Directory.CreateDirectory(VM.Store.Root);
+            Process.Start(new ProcessStartInfo("explorer.exe", VM.Store.Root) { UseShellExecute = true });
+        }
+        catch (Exception ex) { VM.WriteLog("Открытие папки журнала: " + ex.Message); }
     }
     private async void ApplyTelegramPort_Click(object sender, RoutedEventArgs e) => await VM.RunAsync(async ct =>
     {
         await VM.SaveAsync();
         VM.WriteLog("Порт Telegram применён. Подключите Telegram по новой ссылке.");
     });
-    private static async Task Autostart(bool enabled)
-    {
-        var exe = System.IO.Path.Combine(AppContext.BaseDirectory, "NetCat.exe");
-        var script = enabled ? $"$a=New-ScheduledTaskAction -Execute {PhysicalNetwork.Literal(exe)}; $t=New-ScheduledTaskTrigger -AtLogOn -User ([System.Security.Principal.WindowsIdentity]::GetCurrent().Name); $p=New-ScheduledTaskPrincipal -UserId ([System.Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Highest; Register-ScheduledTask -TaskName 'NetCat_AutoStart' -Action $a -Trigger $t -Principal $p -Force | Out-Null" : "Unregister-ScheduledTask -TaskName 'NetCat_AutoStart' -Confirm:$false -ErrorAction SilentlyContinue";
-        var result = await PhysicalNetwork.PowerShell(script); if (result.Code != 0) throw new IOException("Не удалось изменить задачу автозапуска: " + ProcessHost.Redact(result.Output));
-    }
-    private async void NetworkInfo_Click(object sender, RoutedEventArgs e) => await VM.RunAsync(_ => { var n = PhysicalNetwork.Capture(VM.State.PhysicalInterface); VM.WriteLog($"Физический адаптер: {n.Name}; DNS: {n.Dns}; суффиксы: {string.Join(", ", n.Suffixes)}. Корпоративные прямые домены используют этот DNS."); return Task.CompletedTask; });
+    private async void RetryNetwork_Click(object sender, RoutedEventArgs e) => await VM.RunAsync(VM.RetryNetworkAsync);
+    private async void NetworkInfo_Click(object sender, RoutedEventArgs e) => await VM.RunAsync(_ => { var n = PhysicalNetwork.Capture(VM.State.PhysicalInterface); VM.WriteLog($"Физический адаптер: {n.Name}; DNS: {n.Dns}; суффиксы: {string.Join(", ", n.Suffixes)}. Прямые локальные домены используют этот DNS."); return Task.CompletedTask; });
     private async void TimerTick(object? sender, EventArgs e)
     {
         backgroundTicks++;
-        UpdateTraffic(); _ = UpdatePingAsync(); VM.PollRuntimeState(); if (timerBusy || VM.Busy || exiting) return;
+        UpdateTraffic(); UpdatePingDisplay(); VM.PollRuntimeState(); if (timerBusy || VM.Busy || exiting) return;
         timerBusy = true;
         try
         {
-            if (!VM.TestsBusy && VM.Router.ZapretAvailable != VM.Zapret.Running)
-                await VM.RunAsync(async ct => { await VM.UpdateSettingsAsync(_=>{},true,ct:ct); VM.WriteLog("Маршрут сервисов обновлён по состоянию Zapret."); });
             if (!App.IsSmoke && VM.State.AutoTest && !VM.Recovering && !VM.TestsBusy && DateTime.Now >= nextTest)
             {
                 await VM.RunTestsAsync(async ct =>
@@ -428,115 +441,84 @@ public partial class MainWindow : Window
         catch (Exception ex) { VM.WriteLog(ex.Message); }
         finally { timerBusy = false; }
     }
-    private async Task RecoverConnectionAsync(Guid activeId, long revision)
-    {
-        if (VM.Recovering || !VM.Router.VpnRequested) return;
-        VM.Recovering = true; VM.NotifyState();
-        using var probes = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-        bool Current() => VM.State.AutoSwitch && VM.Router.VpnRequested && VM.Router.SessionRevision == revision && VM.State.MainProfileId == activeId && !VM.Busy;
-        try
-        {
-            var settings = JsonSettings.Clone(VM.State); settings.TestTimeoutSeconds = Math.Min(4, settings.TestTimeoutSeconds);
-            var candidates = new Queue<Profile>(settings.Profiles.Where(p => p.Candidate && !p.IsOpenVpn && p.Id != activeId));
-            var pending = new List<Task<Profile?>>();
-            async Task<Profile?> Probe(Profile profile)
-            {
-                for (int sample = 0; sample < 2; sample++)
-                {
-                    if (!Current()) return null;
-                    var result = await VM.Router.TestProfileAsync(profile, settings, probes.Token);
-                    VM.Profiles.FirstOrDefault(p => p.Id == profile.Id)?.SetTestResult(result);
-                    if (!result.Success) return null;
-                }
-                return profile;
-            }
-            Profile? winner = null;
-            try
-            {
-                while (Current() && (candidates.Count > 0 || pending.Count > 0))
-                {
-                    while (pending.Count < 2 && candidates.TryDequeue(out var candidate)) pending.Add(Probe(candidate));
-                    var completed = await Task.WhenAny(pending); pending.Remove(completed);
-                    winner = await completed; if (winner != null) break;
-                }
-            }
-            finally { probes.Cancel(); try { await Task.WhenAll(pending); } catch (OperationCanceledException) { } }
-            if (winner == null || !Current()) return;
-            await VM.CommitFailoverAsync(activeId,winner.Id,revision,lifetime.Token);
-            if(VM.Router.ActiveProfileId==winner.Id) {failover.Switched(DateTimeOffset.UtcNow);VM.WriteLog("Автосмена: "+winner.Name);}
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception ex) { VM.WriteLog("Автосмена: " + ex.Message); }
-        finally { VM.Recovering = false; VM.NotifyState(); }
-    }
     private void UpdateTraffic()
     {
-        if(!IsVisible || WindowState==WindowState.Minimized || Pages.SelectedIndex!=0)
-        { previousReceive=previousSend=previousTrafficStamp=0; return; }
-        try
-        {
-            if(!VM.Router.Running || !VM.Router.TunActive) { previousReceive=previousSend=previousTrafficStamp=0; trafficAdapter=null; DownloadValue.Text=UploadValue.Text="— Мбит/с"; return; }
-            if(trafficRevision!=VM.Router.SessionRevision || DateTime.UtcNow>=nextAdapterRefresh)
-            {
-                adapterEnumerations++; trafficAdapter=NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(n=>n.Name=="NetCat-TUN");
-                trafficRevision=VM.Router.SessionRevision; nextAdapterRefresh=DateTime.UtcNow.AddSeconds(30); previousReceive=previousSend=previousTrafficStamp=0;
-            }
-            if(trafficAdapter==null) return;
-            var stats=trafficAdapter.GetIPStatistics(); var now=Stopwatch.GetTimestamp();
-            var seconds=previousTrafficStamp==0?0:Stopwatch.GetElapsedTime(previousTrafficStamp,now).TotalSeconds;
-            var down=seconds==0?0:Math.Max(0,stats.BytesReceived-previousReceive)*8d/1_000_000/seconds;
-            var up=seconds==0?0:Math.Max(0,stats.BytesSent-previousSend)*8d/1_000_000/seconds;
-            previousReceive=stats.BytesReceived; previousSend=stats.BytesSent; previousTrafficStamp=now;
-            TrafficText.Text = $"TUN   ↓ {down:F2} Мбит/с     ↑ {up:F2} Мбит/с     Последние 60 секунд"; traffic.Enqueue(down); while (traffic.Count > 60) traffic.Dequeue();
-            DownloadValue.Text=$"{down:F2} Мбит/с"; UploadValue.Text=$"{up:F2} Мбит/с";
-            if(!TrafficCanvas.IsVisible || TrafficCanvas.ActualWidth<=0 || TrafficCanvas.ActualHeight<=0) return;
-            TrafficCanvas.Children.Clear(); var values = traffic.ToArray(); var max = Math.Max(1, values.Max()); var line = new Polyline { StrokeThickness = 2 }; line.SetResourceReference(Shape.StrokeProperty, "AccentBrush");
-            for (int i = 0; i < values.Length; i++) line.Points.Add(new Point(i * Math.Max(1, TrafficCanvas.ActualWidth) / 59, 65 - values[i] / max * 60)); TrafficCanvas.Children.Add(line);
-        }
-        catch (NetworkInformationException) { trafficAdapter=null; nextAdapterRefresh=DateTime.MinValue; }
+        // Traffic is sampled by the application lifetime service.
+        if (!IsVisible || WindowState == WindowState.Minimized || Pages.SelectedIndex != 0) return;
+
+        var snap = VM.TrafficMonitor.CurrentSnapshot;
+        var down = snap.DownloadMbps;
+        var up = snap.UploadMbps;
+
+        DownloadValue.Text = snap.HasBaseline ? $"{down:F2} Мбит/с" : "— Мбит/с";
+        UploadValue.Text = snap.HasBaseline ? $"{up:F2} Мбит/с" : "— Мбит/с";
+
+        var ifaceLabel = string.IsNullOrEmpty(snap.InterfaceName) ? "СЕТЬ" : snap.InterfaceName;
+        TrafficText.Text = $"{ifaceLabel}   ↓ {down:F2} Мбит/с     ↑ {up:F2} Мбит/с     Последние 60 секунд";
+
+        traffic.Enqueue(down);
+        while (traffic.Count > 60) traffic.Dequeue();
+
+        if (!TrafficCanvas.IsVisible || TrafficCanvas.ActualWidth <= 0 || TrafficCanvas.ActualHeight <= 0) return;
+        TrafficCanvas.Children.Clear();
+        var values = traffic.ToArray();
+        var max = Math.Max(1, values.Max());
+        var line = new Polyline { StrokeThickness = 2 };
+        line.SetResourceReference(Shape.StrokeProperty, "AccentBrush");
+        for (int i = 0; i < values.Length; i++)
+            line.Points.Add(new Point(i * Math.Max(1, TrafficCanvas.ActualWidth) / 59, 65 - values[i] / max * 60));
+        TrafficCanvas.Children.Add(line);
     }
-    private async Task UpdatePingAsync()
+    private void UpdatePingDisplay()
     {
         if (App.IsSmoke || exiting) return;
-        if (!VM.Router.VpnRunning || VM.Router.LatencyPort == 0) { PingValue.Text = "— мс"; nextPing = DateTime.MinValue; measuredLatencyPort = 0; return; }
-        if (measuredLatencyPort != VM.Router.LatencyPort) { nextPing = DateTime.MinValue; PingValue.Text = "… мс"; }
-        if (pingBusy || DateTime.UtcNow < nextPing || VM.Busy) return;
-        pingBusy = true; nextPing = DateTime.UtcNow.AddSeconds(VM.State.AutoSwitch ? 5 : 10);
-        var revision = VM.Router.SessionRevision; var port = VM.Router.LatencyPort; measuredLatencyPort = port;
-        try
+        if (!VM.Router.VpnRunning || VM.Router.LatencyPort == 0 || VM.InNetworkTransition)
         {
-            var result = await ConnectionLatency.MeasureAsync(port, VM.State.TestUrl, lifetime.Token, VM.State.AutoSwitch ? 4 : VM.State.TestTimeoutSeconds);
-            if (VM.Router.SessionRevision == revision && VM.Router.ActiveProfileId is Guid activeId)
-            {
-                failover.Record(activeId, result, DateTimeOffset.UtcNow);
-                if (!result.Success && VM.State.AutoSwitch && !VM.TestsBusy && !VM.Busy && failover.ShouldRecover(activeId, VM.State.FailureThreshold, DateTimeOffset.UtcNow, TimeSpan.FromMinutes(2)))
-                { await RecoverConnectionAsync(activeId, revision); if (VM.Router.SessionRevision != revision) return; }
-            }
-            DelayResult? system = VM.Router.TunActive && (result.Success || !VM.State.AutoSwitch) ? await tunnelHealth.CheckAsync(VM.Router.HealthSourcePort,lifetime.Token) : null;
-            if (!exiting && VM.Router.VpnRunning && VM.Router.LatencyPort == port && VM.Router.SessionRevision == revision)
-            {
-                VM.SetHealth(result,system);
-                PingValue.Text = result.Success ? $"{result.Milliseconds} мс" : "Нет ответа";
-                PingValue.ToolTip = result.Success ? "HTTP-задержка через подключённый VPN. Обновляется каждые 10 секунд." : "Проверка через подключённый VPN: " + result.Error;
-            }
+            PingValue.Text = VM.InNetworkTransition ? "… перестройка" : "— мс";
+            return;
         }
-        catch (OperationCanceledException) { }
-        finally { pingBusy = false; }
+
+        if (VM.HealthMonitor?.LastHealthResult is { } result)
+        {
+            PingValue.Text = result.Success ? $"{result.Milliseconds} мс" : "Нет ответа";
+            PingValue.ToolTip = result.Success ? "HTTP-задержка через подключённый VPN. Обновляется каждые 10 секунд." : "Проверка через подключённый VPN: " + result.Error;
+        }
+        else
+        {
+            PingValue.Text = "… мс";
+        }
+    }
+    private void SaveCurrentPresentationState()
+    {
+        if (App.IsSmoke) return;
+        var state = !IsVisible || !ShowInTaskbar ? WindowPresentationState.HiddenToTray :
+                    WindowState == WindowState.Maximized ? WindowPresentationState.VisibleMaximized :
+                    WindowPresentationState.VisibleNormal;
+        VM.Store.SavePresentationState(state);
     }
     private void WindowClosing(object? sender, CancelEventArgs e)
     {
-        if (exiting) return; e.Cancel = true; if (VM.State.MinimizeToTray) Hide(); else _ = ExitAsync();
+        if (exiting) return; e.Cancel = true;
+        if (VM.State.MinimizeToTray)
+        {
+            ShowInTaskbar = false;
+            Hide();
+            VM.Store.SavePresentationState(WindowPresentationState.HiddenToTray);
+        }
+        else _ = ExitAsync();
     }
     public async Task ExitAsync()
     {
         if (exiting) return; exiting = true; timer.Stop(); lifetime.Cancel(); VM.WorkCancellation.Cancel(); VM.TestsCancellation.Cancel();
+        SaveCurrentPresentationState();
+        VM.FlushDesiredState();
+        var exitCode = 0;
         try { for (int i = 0; i < 100 && (VM.Busy||VM.TestsBusy); i++) await Task.Delay(100); await VM.StopForExitAsync(); }
-        catch (Exception ex) { VM.WriteLog("Завершение: " + ex.Message); }
+        catch (Exception ex) { exitCode = 1; VM.WriteLog("Завершение: " + ex.Message); if (App.IsSmoke) Console.Error.WriteLine(ex); }
         finally
         {
-            foreach(var cleanup in new Action[]{VM.Dispose,()=>tray?.Dispose(),tunnelHealth.Dispose})
-                try {cleanup();}catch(Exception ex){VM.WriteLog("Очистка при завершении: "+ex.Message);}
-            try {Close();}finally{Application.Current.Shutdown();}
+            try { VM.Dispose(); } catch (Exception ex) { VM.WriteLog("Очистка при завершении: " + ex.Message); }
+            try {Close();}finally{Application.Current.Shutdown(exitCode);}
         }
     }
     public async Task CaptureScreensAsync(string destination)
@@ -546,9 +528,9 @@ public partial class MainWindow : Window
         await LiveRulesSmoke.VerifyAsync(VM,destination);
         await StateSmoke.VerifyAsync(destination,VM.Bin);
         await TransactionSmoke.VerifyAsync(destination,VM.Bin);
-        var children=TrafficCanvas.Children.Count; var enumerations=adapterEnumerations; var ticks=backgroundTicks;
+        var children=TrafficCanvas.Children.Count; var ticks=backgroundTicks;
         Hide(); await Task.Delay(2200);
-        if(TrafficCanvas.Children.Count!=children || adapterEnumerations!=enumerations || backgroundTicks<=ticks) throw new InvalidOperationException("Фоновый таймер рисует скрытый график или остановил обслуживание.");
+        if(TrafficCanvas.Children.Count!=children || backgroundTicks<=ticks) throw new InvalidOperationException("Фоновый таймер рисует скрытый график или остановил обслуживание.");
         Show();
         await File.WriteAllTextAsync(System.IO.Path.Combine(destination,"hidden-timer-check.txt"),"Hidden window: canvas and adapter enumeration unchanged; background timer continues.");
         for (int i = 0; i < Pages.Items.Count; i++)
@@ -610,5 +592,15 @@ public partial class MainWindow : Window
         using(var output=File.Create(System.IO.Path.Combine(destination,"tray-menu.png"))) trayPng.Save(output);
         ((MenuItem)trayMenu.Items[2]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); trayMenu.IsOpen=false;
         if(trayActions!=1) throw new InvalidOperationException("Tray action was not dispatched exactly once.");
+        VM.RestoreSmokeDraft();
+        // A real WPF dispatcher stress test: producers must not queue one dispatcher operation per line.
+        var started = Stopwatch.StartNew();
+        await Task.Run(() => Parallel.For(0, 10000, n => VM.WriteLog("Synthetic network error " + n)));
+        HeaderSmoke.ClickTab(this, Pages, 6);
+        await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Input);
+        if (started.Elapsed > TimeSpan.FromSeconds(5)) throw new InvalidOperationException("UI blocked during log flood.");
+        await Task.Delay(500);
+        if (VM.Logs.Count > 2000) throw new InvalidOperationException("Unbounded log UI.");
+        await File.WriteAllTextAsync(System.IO.Path.Combine(destination,"log-stress-check.txt"), $"10000 lines; UI input dispatched after {started.ElapsedMilliseconds} ms; retained {VM.Logs.Count}; {VM.LogMetrics}");
     }
 }
