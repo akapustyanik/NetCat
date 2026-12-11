@@ -11,6 +11,7 @@ public sealed class RuntimeCoordinator : IDisposable
     private int zapretTesting;
     public bool IsZapretTesting => Volatile.Read(ref zapretTesting) != 0;
     private readonly object syncRoot = new();
+    private readonly StateObservationLog tunnelObservationLog = new(TimeSpan.FromSeconds(60));
     private readonly CancellationTokenSource lifetimeCts = new();
     private readonly Dictionary<ComponentId, ComponentRetryState> componentRetries = new();
     private readonly Queue<Action> publications = new();
@@ -19,6 +20,8 @@ public sealed class RuntimeCoordinator : IDisposable
     private ObservedRuntimeState? observedState;
 
     private long generation;
+    private CancellationTokenSource? activeReconcile;
+    private DesiredRuntimeState? activeDesired;
     private long openVpnIntent;
     private long openVpnPhysicalGeneration;
     private OpenVpnRetryKey? routeRetryKey;
@@ -58,6 +61,11 @@ public sealed class RuntimeCoordinator : IDisposable
     private EffectiveRuntimeConfig? lastAppliedConfig;
     private EffectiveRuntimeConfig? failedMainConfig;
     private bool dependencyRecovery;
+    private bool resourceExhausted;
+    public bool ResourceExhausted {get{lock(syncRoot)return resourceExhausted;}}
+    public void MarkResourcesUnavailable(){lock(syncRoot)resourceExhausted=true;}
+    public Func<SocketAllocationProbe> ProbeNetworkResources {get;init;}=NetworkResourcePressure.Probe;
+    private string dependencyRecoveryName="xray";
     private DateTimeOffset? dependencyRecoveredAt;
     public EffectiveRuntimeConfig? LastAppliedConfig => lastAppliedConfig;
     public RuntimeSettingsDiff? LastDiff { get; private set; }
@@ -130,6 +138,7 @@ public sealed class RuntimeCoordinator : IDisposable
         openVpn.LinkChanged += () => { router.InvalidateOpenVpnOverlay(); RequestReconcile(ReconcileReason.OpenVpnStateChanged); };
         router.OpenVpnOverlayLost += () => RequestReconcile(ReconcileReason.OpenVpnStateChanged);
         router.DependencyLost += () => RequestReconcile(ReconcileReason.VpnUpstreamChanged);
+        router.StuckDialRecovery += _ => RequestReconcile(ReconcileReason.StuckDialWatchdog);
 
         zapret.ProcessExited += (pid, exitCode) =>
         {
@@ -146,14 +155,15 @@ public sealed class RuntimeCoordinator : IDisposable
     {
         var desiredNow = DesiredStateProvider.GetCurrentDesiredState();
         if (!desiredNow.OpenVpnEnabled) CancelOpenVpnOperation();
-        var settingsNow = GetSettings();
-        RouterRuntime.PrepareDomainOwnership(settingsNow);
-        var profileNow = settingsNow.Profiles.FirstOrDefault(p => p.Id == (desiredNow.SelectedOpenVpnProfileId ?? settingsNow.OpenVpnProfileId) && p.IsOpenVpn);
-        if (OpenVpnRuntime.Reconnecting && (!desiredNow.OpenVpnEnabled || profileNow == null || profileNow.Id != OpenVpnRuntime.ActiveProfileId || OpenVpnRuntime.NeedsRestart(profileNow)))
+        RouterRuntime.SetOpenVpnIntent(desiredNow.OpenVpnEnabled);
+        if (OpenVpnRuntime.Reconnecting && (!desiredNow.OpenVpnEnabled || desiredNow.SelectedOpenVpnProfileId is {} selected&&selected!=OpenVpnRuntime.ActiveProfileId))
             OpenVpnRuntime.CancelPendingConnection();
         lock (syncRoot)
         {
             if (lifetimeCts.IsCancellationRequested) return;
+            // Cancel only obsolete intent, never a routine health event. The
+            // cancelled pass drains under reconcileGate before its replacement.
+            if(activeDesired!=null&&activeDesired!=desiredNow)activeReconcile?.Cancel();
             pendingReconcile = true;
             pendingReason = reason;
             wakeSignal.TrySetResult(true);
@@ -194,11 +204,18 @@ public sealed class RuntimeCoordinator : IDisposable
 
     public async Task ReconcileAsync(ReconcileReason reason, CancellationToken token = default)
     {
+        if (reason == ReconcileReason.UserStopAll)
+        {
+            CancelOpenVpnOperation();
+            RouterRuntime.SetOpenVpnIntent(false);
+            if (OpenVpnRuntime.Reconnecting) OpenVpnRuntime.CancelPendingConnection();
+            lock (syncRoot) activeReconcile?.Cancel();
+        }
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, lifetimeCts.Token);
         await reconcileGate.WaitAsync(linked.Token).ConfigureAwait(false);
         try
         {
-            var delay = await ExecuteReconcilePassAsync(reason, linked.Token).ConfigureAwait(false);
+            var delay = await Task.Run(()=>ExecuteReconcilePassAsync(reason, linked.Token),linked.Token).ConfigureAwait(false);
             if (delay > TimeSpan.Zero) RequestReconcile(ReconcileReason.ExternalConditionResolved);
         }
         finally
@@ -206,6 +223,16 @@ public sealed class RuntimeCoordinator : IDisposable
             reconcileGate.Release();
         }
     }
+    public async Task RunResourceMaintenanceAsync(Func<CancellationToken,Task<bool>> maintenance,CancellationToken ct)
+    {
+        lock(syncRoot)activeReconcile?.Cancel();
+        await reconcileGate.WaitAsync(ct).ConfigureAwait(false);
+        bool shouldReconcile = false;
+        try{shouldReconcile = await Task.Run(()=>maintenance(ct),ct).ConfigureAwait(false);}
+        finally{reconcileGate.Release();if(shouldReconcile && !lifetimeCts.IsCancellationRequested)RequestReconcile(ReconcileReason.ManualRetry);}
+    }
+    public Task RunResourceMaintenanceAsync(Func<CancellationToken,Task> cleanup,CancellationToken ct)=>
+        RunResourceMaintenanceAsync(async token=>{await cleanup(token).ConfigureAwait(false);return false;},ct);
 
     public void Cancel()
     {
@@ -281,7 +308,7 @@ public sealed class RuntimeCoordinator : IDisposable
             if (physicalNetworkAvailability != PhysicalNetworkAvailability.Unknown) return;
             Log?.Invoke("PHYSICAL_NETWORK state=unknown phase=initializing");
             NetworkSnapshot? physical;
-            try { physical = PhysicalNetworkProvider.ResolveCurrentBinding(GetSettings().PhysicalInterface, capturedPhysical); }
+            try { physical = await Task.Run(()=>PhysicalNetworkProvider.ResolveCurrentBinding(GetSettings().PhysicalInterface,capturedPhysical),ct).ConfigureAwait(false); }
             catch (InvalidOperationException) { physical = null; }
             capturedPhysical = physical;
             physicalNetworkAvailability = PhysicalNetworkProvider.IsUsable(physical)
@@ -290,6 +317,13 @@ public sealed class RuntimeCoordinator : IDisposable
             SetConvergenceState(CurrentConvergenceState with { PhysicalNetworkReady = physicalNetworkAvailability == PhysicalNetworkAvailability.Ready });
         }
         finally { reconcileGate.Release(); }
+    }
+
+    private void LogTunnelObservation(string source, RouterHealth raw, MainRouterLifecycle lifecycle, TunStructuralStatus status, long? gen = null)
+    {
+        var key = $"{raw.CoreProcessHealthy}|{raw.TunInterfacePresent}|{raw.TunRoutesPresent}|{raw.LocalDataPathHealthy}|{lifecycle}|{status}";
+        if (!tunnelObservationLog.ShouldWrite(key, Clock.UtcNow, out var repeated)) return;
+        Log?.Invoke($"TUN_OBSERVE source={source} healthScope=structural processAlive={raw.CoreProcessHealthy} interfacePresent={raw.TunInterfacePresent} routesPresent={raw.TunRoutesPresent} localDataPath={raw.LocalDataPathHealthy} runtimeLifecycle={lifecycle} finalStatus={status} vpnPayload=not-measured coalescedPrevious={repeated} generation={gen}");
     }
 
     // All watchdog observations pass through the coordinator's lifecycle. An
@@ -304,11 +338,11 @@ public sealed class RuntimeCoordinator : IDisposable
         lock (syncRoot)
         {
             lifecycle = mainRouterLifecycle;
-            if (!desired.MainVpnEnabled || !desired.TunEnabled) lifecycle = MainRouterLifecycle.StoppedByDesired;
+            if (!desired.RouterEnabled || !desired.EffectiveTunEnabled) lifecycle = MainRouterLifecycle.StoppedByDesired;
             revision = lifecycleRevision;
         }
         var raw = await TunnelInspector.InspectAsync(RouterRuntime.IsRunning, RouterRuntime.ListenPort,
-            desired.TunEnabled, lifecycle, ct).ConfigureAwait(false);
+            desired.EffectiveTunEnabled, lifecycle, ct).ConfigureAwait(false);
         lock (syncRoot)
         {
             if (revision != lifecycleRevision || desired != DesiredStateProvider.GetCurrentDesiredState())
@@ -317,7 +351,7 @@ public sealed class RuntimeCoordinator : IDisposable
                 return null;
             }
             health = TunHealthClassifier.ApplyLifecycle(raw, lifecycle);
-            Log?.Invoke($"TUN_OBSERVE source={source} processAlive={raw.CoreProcessHealthy} interfacePresent={raw.TunInterfacePresent} routesPresent={raw.TunRoutesPresent} rawClassification={(raw.CoreProcessHealthy && raw.TunInterfacePresent && raw.TunRoutesPresent ? "present" : "missing")} runtimeLifecycle={lifecycle} finalStatus={health.StructuralStatus}");
+            LogTunnelObservation(source, raw, lifecycle, health.StructuralStatus);
             if (lifecycle == MainRouterLifecycle.Starting && (!raw.CoreProcessHealthy || !raw.TunInterfacePresent || !raw.TunRoutesPresent))
                 Log?.Invoke("TUN_SIGNAL suppressed=StructuralFailure reason=runtime-is-starting");
             if (lifecycle == MainRouterLifecycle.Running && !health.CoreProcessHealthy)
@@ -336,7 +370,7 @@ public sealed class RuntimeCoordinator : IDisposable
         publishedHealthSequence = sequence;
         return observed with
         {
-            MainRouterStatus = RouterRuntime.VpnRunning
+            MainRouterStatus = RouterHealthy
                 ? (health.StructuralFailure ? ObservedComponentState.RunningDegraded : ObservedComponentState.RunningHealthy)
                 : ObservedComponentState.Stopped,
             TunHealth = health.HealthState, TunStatus = health.StructuralStatus,
@@ -347,24 +381,32 @@ public sealed class RuntimeCoordinator : IDisposable
         });
     }
 
+    private bool RouterHealthy => RouterRuntime.IsRunning && RouterRuntime.DependenciesHealthy &&
+        (!DesiredStateProvider.GetCurrentDesiredState().MainVpnEnabled || RouterRuntime.VpnRunning);
+
     private void ObserveRouterLifecycle(DesiredRuntimeState desired)
     {
-        if (!desired.MainVpnEnabled)
+        if (!desired.RouterEnabled)
         {
-            SetRouterLifecycle(RouterRuntime.IsRunning || RouterRuntime.VpnRunning
+            SetRouterLifecycle(RouterRuntime.IsRunning || RouterHealthy
                 ? MainRouterLifecycle.Stopping
                 : MainRouterLifecycle.StoppedByDesired, "desired-off");
             return;
         }
 
-        if (RouterRuntime.VpnRunning)
+        if (RouterHealthy)
         {
             // Keep Starting until WaitTunReady has positively observed the
             // tunnel.  A non-TUN router can be considered running directly.
-            if (!desired.TunEnabled || mainRouterLifecycle is not (MainRouterLifecycle.Starting or MainRouterLifecycle.FailedUnexpectedly))
+            if (!desired.EffectiveTunEnabled || mainRouterLifecycle is not (MainRouterLifecycle.Starting or MainRouterLifecycle.FailedUnexpectedly))
                 SetRouterLifecycle(MainRouterLifecycle.Running, "observed-running");
             return;
         }
+
+        // Dependency availability degrades the router's datapath, not the
+        // lifecycle of its still-owned main process/TUN. A short Tor outage
+        // must be able to recover without a fictitious main-process failure.
+        if(RouterRuntime.IsRunning&&!RouterRuntime.DependenciesHealthy)return;
 
         if (mainRouterLifecycle is MainRouterLifecycle.Running or MainRouterLifecycle.FailedUnexpectedly)
             SetRouterLifecycle(MainRouterLifecycle.FailedUnexpectedly, "process-missing");
@@ -389,8 +431,7 @@ public sealed class RuntimeCoordinator : IDisposable
             {
                 if (!pendingReconcile)
                 {
-                    var hasPendingFailures = componentRetries.Values.Any(s => s.Failures > 0 && Clock.UtcNow >= s.NextRetryAt) ||
-                            (DesiredStateProvider.GetCurrentDesiredState().OpenVpnEnabled && OpenVpnRetryController.NextAttemptAt is {} due && Clock.UtcNow >= due);
+                    var hasPendingFailures = NextAutomaticRetryAt() is {} due && Clock.UtcNow >= due;
                     if (!hasPendingFailures && CurrentRestoreState != StartupRestoreState.WaitingForNetwork)
                     {
                         loopTask = null;
@@ -408,7 +449,7 @@ public sealed class RuntimeCoordinator : IDisposable
             if (reason == ReconcileReason.ExternalConditionResolved)
             {
                 DateTimeOffset? nextRetry;
-                lock (syncRoot) nextRetry = componentRetries.Count == 0 ? null : componentRetries.Values.Min(s => s.NextRetryAt);
+                lock (syncRoot) nextRetry = NextAutomaticRetryAt();
                 if (nextRetry > Clock.UtcNow)
                 {
                     await WaitForSignalOrDelayAsync(nextRetry.Value - Clock.UtcNow, token).ConfigureAwait(false);
@@ -453,8 +494,7 @@ public sealed class RuntimeCoordinator : IDisposable
                 {
                     if (!pendingReconcile)
                     {
-                        var hasPendingFailures = componentRetries.Values.Any(s => s.Failures > 0 && Clock.UtcNow >= s.NextRetryAt) ||
-                            (DesiredStateProvider.GetCurrentDesiredState().OpenVpnEnabled && OpenVpnRetryController.NextAttemptAt is {} due && Clock.UtcNow >= due);
+                        var hasPendingFailures = NextAutomaticRetryAt() is {} due && Clock.UtcNow >= due;
                         if (!hasPendingFailures)
                         {
                             loopTask = null;
@@ -483,13 +523,17 @@ public sealed class RuntimeCoordinator : IDisposable
 
     private async Task<TimeSpan> ExecuteReconcilePassAsync(ReconcileReason reason, CancellationToken token)
     {
+        using var operation=CancellationTokenSource.CreateLinkedTokenSource(token);
+        lock(syncRoot){activeReconcile=operation;activeDesired=DesiredStateProvider.GetCurrentDesiredState();}
         long gen = Interlocked.Increment(ref generation);
         Log?.Invoke($"RECONCILE gen={gen} trigger={reason} begin reconcileRevision={gen}");
         var status = "completed";
-        try { return await ExecuteReconcileCoreAsync(gen, reason, token).ConfigureAwait(false); }
+        try { return await ExecuteReconcileCoreAsync(gen, reason, operation.Token).ConfigureAwait(false); }
+        catch(OperationCanceledException)when(!token.IsCancellationRequested&&operation.IsCancellationRequested)
+        {status="superseded";return TimeSpan.Zero;}
         catch (OperationCanceledException) { status = "cancelled"; throw; }
         catch { status = "failed"; throw; }
-        finally { Log?.Invoke($"RECONCILE gen={gen} trigger={reason} complete status={status} phase={CurrentConvergenceState.Phase}"); }
+        finally { lock(syncRoot){if(activeReconcile==operation){activeReconcile=null;activeDesired=null;}}Log?.Invoke($"RECONCILE gen={gen} trigger={reason} complete status={status} phase={CurrentConvergenceState.Phase}");RouterRuntime.NotifyWatchdogReconcileCompleted(); }
     }
     private async Task<TimeSpan> ExecuteReconcileCoreAsync(long gen, ReconcileReason reason, CancellationToken token)
     {
@@ -497,6 +541,16 @@ public sealed class RuntimeCoordinator : IDisposable
         // Always reread fresh desired state
         var desired = DesiredStateProvider.GetCurrentDesiredState();
         var settings = GetSettings();
+        if(ResourceExhausted&&reason==ReconcileReason.ManualRetry)
+        {
+            var probe=ProbeNetworkResources();
+            Log?.Invoke($"RESOURCE_PROBE tcp={probe.TcpAvailable} udp={probe.UdpAvailable} errorClass={probe.ErrorClass}");
+            if(probe.Available)lock(syncRoot){resourceExhausted=false;componentRetries.Remove(ComponentId.MainRouter);componentRetries.Remove(ComponentId.Tun);RouterRuntime.ResetResourceFailures();}
+        }
+        var requestedOpenVpn=settings.Profiles.FirstOrDefault(p=>p.Id==(desired.SelectedOpenVpnProfileId??settings.OpenVpnProfileId)&&p.IsOpenVpn);
+        if(OpenVpnRuntime.Reconnecting&&(requestedOpenVpn==null||OpenVpnRuntime.NeedsRestart(requestedOpenVpn)))OpenVpnRuntime.CancelPendingConnection();
+
+        RouterRuntime.PrepareDomainOwnership(settings, () => DesiredStateProvider.GetCurrentDesiredState().OpenVpnEnabled);
 
         ObserveRouterLifecycle(desired);
         if (physicalNetworkAvailability == PhysicalNetworkAvailability.Unknown)
@@ -529,13 +583,15 @@ public sealed class RuntimeCoordinator : IDisposable
         // Real observation of TUN health
         var inspectedSequence = Interlocked.Increment(ref healthSequence);
         var tunHealth = TunHealthClassifier.ApplyLifecycle(
-            await TunnelInspector.InspectAsync(RouterRuntime.IsRunning, RouterRuntime.ListenPort, desired.TunEnabled, mainRouterLifecycle, token).ConfigureAwait(false),
+            await TunnelInspector.InspectAsync(RouterRuntime.IsRunning, RouterRuntime.ListenPort, desired.EffectiveTunEnabled, mainRouterLifecycle, token).ConfigureAwait(false),
             mainRouterLifecycle);
         bool tunConfigured = RouterRuntime.TunActive;
         TunStructuralStatus tunStatus = tunHealth.StructuralStatus;
         bool tunObservedHealthy = tunStatus == TunStructuralStatus.Healthy && !tunHealth.StructuralFailure;
-        bool structuralTunFailure = desired.MainVpnEnabled && desired.TunEnabled && tunHealth.StructuralFailure;
-        Log?.Invoke($"TUN_OBSERVE processAlive={tunHealth.CoreProcessHealthy} interfacePresent={tunHealth.TunInterfacePresent} routesPresent={tunHealth.TunRoutesPresent} localDataPath={tunHealth.LocalDataPathHealthy} rawClassification={tunHealth.StructuralStatus} runtimeLifecycle={mainRouterLifecycle} finalStatus={tunStatus} generation={gen}");
+        bool structuralTunFailure = desired.RouterEnabled && desired.EffectiveTunEnabled && tunHealth.StructuralFailure;
+        if(tunObservedHealthy&&desired.RouterEnabled&&RouterRuntime.IsRunning&&DesiredStateProvider.GetCurrentDesiredState()==desired)
+            SetRouterLifecycle(MainRouterLifecycle.Running,"fresh-structural-tun-ready");
+        LogTunnelObservation("coordinator", tunHealth, mainRouterLifecycle, tunStatus, gen);
         if (mainRouterLifecycle == MainRouterLifecycle.Starting && tunHealth.StructuralFailure)
             Log?.Invoke("TUN_SIGNAL suppressed=StructuralFailure reason=runtime-is-starting");
         Log?.Invoke($"TUN_SIGNAL source=coordinator classification={(structuralTunFailure ? "structural" : tunStatus is TunStructuralStatus.TransientDegraded or TunStructuralStatus.Unknown ? "weak" : "healthy")}");
@@ -544,22 +600,33 @@ public sealed class RuntimeCoordinator : IDisposable
         var observedZapret = ZapretRuntime.IsRunning
             ? (zapretDetail == null || zapretDetail.IsReady && zapretDetail.Owned ? ObservedComponentState.RunningHealthy : ObservedComponentState.RunningDegraded)
             : ObservedComponentState.Stopped;
-        var observedRouter = RouterRuntime.VpnRunning ? (structuralTunFailure ? ObservedComponentState.RunningDegraded : ObservedComponentState.RunningHealthy) :
+        var observedRouter = RouterRuntime.AwaitingTransport?ObservedComponentState.Starting:RouterHealthy ? (structuralTunFailure ? ObservedComponentState.RunningDegraded : ObservedComponentState.RunningHealthy) :
                              RouterRuntime.IsRunning ? ObservedComponentState.RunningDegraded : ObservedComponentState.Stopped;
+        var dependenciesHealthy = RouterRuntime.DependenciesHealthy;
         lock (syncRoot)
         {
-            if (desired.MainVpnEnabled && !RouterRuntime.DependenciesHealthy &&
+            if (desired.RouterEnabled && !dependenciesHealthy && !RouterRuntime.AwaitingTransport &&
                 (!dependencyRecovery || dependencyRecoveredAt.HasValue))
             {
                 dependencyRecovery = true; dependencyRecoveredAt = null;
-                RecordFailure(ComponentId.MainRouter, "owned-xray-exit", gen);
-                Log?.Invoke("XRAY_RECOVERY requested");
+                dependencyRecoveryName=RouterRuntime.DependencyName;
+                RecordFailure(ComponentId.MainRouter, "owned-"+dependencyRecoveryName+"-exit", gen);
+                Log?.Invoke($"{dependencyRecoveryName.ToUpperInvariant()}_RECOVERY requested");
+            }
+            if(dependencyRecovery&&dependenciesHealthy&&RouterHealthy&&!dependencyRecoveredAt.HasValue)
+            {
+                // The dependency may recover by itself before the router's
+                // scheduled retry. Stabilize the existing process too; leaving
+                // an expired retry here would keep waking an empty plan.
+                dependencyRecoveredAt=Clock.UtcNow;
+                if(componentRetries.TryGetValue(ComponentId.MainRouter,out var recovered))
+                    recovered.NextRetryAt=Clock.UtcNow+TimeSpan.FromSeconds(30);
             }
             // A child that repeatedly exits shortly after startup must not reset
             // the retry budget on every successful local listener handshake.
-            if (dependencyRecovery && RouterRuntime.DependenciesHealthy && dependencyRecoveredAt.HasValue &&
+            if (dependencyRecovery && dependenciesHealthy && dependencyRecoveredAt.HasValue &&
                 Clock.UtcNow - dependencyRecoveredAt.Value >= TimeSpan.FromSeconds(30))
-            { dependencyRecovery = false; dependencyRecoveredAt = null; componentRetries.Remove(ComponentId.MainRouter); Log?.Invoke("XRAY_RECOVERY result=stable"); }
+            { dependencyRecovery = false; dependencyRecoveredAt = null; componentRetries.Remove(ComponentId.MainRouter); Log?.Invoke($"{dependencyRecoveryName.ToUpperInvariant()}_RECOVERY result=stable"); }
         }
         var targetOpenVpn = settings.Profiles.FirstOrDefault(p => p.Id == (desired.SelectedOpenVpnProfileId ?? settings.OpenVpnProfileId) && p.IsOpenVpn);
         var observedOpenVpn = ObserveOpenVpn(targetOpenVpn);
@@ -569,9 +636,9 @@ public sealed class RuntimeCoordinator : IDisposable
         {
             // A failed stop may have terminated the process but left cleanup unfinished.
             // Only successful execution clears its retry; process absence alone does not.
-            if (desired.MainVpnEnabled && desired.TunEnabled && tunObservedHealthy && !structuralTunFailure)
+            if (desired.RouterEnabled && desired.EffectiveTunEnabled && tunObservedHealthy && !structuralTunFailure)
                 componentRetries.Remove(ComponentId.Tun);
-            if (!desired.MainVpnEnabled || !desired.TunEnabled) componentRetries.Remove(ComponentId.Tun);
+            if (!desired.RouterEnabled || !desired.EffectiveTunEnabled) componentRetries.Remove(ComponentId.Tun);
 
             openVpnRoutesPendingRetry = componentRetries.ContainsKey(ComponentId.OpenVpnRoutes);
         }
@@ -631,8 +698,16 @@ public sealed class RuntimeCoordinator : IDisposable
         // Build canonical EffectiveRuntimeConfig
         var effectiveConfig = EffectiveRuntimeConfigBuilder.Build(
             settings, desired, physical, CurrentOpenVpnRoutes(desired));
+        if(physicalUsable&&physical!=null&&desired.TorEnabled&&!ResourceExhausted)
+        {
+            if(reason==ReconcileReason.ManualTorRestart)await RouterRuntime.RestartTorAsync(effectiveConfig.TargetSettings!,physical,token).ConfigureAwait(false);
+            else await RouterRuntime.EnsureTorAsync(effectiveConfig.TargetSettings!,physical,token).ConfigureAwait(false);
+        }
         var diff = RuntimeSettingsDiff.Compute(lastAppliedConfig, effectiveConfig, physical);
-        if (physical != null && desired.ZapretEnabled && ZapretRuntime.ConfigurationFingerprint(effectiveConfig.TargetSettings!, physical) is {} expectedFingerprint &&
+        var targetZapretSettings = effectiveConfig.TargetSettings!;
+        bool zapretRoutesActive = targetZapretSettings.YouTube == ServiceRoute.Zapret || targetZapretSettings.Discord == ServiceRoute.Zapret;
+        if (physical != null && desired.ZapretEnabled && zapretRoutesActive &&
+            ZapretRuntime.ConfigurationFingerprint(targetZapretSettings, physical) is {} expectedFingerprint &&
             zapretDetail?.ConfigFingerprint != expectedFingerprint)
             diff = diff with { ZapretProfileChanged = true };
         LastDiff = diff;
@@ -686,6 +761,16 @@ public sealed class RuntimeCoordinator : IDisposable
             desired, observed, effectiveConfig.TargetSettings ?? settings, countsSnapshot, BackoffIntervals, diff,
             canStartOpenVpn: canStartOpenVpn,
             openVpnRetryDelay: ovpnRetryDelay);
+        // Weak topology deliberately has no TUN restart action. An expired
+        // observation deadline still needs the normal component backoff,
+        // including passes that perform unrelated overlay maintenance.
+        lock (syncRoot)
+        {
+            if (plan.PendingRetryComponents.Contains(ComponentId.Tun) &&
+                !plan.Actions.Any(a => a.TargetComponent is ComponentId.Tun or ComponentId.MainRouter) &&
+                componentRetries.TryGetValue(ComponentId.Tun,out var retry) && retry.NextRetryAt <= Clock.UtcNow)
+                RecordFailure(ComponentId.Tun,retry.LastErrorClass ?? "tun-observation-unconfirmed",gen);
+        }
         // Trigger reasons are diagnostic; the canonical plan uses fresh health.
         // A stale TUN signal cannot veto independent desired-state actions.
         if (physicalUsable && physical != null)
@@ -700,9 +785,10 @@ public sealed class RuntimeCoordinator : IDisposable
                 Log?.Invoke("ZAPRET_RECONCILE pending=network");
             }
         }
-        Log?.Invoke($"DESIRED vpn={(desired.MainVpnEnabled ? "on" : "off")} tun={(desired.TunEnabled ? "on" : "off")} zapret={(desired.ZapretEnabled ? "on" : "off")} openvpn={(desired.OpenVpnEnabled ? "on" : "off")} vpnProfile={desired.SelectedVpnProfileId} openVpnProfile={desired.SelectedOpenVpnProfileId}");
+        Log?.Invoke($"DESIRED vpn={(desired.MainVpnEnabled ? "on" : "off")} tun={(desired.EffectiveTunEnabled ? "on" : "off")} zapret={(desired.ZapretEnabled ? "on" : "off")} openvpn={(desired.OpenVpnEnabled ? "on" : "off")} vpnProfile={desired.SelectedVpnProfileId} openVpnProfile={desired.SelectedOpenVpnProfileId}");
         Log?.Invoke($"OBSERVED physical={(observed.PhysicalUsable ? "ready" : "unavailable")} mainVpn={(observedRouter == ObservedComponentState.RunningHealthy ? "on" : "off")} activeVpnProfile={observed.ActiveVpnProfileId} tun={(observed.TunObservedHealthy == true ? "ready" : (observed.StructuralTunFailure ? "structural_failure" : "missing"))} zapret={(observedZapret == ObservedComponentState.RunningHealthy ? "running" : "stopped")} openVpnLink={(observedOpenVpn == ObservedComponentState.RunningHealthy ? "on" : "off")} openVpnRoutes={(openVpnRoutesInstalled ? "installed" : "unsatisfied")}");
         Log?.Invoke($"DIFF mainVpn={diff.VpnChanged.ToString().ToLowerInvariant()} tun={diff.TunChanged.ToString().ToLowerInvariant()} vpnProfile={diff.VpnProfileChanged.ToString().ToLowerInvariant()} zapret={diff.ZapretChanged.ToString().ToLowerInvariant()} openVpn={diff.OpenVpnChanged.ToString().ToLowerInvariant()} physical={diff.PhysicalBindingChanged.ToString().ToLowerInvariant()}");
+        Log?.Invoke($"TRANSPORT desired={TorRoutingPolicy.Mode(desired.MainVpnEnabled,desired.TorEnabled)} awaitingTor={RouterRuntime.AwaitingTransport} tunRequested={desired.EffectiveTunEnabled} generation={gen}");
         Log?.Invoke($"PLAN [{string.Join(",", plan.Actions.Select(a => a.Type))}]");
 
         if (plan.Actions.Count == 0)
@@ -727,12 +813,13 @@ public sealed class RuntimeCoordinator : IDisposable
             {
                 SetConvergenceState(new RuntimeConvergenceState(physicalUsable, DesiredSatisfied: false, plan.PendingRetryComponents, null, Phase: ConvergencePhase.Degraded));
                 Log?.Invoke($"SATISFACTION pending=[{string.Join(",", plan.PendingRetryComponents)}]");
-                return plan.NextRetryDelay;
+                return AutomaticRetryDelay();
             }
         }
 
         SetConvergenceState(new(physicalUsable, false, plan.Actions.Where(a => a.TargetComponent.HasValue).Select(a => a.TargetComponent!.Value).Distinct().ToArray(), null, ConvergencePhase.Reconciling));
         var failedActions = new HashSet<PlanActionType>();
+        bool mainRouterStartedInBatch = false;
         using (CreateBatch?.Invoke())
         {
             foreach (var action in plan.Actions)
@@ -750,9 +837,16 @@ public sealed class RuntimeCoordinator : IDisposable
 
                 settings = GetSettings();
                 effectiveConfig = EffectiveRuntimeConfigBuilder.Build(settings, desired, physical, CurrentOpenVpnRoutes(desired));
-                if (desired.MainVpnEnabled && action.Type is PlanActionType.StartMainRouter or PlanActionType.RestartMainRouterForStructuralTunFailure
+                if (desired.RouterEnabled && action.Type is PlanActionType.StartMainRouter or PlanActionType.RestartMainRouterForStructuralTunFailure
                     or PlanActionType.EnsureMainRouterForProfileChange or PlanActionType.EnsureMainRouterForPhysicalBinding or PlanActionType.WaitTunReady)
                 {
+                    if(ResourceExhausted)
+                    {
+                        failedActions.Add(action.Type);
+                        Log?.Invoke($"ACTION {action.Type} result=blocked reason=ResourceExhausted manualProbeRequired=true");
+                        continue;
+                    }
+                    var startedAndHealthy = mainRouterStartedInBatch && RouterHealthy && RouterRuntime.DependenciesHealthy;
                     lock(syncRoot)
                     {
                         // Suppression belongs to the component/configuration, not
@@ -760,7 +854,7 @@ public sealed class RuntimeCoordinator : IDisposable
                         if (reason == ReconcileReason.ManualRetry || failedMainConfig != null &&
                             RuntimeSettingsDiff.Compute(failedMainConfig,effectiveConfig,physical).HasRouterChanges)
                         { componentRetries.Remove(ComponentId.MainRouter); componentRetries.Remove(ComponentId.Tun); }
-                        else if (MainRouterRetryPending)
+                        else if (MainRouterRetryPending && !(action.Type == PlanActionType.WaitTunReady && startedAndHealthy))
                         {
                             failedActions.Add(action.Type);
                             Log?.Invoke($"ACTION {action.Type} result=deferred reason=component-backoff");
@@ -772,7 +866,7 @@ public sealed class RuntimeCoordinator : IDisposable
                 {
                     case PlanActionType.WaitForPhysicalNetwork:
                         SetRestoreState(StartupRestoreState.WaitingForNetwork);
-                        SetConvergenceState(new RuntimeConvergenceState(false, false, new[] { desired.MainVpnEnabled ? ComponentId.MainRouter : (ComponentId?)null, desired.ZapretEnabled ? ComponentId.Zapret : null, desired.OpenVpnEnabled ? ComponentId.OpenVpnLink : null }.Where(c => c.HasValue).Select(c => c!.Value).ToArray(), "Ожидание физической сети", Phase: ConvergencePhase.WaitingForPhysicalNetwork, LastBlockingCondition: "Физическая сеть недоступна"));
+                        SetConvergenceState(new RuntimeConvergenceState(false, false, new[] { desired.RouterEnabled ? ComponentId.MainRouter : (ComponentId?)null, desired.ZapretEnabled ? ComponentId.Zapret : null, desired.OpenVpnEnabled ? ComponentId.OpenVpnLink : null }.Where(c => c.HasValue).Select(c => c!.Value).ToArray(), "Ожидание физической сети", Phase: ConvergencePhase.WaitingForPhysicalNetwork, LastBlockingCondition: "Физическая сеть недоступна"));
                         Log?.Invoke($"PHYSICAL_NETWORK generation={PhysicalNetwork.PhysicalGeneration} state=unavailable");
                         Log?.Invoke("ACTION WaitForPhysicalNetwork result=waiting");
                         return TimeSpan.Zero;
@@ -783,10 +877,24 @@ public sealed class RuntimeCoordinator : IDisposable
                             Log?.Invoke("ACTION StartZapret result=skipped reason=zapret-testing-active");
                             break;
                         }
+                        var zapretTarget = effectiveConfig.TargetSettings ?? settings;
+                        if (zapretTarget.YouTube != ServiceRoute.Zapret && zapretTarget.Discord != ServiceRoute.Zapret)
+                        {
+                            await ZapretRuntime.EnsureStoppedAsync(token).ConfigureAwait(false);
+                            lastAppliedConfig = (lastAppliedConfig ?? EffectiveRuntimeConfig.Empty) with
+                            {
+                                ZapretEnabled = false,
+                                ZapretStrategy = effectiveConfig.ZapretStrategy,
+                                Scenario = effectiveConfig.Scenario
+                            };
+                            lock (syncRoot) componentRetries.Remove(ComponentId.Zapret);
+                            Log?.Invoke("ACTION StartZapret result=skipped reason=no-zapret-routes");
+                            break;
+                        }
                         SetRestoreState(StartupRestoreState.Restoring);
                         try
                         {
-                            await ZapretRuntime.EnsureRunningAsync(effectiveConfig.TargetSettings ?? settings, null, token).ConfigureAwait(false);
+                            await ZapretRuntime.EnsureRunningAsync(zapretTarget, null, token).ConfigureAwait(false);
                             var activeObs = ZapretRuntime.ObservedState;
                             if (!ZapretRuntime.IsRunning || activeObs is { IsReady: false } || activeObs is { Owned: false })
                                 throw new IOException("Zapret не подтвердил готовность захвата.");
@@ -820,7 +928,9 @@ public sealed class RuntimeCoordinator : IDisposable
                             if (ZapretRuntime.IsRunning) throw new IOException("Zapret продолжает работать после остановки.");
                             lastAppliedConfig = (lastAppliedConfig ?? EffectiveRuntimeConfig.Empty) with
                             {
-                                ZapretEnabled = false
+                                ZapretEnabled = false,
+                                ZapretStrategy = effectiveConfig.ZapretStrategy,
+                                Scenario = effectiveConfig.Scenario
                             };
                             lock (syncRoot) componentRetries.Remove(ComponentId.Zapret);
                             Log?.Invoke("ACTION StopZapret result=ok");
@@ -844,11 +954,15 @@ public sealed class RuntimeCoordinator : IDisposable
                                 var reasonStr = action.Type == PlanActionType.RestartMainRouterForStructuralTunFailure
                                     ? "restart-structural-tun"
                                     : "reconcile-main-vpn";
-                                await RouterRuntime.EnsureRunningAsync(effectiveConfig.TargetSettings ?? settings, physical, reasonStr, token).ConfigureAwait(false);
+                                await RouterRuntime.EnsureRunningAsync(effectiveConfig.TargetSettings ?? settings, physical, desired.MainVpnEnabled, reasonStr, token).ConfigureAwait(false);
+                                // Successful local startup still requires authoritative TUN
+                                // readiness in this batch. Retaining the Xray failure budget
+                                // must suppress new launches, not this validation step.
+                                mainRouterStartedInBatch = true;
                                 lastAppliedConfig = (lastAppliedConfig ?? EffectiveRuntimeConfig.Empty) with
                                 {
-                                    VpnEnabled = true,
-                                    TunEnabled = desired.TunEnabled,
+                                    VpnEnabled = desired.MainVpnEnabled,
+                                    TunEnabled = desired.EffectiveTunEnabled,
                                     VpnProfileId = effectiveConfig.VpnProfileId,
                                     RoutingRulesFingerprint = effectiveConfig.RoutingRulesFingerprint,
                                     DnsPolicyFingerprint = effectiveConfig.DnsPolicyFingerprint,
@@ -862,7 +976,7 @@ public sealed class RuntimeCoordinator : IDisposable
                                         // Retain the failure budget during stabilization without
                                         // leaving an already-due retry that spins PLAN [].
                                         if(componentRetries.TryGetValue(ComponentId.MainRouter,out var stabilizing))stabilizing.NextRetryAt=Clock.UtcNow+TimeSpan.FromSeconds(30);
-                                        Log?.Invoke("XRAY_RECOVERY result=started");
+                                        Log?.Invoke($"{dependencyRecoveryName.ToUpperInvariant()}_RECOVERY result=started");
                                     }
                                     else componentRetries.Remove(ComponentId.MainRouter);
                                     if (action.Type == PlanActionType.RestartMainRouterForStructuralTunFailure)
@@ -870,7 +984,7 @@ public sealed class RuntimeCoordinator : IDisposable
                                         componentRetries.Remove(ComponentId.Tun);
                                     }
                                 }
-                                if (!desired.TunEnabled) SetRouterLifecycle(MainRouterLifecycle.Running, "router-ready-without-tun");
+                                if (!desired.EffectiveTunEnabled) SetRouterLifecycle(MainRouterLifecycle.Running, "router-ready-without-tun");
                                 if (action.Type == PlanActionType.EnsureMainRouterForProfileChange)
                                 {
                                     var prof = settings.Profiles.FirstOrDefault(p => p.Id == effectiveConfig.VpnProfileId);
@@ -893,8 +1007,8 @@ public sealed class RuntimeCoordinator : IDisposable
                             var targetComp = action.Type == PlanActionType.RestartMainRouterForStructuralTunFailure
                                 ? ComponentId.Tun
                                 : ComponentId.MainRouter;
-                            RecordFailure(targetComp, ProcessHost.Redact(ex.Message), gen);
-                            if (dependencyRecovery) Log?.Invoke("XRAY_RECOVERY result=failed");
+                            RecordExceptionFailure(targetComp,ex,gen);
+                            if (dependencyRecovery) Log?.Invoke($"{dependencyRecoveryName.ToUpperInvariant()}_RECOVERY result=failed");
                             Log?.Invoke($"ACTION {action.Type} result=failed error={ex.Message}");
                         }
                         break;
@@ -907,7 +1021,7 @@ public sealed class RuntimeCoordinator : IDisposable
                         {
                             if (physical != null)
                             {
-                                var targetProfileId = desired.SelectedVpnProfileId ?? settings.MainProfileId;
+                                var targetProfileId = desired.MainVpnEnabled ? desired.SelectedVpnProfileId ?? settings.MainProfileId : null;
                                 var targetSettings = effectiveConfig.TargetSettings ?? settings;
                                 if (targetProfileId.HasValue && targetSettings.MainProfileId != targetProfileId)
                                 {
@@ -920,13 +1034,13 @@ public sealed class RuntimeCoordinator : IDisposable
                                     : "reconcile-physical-binding";
 
                                 Log?.Invoke($"VPN_PROFILE intent old={observed.ActiveVpnProfileId} new={targetProfileId}");
-                                await RouterRuntime.EnsureRunningAsync(targetSettings, physical, reasonStr, token).ConfigureAwait(false);
+                                await RouterRuntime.EnsureRunningAsync(targetSettings, physical, desired.MainVpnEnabled, reasonStr, token).ConfigureAwait(false);
                                 Log?.Invoke($"VPN_PROFILE applied={targetProfileId}");
 
                                 lastAppliedConfig = (lastAppliedConfig ?? EffectiveRuntimeConfig.Empty) with
                                 {
-                                    VpnEnabled = true,
-                                    TunEnabled = desired.TunEnabled,
+                                    VpnEnabled = desired.MainVpnEnabled,
+                                    TunEnabled = desired.EffectiveTunEnabled,
                                     VpnProfileId = targetProfileId,
                                     RoutingRulesFingerprint = effectiveConfig.RoutingRulesFingerprint,
                                     DnsPolicyFingerprint = effectiveConfig.DnsPolicyFingerprint,
@@ -937,7 +1051,7 @@ public sealed class RuntimeCoordinator : IDisposable
                                 {
                                     componentRetries.Remove(ComponentId.MainRouter);
                                 }
-                                if (!desired.TunEnabled) SetRouterLifecycle(MainRouterLifecycle.Running, "router-ready-without-tun");
+                                if (!desired.EffectiveTunEnabled) SetRouterLifecycle(MainRouterLifecycle.Running, "router-ready-without-tun");
                                 Log?.Invoke($"ACTION {action.Type} targetProfile={targetProfileId} result=ok");
                             }
                             else
@@ -949,7 +1063,7 @@ public sealed class RuntimeCoordinator : IDisposable
                         {
                             failedActions.Add(action.Type);
                             SetRouterLifecycle(MainRouterLifecycle.FailedUnexpectedly, $"action-{action.Type}-failed");
-                            RecordFailure(ComponentId.MainRouter, ProcessHost.Redact(ex.Message), gen);
+                            RecordExceptionFailure(ComponentId.MainRouter,ex,gen);
                             Log?.Invoke($"ACTION {action.Type} result=failed error={ex.Message}");
                         }
                         break;
@@ -963,7 +1077,7 @@ public sealed class RuntimeCoordinator : IDisposable
                             var health = TunHealthClassifier.ApplyLifecycle(await TunnelInspector.WaitForTunReadyAsync(
                                 () => RouterRuntime.IsRunning,
                                 () => RouterRuntime.ListenPort,
-                                desired.TunEnabled,
+                                desired.EffectiveTunEnabled,
                                 mainRouterLifecycle,
                                 TunReadyTimeout,
                                 token).ConfigureAwait(false), mainRouterLifecycle);
@@ -998,7 +1112,7 @@ public sealed class RuntimeCoordinator : IDisposable
                         try
                         {
                             await RouterRuntime.EnsureStoppedAsync(token).ConfigureAwait(false);
-                            if (RouterRuntime.VpnRunning) throw new IOException("Основной VPN продолжает работать после остановки.");
+                            if (RouterRuntime.IsRunning) throw new IOException("Локальный маршрутизатор продолжает работать после остановки.");
                             lastAppliedConfig = (lastAppliedConfig ?? EffectiveRuntimeConfig.Empty) with
                             {
                                 VpnEnabled = false
@@ -1229,7 +1343,7 @@ public sealed class RuntimeCoordinator : IDisposable
             ActiveVpnProfileId = RouterRuntime.ActiveProfileId,
             ActiveOpenVpnProfileId = OpenVpnRuntime.ActiveProfileId,
             ActiveZapretStrategy = ZapretRuntime.ActiveStrategy,
-            MainRouterStatus = RouterRuntime.VpnRunning ? ((current ?? observed).StructuralTunFailure ? ObservedComponentState.RunningDegraded : ObservedComponentState.RunningHealthy) : ObservedComponentState.Stopped,
+            MainRouterStatus = RouterRuntime.AwaitingTransport?ObservedComponentState.Starting:RouterHealthy ? ((current ?? observed).StructuralTunFailure ? ObservedComponentState.RunningDegraded : ObservedComponentState.RunningHealthy) : ObservedComponentState.Stopped,
             ZapretStatus = ZapretRuntime.IsRunning ? ObservedComponentState.RunningHealthy : ObservedComponentState.Stopped,
             OpenVpnStatus = ObserveOpenVpn(targetOpenVpn),
             OpenVpnRoutesInstalled = finalOpenVpnRoutesInstalled,
@@ -1245,16 +1359,7 @@ public sealed class RuntimeCoordinator : IDisposable
         if (activeFailures.Count > 0)
         {
             Log?.Invoke($"PENDING [{string.Join(",", activeFailures)}]");
-            TimeSpan delay = TimeSpan.MaxValue;
-            lock (syncRoot)
-            {
-                foreach (var fail in activeFailures)
-                {
-                    var b = componentRetries.TryGetValue(fail, out var s) ? s.NextRetryAt - Clock.UtcNow : TimeSpan.Zero;
-                    if (b < TimeSpan.Zero) b = TimeSpan.Zero;
-                    if (b < delay) delay = b;
-                }
-            }
+            var delay = AutomaticRetryDelay();
             Log?.Invoke($"RETRY in={(int)delay.TotalSeconds}s");
             SetRestoreState(StartupRestoreState.PendingRetry);
             SetConvergenceState(new RuntimeConvergenceState(physicalUsable, DesiredSatisfied: false, activeFailures, string.Join("; ", activeFailures.Select(c => $"{c}: {componentRetries[c].LastErrorClass}")), Phase: ConvergencePhase.Degraded));
@@ -1285,6 +1390,12 @@ public sealed class RuntimeCoordinator : IDisposable
             return TimeSpan.Zero;
         }
         // Finalize last applied config fingerprint
+        if(RouterRuntime.AwaitingTransport)
+        {
+            lastAppliedConfig=effectiveConfig;SetRestoreState(StartupRestoreState.PendingRetry);
+            SetConvergenceState(new(physicalUsable,false,[ComponentId.MainRouter],"Ожидание готовности Tor; Proxy закрыт, Direct-правила сохранены",Phase:ConvergencePhase.Degraded));
+            return TimeSpan.Zero;
+        }
         if (desired.OpenVpnEnabled && OpenVpnRuntime.Reconnecting)
         {
             SetConvergenceState(new(physicalUsable, false, [ComponentId.OpenVpnLink], "OpenVPN переподключается; корпоративные маршруты закрыты", Phase: OpenVpnRuntime.RuntimePhase == OpenVpnRuntimePhase.LongReconnect ? ConvergencePhase.Degraded : ConvergencePhase.Reconciling));
@@ -1317,6 +1428,8 @@ public sealed class RuntimeCoordinator : IDisposable
             else if(component==ComponentId.OpenVpnRoutes && (state.Generation==gen || state.NextRetryAt>Clock.UtcNow))return;
             state.Failures++;
             state.LastErrorClass = errorClass;
+            if(component is ComponentId.MainRouter or ComponentId.Tun&&TorConnectionDiagnostics.ResourcePressure(errorClass))
+            {resourceExhausted=true;Log?.Invoke("RESOURCE_STATE state=ResourceExhausted automaticMainRestarts=false");}
             state.Generation = gen;
             if (component == ComponentId.OpenVpnRoutes) state.RouteOwnerId = OpenVpnRuntime.Link?.RouteOwnerId;
             var delay = RuntimePlanner.GetBackoff(state.Failures, BackoffIntervals);
@@ -1327,6 +1440,34 @@ public sealed class RuntimeCoordinator : IDisposable
                 failedMainConfig = EffectiveRuntimeConfigBuilder.Build(GetSettings(), DesiredStateProvider.GetCurrentDesiredState(), capturedPhysical,
                     CurrentOpenVpnRoutes(DesiredStateProvider.GetCurrentDesiredState()));
         }
+    }
+    private void RecordExceptionFailure(ComponentId component,Exception error,long gen)
+    {
+        RecordFailure(component,NetworkResourcePressure.IsFailure(error)?"Winsock 10055: "+error.GetType().Name:ProcessHost.Redact(error.Message),gen);
+    }
+
+    private DateTimeOffset? NextAutomaticRetryAt()
+    {
+        lock (syncRoot)
+        {
+            var openVpnEnabled = DesiredStateProvider.GetCurrentDesiredState().OpenVpnEnabled;
+            // Link failure records remain for UI diagnostics and OFF cleanup.
+            // While ON, the typed controller alone owns retry/exhaustion. Its
+            // suspended state has no deadline; an old generic deadline must
+            // neither spin the loop nor shorten a different component's wait.
+            var deadlines = componentRetries
+                .Where(entry => entry.Value.Failures > 0 && !(openVpnEnabled && entry.Key == ComponentId.OpenVpnLink)&&!(resourceExhausted&&entry.Key is ComponentId.MainRouter or ComponentId.Tun))
+                .Select(entry => (DateTimeOffset?)entry.Value.NextRetryAt);
+            if (openVpnEnabled && OpenVpnRetryController.State == OpenVpnRetryState.RetryScheduled)
+                deadlines = deadlines.Append(OpenVpnRetryController.NextAttemptAt);
+            return deadlines.Where(deadline => deadline.HasValue).Min();
+        }
+    }
+
+    private TimeSpan AutomaticRetryDelay()
+    {
+        var remaining = NextAutomaticRetryAt() - Clock.UtcNow;
+        return remaining is {} delay && delay > TimeSpan.Zero ? delay : TimeSpan.Zero;
     }
 
     private async Task WaitForSignalOrDelayAsync(TimeSpan delay, CancellationToken token)
@@ -1390,19 +1531,25 @@ public sealed class RuntimeCoordinator : IDisposable
         finally { reconcileGate.Release(); }
     }
 
+    // Остаточная остановка для UI-пути StopComponentsAsync: те же EnsureStopped/StopAll,
+    // но из MainViewModel не напрямую к Router./Zapret. (правило authority в StaticMutation-тесте).
+    public async Task StopLeftoverRuntimeAsync()
+    {
+        await ZapretRuntime.EnsureStoppedAsync(CancellationToken.None).ConfigureAwait(false);
+        await OpenVpnRuntime.EnsureStoppedAsync(CancellationToken.None).ConfigureAwait(false);
+        await RouterRuntime.EnsureStoppedAsync(CancellationToken.None).ConfigureAwait(false);
+    }
+
     public void Dispose() => Cancel();
 
     public async Task RunModuleUpdateAsync(string key,Func<Func<CancellationToken,Task>,Func<Task>,CancellationToken,Task> install,CancellationToken ct)
     {
-        if(key is not ("sing-box" or "xray" or "zapret" or "geoip" or "geosite" or "tg-ws-proxy"))throw new ArgumentException("Unsupported component maintenance",nameof(key));
-        bool routerAffected=key is "sing-box" or "xray" or "geoip" or "geosite";
+        if(key is not ("sing-box" or "xray" or "zapret" or "geoip" or "geosite" or "tg-ws-proxy" or "tor" or "wintun"))throw new ArgumentException("Unsupported component maintenance",nameof(key));
+        // wintun is router-affected: CopyWintun overwrites sing-box\wintun.dll, which the
+        // running sing-box holds open; SuspendModuleAsync releases it for the swap.
+        bool routerAffected=key is "sing-box" or "xray" or "geoip" or "geosite" or "tor" or "wintun";
         bool zapretAffected=key is "zapret";
-        IDisposable? zapretLock = null;
-        if (zapretAffected)
-        {
-            await zapretTestGate.WaitAsync(ct).ConfigureAwait(false);
-            zapretLock = new ActionDisposable(() => zapretTestGate.Release());
-        }
+        using var zapretLock = zapretAffected ? await AcquireZapretGateAsync(ct).ConfigureAwait(false) : null;
         await reconcileGate.WaitAsync(ct).ConfigureAwait(false);
         bool restored=false;
         async Task Stop(CancellationToken token)
@@ -1421,13 +1568,13 @@ public sealed class RuntimeCoordinator : IDisposable
                 await ZapretRuntime.EnsureRunningAsync(target,null,token).ConfigureAwait(false);
                 if(!ZapretRuntime.IsRunning||ZapretRuntime.ObservedState is {IsReady:false})throw new IOException("Zapret update startup failed.");
             }
-            if(routerAffected&&desired.MainVpnEnabled)
+            if(routerAffected&&desired.RouterEnabled)
             {
                 if(physical==null||!PhysicalNetworkProvider.IsUsable(physical))throw new IOException("Physical network unavailable during update validation.");
                 SetRouterLifecycle(MainRouterLifecycle.Starting,"module-update");
-                await RouterRuntime.EnsureRunningAsync(target,physical,"module-update",token).ConfigureAwait(false);
-                if(!RouterRuntime.VpnRunning||!RouterRuntime.DependenciesHealthy)throw new IOException("Router update startup failed.");
-                var health=await TunnelInspector.WaitForTunReadyAsync(()=>RouterRuntime.IsRunning,()=>RouterRuntime.ListenPort,desired.TunEnabled,MainRouterLifecycle.Starting,TunReadyTimeout,token).ConfigureAwait(false);
+                await RouterRuntime.EnsureRunningAsync(target,physical,desired.MainVpnEnabled,"module-update",token).ConfigureAwait(false);
+                if(!RouterHealthy||!RouterRuntime.DependenciesHealthy)throw new IOException("Router update startup failed.");
+                var health=await TunnelInspector.WaitForTunReadyAsync(()=>RouterRuntime.IsRunning,()=>RouterRuntime.ListenPort,desired.EffectiveTunEnabled,MainRouterLifecycle.Starting,TunReadyTimeout,token).ConfigureAwait(false);
                 if(health.StructuralFailure)throw new IOException("Router update datapath validation failed.");
                 SetRouterLifecycle(MainRouterLifecycle.Running,"module-update");
             }
@@ -1457,11 +1604,10 @@ public sealed class RuntimeCoordinator : IDisposable
             finally
             {
                 reconcileGate.Release();
-                zapretLock?.Dispose();
                 RequestReconcile(ReconcileReason.UserChangedSettings);
             }
         }
     }
+    private async Task<IDisposable> AcquireZapretGateAsync(CancellationToken ct) { await zapretTestGate.WaitAsync(ct).ConfigureAwait(false); return new ActionDisposable(() => zapretTestGate.Release()); }
     private sealed class ActionDisposable(Action action) : IDisposable { public void Dispose() => action(); }
 }
-

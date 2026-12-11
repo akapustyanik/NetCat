@@ -10,7 +10,18 @@ public interface IDesiredRuntimeStateProvider
 
 public interface IRouterRuntime
 {
+    event Action? ResourcePressureDetected {add{}remove{}}
+    Task CaptureResourceDiagnosticAsync(string stage,CancellationToken ct)=>Task.CompletedTask;
+    Task CleanupResourcePressureAsync(CancellationToken ct)=>EnsureStoppedAsync(ct);
+    void ResetResourceFailures(){}
+    event Action<int>? StuckDialRecovery { add { } remove { } }
+    void NotifyWatchdogReconcileCompleted() { }
     bool DependenciesHealthy => true;
+    bool AwaitingTransport => false;
+    Task EnsureTorAsync(AppSettings settings,NetworkSnapshot physical,CancellationToken ct)=>Task.CompletedTask;
+    Task RestartTorAsync(AppSettings settings,NetworkSnapshot physical,CancellationToken ct)=>Task.CompletedTask;
+    string DependencyName => "xray";
+    Task<FrontProxyCheck> CheckFrontProxyAsync(CancellationToken ct) => Task.FromResult(FrontProxyCheck.Direct);
     event Action? DependencyLost { add { } remove { } }
     bool OpenVpnGatewayReady => true;
     void InvalidateOpenVpnOverlay() { }
@@ -26,6 +37,8 @@ public interface IRouterRuntime
     Guid? ActiveProfileId { get; }
     long SessionRevision { get; }
     Task EnsureRunningAsync(AppSettings settings, NetworkSnapshot physical, string reason, CancellationToken ct);
+    Task EnsureRunningAsync(AppSettings settings, NetworkSnapshot physical, bool mainVpnEnabled, string reason, CancellationToken ct)
+        => EnsureRunningAsync(settings, physical, reason, ct);
     Task EnsureStoppedAsync(CancellationToken ct);
     Task SuspendModuleAsync(string key,CancellationToken ct) => EnsureStoppedAsync(ct);
     Task RefreshPhysicalAsync(AppSettings settings, NetworkSnapshot physical, string reason, CancellationToken ct);
@@ -33,6 +46,9 @@ public interface IRouterRuntime
     Task ApplyOpenVpnOverlayAsync(AppSettings settings, OpenVpnLink? link, Func<bool> stillCurrent, CancellationToken ct)
         => stillCurrent() ? ApplyOpenVpnOverlayAsync(settings, link, ct) : Task.FromCanceled(new CancellationToken(true));
     void PrepareDomainOwnership(AppSettings settings) { }
+    void SetOpenVpnIntent(bool enabled) { }
+    void PrepareDomainOwnership(AppSettings settings, bool openVpnRequested) => PrepareDomainOwnership(settings);
+    void PrepareDomainOwnership(AppSettings settings, Func<bool> openVpnRequested) => PrepareDomainOwnership(settings, openVpnRequested());
 }
 
 public interface IZapretRuntime

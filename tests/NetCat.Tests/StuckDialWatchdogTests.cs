@@ -1,3 +1,4 @@
+using NetCat.Core;
 using NetCat.Network;
 using Xunit;
 namespace NetCat.Tests;
@@ -170,5 +171,45 @@ public sealed class StuckDialWatchdogTests
         var wd=new StuckDialWatchdog(recovered.Add,time){GuardedPort=Port,Log=logs.Add};
         for(int i=0;i<40;i++)wd.Feed(BindForbidden());
         Assert.Contains(logs,l=>l=="WATCHDOG_STUCK_DIAL action=reconfigure count=40 window=60s strike=0/3");
+    }
+    // Task 3 wiring: интерфейс с default no-op — фейк БЕЗ watchdog не бросает;
+    // RouterService до первого core.Line — watchdog ещё не создан.
+    private sealed class NoWatchdogRouter : IRouterRuntime
+    {
+        public bool IsRunning => false;
+        public bool VpnRunning => false;
+        public bool TunActive => false;
+        public int ListenPort => 0;
+        public int LatencyPort => 0;
+        public int HealthSourcePort => 0;
+        public NetworkSnapshot? ActivePhysical => null;
+        public Guid? ActiveProfileId => null;
+        public long SessionRevision => 0;
+        public Task EnsureRunningAsync(AppSettings settings, NetworkSnapshot physical, string reason, CancellationToken ct) => Task.CompletedTask;
+        public Task EnsureStoppedAsync(CancellationToken ct) => Task.CompletedTask;
+        public Task RefreshPhysicalAsync(AppSettings settings, NetworkSnapshot physical, string reason, CancellationToken ct) => Task.CompletedTask;
+        public Task ApplyOpenVpnOverlayAsync(AppSettings settings, OpenVpnLink? link, CancellationToken ct) => Task.CompletedTask;
+    }
+    [Fact] public void NotifyWatchdogReconcileCompletedIsNullSafe()
+    {
+        IRouterRuntime fake=new NoWatchdogRouter();//default no-op интерфейса — вызов не бросает
+        fake.NotifyWatchdogReconcileCompleted();
+        using var router=new RouterService("unused",Path.Combine(Path.GetTempPath(),"stuckdial-nullsafe-"+Guid.NewGuid().ToString("N")));//до первого core.Line — watchdog не создан
+        router.NotifyWatchdogReconcileCompleted();
+    }
+    [Fact] public void StrikeResetWinsOverStaleEvaluation()//carry-over M1: тихая пауза РЫВЁТ серию — stale-оценка не перезатирает сброс
+    {
+        var time=new ManualTime();var recovered=new List<int>();var logs=new List<string>();
+        var wd=new StuckDialWatchdog(recovered.Add,time){GuardedPort=Port,Log=logs.Add};
+        for(int i=0;i<40;i++)wd.Feed(BindForbidden());//T=0 → action#1
+        Assert.Single(recovered);
+        time.Advance(TimeSpan.FromMinutes(2));
+        for(int i=0;i<40;i++)wd.Feed(BindForbidden());//вторая волна в пределах X → evaluationPending залочен
+        time.Advance(TimeSpan.FromMinutes(31));//31 мин тишины после последнего действия
+        wd.Feed(BindForbidden());//ленивый шаг: сброс 30 мин должен победить stale-оценку
+        Assert.Equal(0,wd.Strikes);
+        Assert.Contains(logs,l=>l=="WATCHDOG_STUCK_DIAL strikes=0 reason=30min-quiet");
+        var reset=logs.FindIndex(l=>l=="WATCHDOG_STUCK_DIAL strikes=0 reason=30min-quiet");
+        Assert.DoesNotContain(logs.Skip(reset+1),l=>l.Contains("evaluation=ineffective"));//после строки сброса — нет
     }
 }
