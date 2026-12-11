@@ -51,4 +51,124 @@ public sealed class StuckDialWatchdogTests
         d.Observe(BindForbidden(59627));
         Assert.Equal(1,d.CountInWindow);
     }
+    [Fact] public void WaveFiresRecoveryOncePerWave()
+    {
+        var time=new ManualTime();var recovered=new List<int>();
+        var wd=new StuckDialWatchdog(recovered.Add,time){GuardedPort=Port};
+        for(int i=0;i<40;i++){wd.GuardedPort=Port;wd.Feed(BindForbidden());}//@844@: same port per line — buffer must NOT clear
+        Assert.Equal(new[]{40},recovered);//exactly 1 call with count=40
+        for(int i=0;i<10;i++){wd.GuardedPort=Port;wd.Feed(BindForbidden());time.Advance(TimeSpan.FromSeconds(1));}
+        Assert.Equal(new[]{40},recovered);//still 1 call — armed=false, wave already fired
+    }
+    [Fact] public void CooldownDefersSecondAction()
+    {
+        var time=new ManualTime();var recovered=new List<int>();
+        var wd=new StuckDialWatchdog(recovered.Add,time){GuardedPort=Port};
+        for(int i=0;i<40;i++)wd.Feed(BindForbidden());//T=0 → action#1
+        Assert.Single(recovered);
+        time.Advance(TimeSpan.FromMinutes(2));//wave gone: window drained → CountInWindow<40 → re-arm
+        for(int i=0;i<40;i++)wd.Feed(BindForbidden());//T+2 min wave → pendingAction (cooldown 10 min not expired)
+        Assert.Single(recovered);//NO action — deferred
+        // волна жива (review focus #3): matching-строки 1/сек держат CountInWindow≈60≥40, детект продолжает считаться
+        for(int i=0;i<481;i++){wd.Feed(BindForbidden());time.Advance(TimeSpan.FromSeconds(1));}//T+10 мин: step 4 исполняет отложенное
+        Assert.Equal(2,recovered.Count);//action#2 — отложенное pendingAction после cooldown
+    }
+    [Fact] public void StrikeWhenWaveReturnsWithinEvaluationWindow()
+    {
+        var time=new ManualTime();var recovered=new List<int>();var logs=new List<string>();
+        var wd=new StuckDialWatchdog(recovered.Add,time){GuardedPort=Port,Log=logs.Add};
+        for(int i=0;i<40;i++)wd.Feed(BindForbidden());//T=0 → action#1
+        time.Advance(TimeSpan.FromMinutes(2));
+        for(int i=0;i<40;i++)wd.Feed(BindForbidden());//wave inside X-window → evaluationPending latched
+        time.Advance(TimeSpan.FromMinutes(1.1));//T+3.1 min
+        wd.Feed(BindForbidden());//lazy evaluation e≥3 min → ineffective
+        Assert.Equal(1,wd.Strikes);
+        Assert.Contains(logs,l=>l=="WATCHDOG_STUCK_DIAL evaluation=ineffective strike=1/3");
+    }
+    [Fact] public void EffectiveActionResetsStrikes()
+    {
+        var time=new ManualTime();var recovered=new List<int>();var logs=new List<string>();
+        var wd=new StuckDialWatchdog(recovered.Add,time){GuardedPort=Port,Log=logs.Add};
+        for(int i=0;i<40;i++)wd.Feed(BindForbidden());//T=0 → action#1
+        time.Advance(TimeSpan.FromMinutes(5));//wave did NOT return within X — quiet
+        for(int i=0;i<40;i++)wd.Feed(BindForbidden());//T+5 min: evaluation on first line → effective, strikes=0
+        Assert.Equal(0,wd.Strikes);
+        Assert.DoesNotContain(logs,l=>l.Contains("evaluation=ineffective"));//series interrupted
+    }
+    private const string StopLine="WATCHDOG: 3 попытки без эффекта — вероятно, исключения портов Hyper-V; см. excludedportrange";
+    [Fact] public void ThreeStrikesStopWatchdogAndNotify()
+    {
+        var time=new ManualTime();var recovered=new List<int>();var logs=new List<string>();var notifies=new List<string>();
+        var wd=new StuckDialWatchdog(recovered.Add,time){GuardedPort=Port,Log=logs.Add,Notify=notifies.Add};
+        for(int cycle=0;cycle<3;cycle++)//3 ineffective cycles: action → wave within X → Feed after X → strike
+        {
+            if(cycle>0)time.Advance(TimeSpan.FromMinutes(7.1));//strike → next wave: ≥10 min from previous action
+            for(int i=0;i<40;i++)wd.Feed(BindForbidden());//wave → action (cycle>0: cooldown expired)
+            time.Advance(TimeSpan.FromMinutes(2));
+            for(int i=0;i<40;i++)wd.Feed(BindForbidden());//wave within X → latch (+pendingAction at line 40)
+            time.Advance(TimeSpan.FromMinutes(1.1));
+            wd.Feed(BindForbidden());//lazy evaluation → strike (3rd → stop)
+        }
+        Assert.True(wd.Stopped);
+        Assert.Contains(StopLine,notifies);//Notify called with stop-line
+        Assert.Contains(StopLine,logs);//log contains stop-line
+        Assert.Equal(3,recovered.Count);//exactly 3 actions
+        time.Advance(TimeSpan.FromMinutes(6.5));//T+30 min
+        for(int i=0;i<40;i++)wd.Feed(BindForbidden());//fourth wave — after stop
+        Assert.Equal(3,recovered.Count);//no more actions
+    }
+    [Fact] public void StrikesResetAfterThirtyMinutesQuiet()
+    {
+        var time=new ManualTime();var recovered=new List<int>();var logs=new List<string>();
+        var wd=new StuckDialWatchdog(recovered.Add,time){GuardedPort=Port,Log=logs.Add};
+        for(int cycle=0;cycle<2;cycle++)//2 ineffective cycles (as test 11, up to strike 2)
+        {
+            if(cycle>0)time.Advance(TimeSpan.FromMinutes(7.1));
+            for(int i=0;i<40;i++)wd.Feed(BindForbidden());//action
+            time.Advance(TimeSpan.FromMinutes(2));
+            for(int i=0;i<40;i++)wd.Feed(BindForbidden());//wave within X → latch
+            time.Advance(TimeSpan.FromMinutes(1.1));
+            wd.Feed(BindForbidden());//strike
+        }
+        Assert.Equal(2,wd.Strikes);
+        time.Advance(TimeSpan.FromMinutes(31));//31 min quiet — no action since lastFiredAt
+        wd.Feed(BindForbidden());//→ strikes reset
+        Assert.Equal(0,wd.Strikes);
+        Assert.Contains(logs,l=>l=="WATCHDOG_STUCK_DIAL strikes=0 reason=30min-quiet");
+    }
+    [Fact] public void NotifyReconcileCompletedExecutesDeferredPending()
+    {
+        var time=new ManualTime();var recovered=new List<int>();
+        var wd=new StuckDialWatchdog(recovered.Add,time){GuardedPort=Port};
+        for(int i=0;i<40;i++)wd.Feed(BindForbidden());//T=0 → action#1
+        Assert.Single(recovered);
+        time.Advance(TimeSpan.FromMinutes(9)+TimeSpan.FromSeconds(50));//T+9:50 — cooldown not expired yet
+        for(int i=0;i<42;i++)wd.Feed(BindForbidden());//wave inside cooldown → pendingAction (42 lines: CountInWindow=42, wave alive)
+        wd.NotifyReconcileCompleted();//reconcile completed BEFORE cooldown → guard e<Cooldown → no action
+        Assert.Single(recovered);
+        time.Advance(TimeSpan.FromSeconds(20));//T+10:10 — cooldown expired; wave marks 20 s old → CountInWindow=42
+        wd.NotifyReconcileCompleted();//@833@: quiet log stream — deferred action runs on reconcile completion, NOT on new lines
+        Assert.Equal(2,recovered.Count);//action#2
+    }
+    [Fact] public void VlessUpstreamFailureNeverFires()
+    {
+        var time=new ManualTime();var recovered=new List<int>();
+        var wd=new StuckDialWatchdog(recovered.Add,time){GuardedPort=Port};
+        for(int round=0;round<3;round++)
+        {
+            for(int i=0;i<20;i++)wd.Feed("connection: open connection ... outbound/vless[vpn-user]: dial tcp 64.188.72.52:443: EOF");//upstream leg — other IP
+            wd.Feed(BindForbidden(59627));//bind forbidden but other port
+            wd.Feed($"dial tcp 127.0.0.1:{Port}: access forbidden by policy");//forbidden but no bind
+            time.Advance(TimeSpan.FromMinutes(1));
+        }
+        Assert.Empty(recovered);//VLESS upstream failure never triggers recovery
+        Assert.False(wd.Stopped);Assert.Equal(0,wd.Strikes);
+    }
+    [Fact] public void LogLineFormat()
+    {
+        var time=new ManualTime();var recovered=new List<int>();var logs=new List<string>();
+        var wd=new StuckDialWatchdog(recovered.Add,time){GuardedPort=Port,Log=logs.Add};
+        for(int i=0;i<40;i++)wd.Feed(BindForbidden());
+        Assert.Contains(logs,l=>l=="WATCHDOG_STUCK_DIAL action=reconfigure count=40 window=60s strike=0/3");
+    }
 }

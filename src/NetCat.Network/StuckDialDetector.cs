@@ -30,3 +30,108 @@ public sealed class StuckDialDetector
     }
     public void SetPort(int guardedPort) { port = guardedPort; marks.Clear(); }
 }
+
+// Оркестратор эскалации: волна ≥40/60с → RECONFIG с cooldown 10 мин, оценкой
+// эффективности X=3 мин, 3 страйка → стоп+уведомление, сброс страйков 30 мин тишины
+// (план 2026-12-12-stuck-dial-watchdog, задача 2). Без таймеров: вся оценка ЛЕНИВАЯ —
+// на входах Feed/NotifyReconcileCompleted. Один поток (handler core.Line) — без локов.
+public sealed class StuckDialWatchdog
+{
+    public static readonly TimeSpan Cooldown = TimeSpan.FromMinutes(10);
+    public static readonly TimeSpan EvaluationWindow = TimeSpan.FromMinutes(3);
+    public static readonly TimeSpan StrikeReset = TimeSpan.FromMinutes(30);
+    public const int MaxStrikes = 3;
+    private const string StopLine = "WATCHDOG: 3 попытки без эффекта — вероятно, исключения портов Hyper-V; см. excludedportrange";
+
+    private readonly StuckDialDetector _detector;
+    private readonly Action<int> _onRecover;
+    private readonly TimeProvider _time;
+    private bool armed = true;
+    private bool stopped;
+    private int strikes;
+    private long? lastActionAt;
+    private long? lastFiredAt;
+    private bool evaluationPending;
+    private bool evaluated = true;
+    private bool pendingAction;
+
+    public StuckDialWatchdog(Action<int> onRecover, TimeProvider? time = null)
+    {
+        _onRecover = onRecover;
+        _time = time ?? TimeProvider.System;
+        _detector = new StuckDialDetector(0, _time);// порт задаётся через GuardedPort до первого Feed
+    }
+
+    // @844@: синхронизация порта на каждой строке лога — присваивание ТОГО ЖЕ порта буфер НЕ чистит.
+    public int GuardedPort { get => _detector.Port; set { if (_detector.Port != value) _detector.SetPort(value); } }
+    public bool Stopped => stopped;
+    public int Strikes => strikes;
+    public Action<string>? Log { get; set; }
+    public Action<string>? Notify { get; set; }
+
+    public void Feed(string line)
+    {
+        _detector.Observe(line);
+        if (Stopped) return;
+        // 1. Сброс страйков: 30 мин без ДЕЙСТВИЯ — серии прерваны.
+        if (lastFiredAt is long fired && _time.GetElapsedTime(fired) >= StrikeReset)
+        {
+            strikes = 0;
+            lastFiredAt = null;
+            Log?.Invoke("WATCHDOG_STUCK_DIAL strikes=0 reason=30min-quiet");
+        }
+        // 2. Ленивая оценка X: было ли последнее действие результативным? evaluationPending —
+        // ЛАТЧ («волна вернулась в окне X»); страйк считается ОДИН раз — по истечении e>=X
+        // (evaluated), иначе каждая строка волны увеличивала бы страйк.
+        if (lastActionAt is long action && !evaluated)
+        {
+            var e = _time.GetElapsedTime(action);
+            if (e <= EvaluationWindow && _detector.CountInWindow > 0) evaluationPending = true;
+            if (e >= EvaluationWindow)
+            {
+                evaluated = true;
+                if (evaluationPending)
+                {
+                    strikes++;
+                    Log?.Invoke($"WATCHDOG_STUCK_DIAL evaluation=ineffective strike={strikes}/{MaxStrikes}");
+                    if (strikes >= MaxStrikes) { stopped = true; Notify?.Invoke(StopLine); Log?.Invoke(StopLine); }
+                    return;
+                }
+                strikes = 0;// действие было результативным — серии прерваны
+            }
+        }
+        // 3. Волна ушла (окно опустело) — пере-взвод.
+        var count = _detector.CountInWindow;
+        if (count < StuckDialDetector.Threshold) { armed = true; pendingAction = false; return; }
+        // 4. Cooldown истёк, волна жива — выполнить отложенное действие.
+        if (pendingAction && lastActionAt is long last && _time.GetElapsedTime(last) >= Cooldown) { ExecuteAction(count); return; }
+        // 5. В этой волне уже срабатывали, отложенного нет.
+        if (!armed && !pendingAction) return;
+        // 6. Повторное срабатывание в этой волне.
+        if (armed) armed = false;
+        // 7. Cooldown откладывает ДЕЙСТВИЕ (детект продолжает считаться).
+        if (lastActionAt is long prev && _time.GetElapsedTime(prev) < Cooldown) { pendingAction = true; return; }
+        // 8. Первое срабатывание или cooldown уже истёк.
+        ExecuteAction(count);
+    }
+
+    // Отложенное действие выполняется по завершении reconcile, а не только по новым строкам лога (@833@).
+    public void NotifyReconcileCompleted()
+    {
+        if (pendingAction && !stopped && _detector.CountInWindow >= StuckDialDetector.Threshold
+            && (lastActionAt is not long last || _time.GetElapsedTime(last) >= Cooldown))
+            ExecuteAction(_detector.CountInWindow);
+    }
+
+    private void ExecuteAction(int count)
+    {
+        var now = _time.GetTimestamp();
+        lastActionAt = now;
+        lastFiredAt = now;// время последнего ДЕЙСТВИЯ восстановления (отложенное исполнение тоже обновляет; пере-взвод и cooldown-дефер — НЕТ)
+        evaluated = false;
+        evaluationPending = false;
+        pendingAction = false;
+        Log?.Invoke($"WATCHDOG_STUCK_DIAL action=reconfigure count={count} window={StuckDialDetector.WindowSeconds}s strike={strikes}/{MaxStrikes}");
+        _onRecover(count);
+    }
+}
