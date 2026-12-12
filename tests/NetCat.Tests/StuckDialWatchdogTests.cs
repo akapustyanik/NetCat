@@ -257,4 +257,22 @@ public sealed class StuckDialWatchdogTests
         var reset=logs.FindIndex(l=>l=="WATCHDOG_STUCK_DIAL strikes=0 reason=30min-quiet");
         Assert.DoesNotContain(logs.Skip(reset+1),l=>l.Contains("evaluation=ineffective"));//после строки сброса — нет
     }
+    [Fact] public void ForceMainRouterRestartEmitsStartAction()//final-review fix: planner emits StartMainRouter+WaitTunReady when forceMainRouterRestart
+    {
+        var desired=new DesiredRuntimeState{MainVpnEnabled=true,TunEnabled=true};
+        var observed=new ObservedRuntimeState(
+            MainRouterStatus:ObservedComponentState.RunningHealthy,
+            ZapretStatus:ObservedComponentState.Stopped,
+            OpenVpnStatus:ObservedComponentState.Stopped,
+            TunReady:true,
+            PhysicalNetwork:new NetworkSnapshot("Eth",1,"192.168.1.1","192.168.1.1",[]),
+            PhysicalUsable:true);
+        var plan=RuntimePlanner.CreatePlan(desired,observed,new AppSettings(),new Dictionary<ComponentId,int>(),forceMainRouterRestart:true);
+        var starts=plan.Actions.Where(a=>a.Type==PlanActionType.StartMainRouter).ToList();
+        var waits=plan.Actions.Where(a=>a.Type==PlanActionType.WaitTunReady).ToList();
+        Assert.Single(starts);
+        Assert.Equal(ComponentId.MainRouter,starts[0].TargetComponent);
+        Assert.Single(waits);
+        Assert.Equal(PlanActionType.StartMainRouter,waits[0].Prerequisite);
+    }
 }

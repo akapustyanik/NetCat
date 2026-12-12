@@ -31,12 +31,13 @@ public static class RuntimePlanner
         TimeSpan[]? backoffIntervals = null,
         RuntimeSettingsDiff? diff = null,
         bool canStartOpenVpn = true,
-        TimeSpan? openVpnRetryDelay = null)
+        TimeSpan? openVpnRetryDelay = null,
+        bool forceMainRouterRestart = false)
     {
         var actions = new List<PlanAction>();
         var pendingComponents = new List<ComponentId>();
 
-        bool anyDesired = desired.MainVpnEnabled || desired.ZapretEnabled || desired.OpenVpnEnabled;
+        bool anyDesired = desired.RouterEnabled || desired.ZapretEnabled || desired.OpenVpnEnabled;
         if (observed.PhysicalNetworkState == PhysicalNetworkAvailability.Unknown) return RuntimePlan.Empty;
 
         // 1. Physical Network Gate
@@ -46,14 +47,15 @@ public static class RuntimePlanner
                 actions.Add(new(PlanActionType.StopZapret, "Остановка Zapret", ComponentId.Zapret));
             if (!desired.OpenVpnEnabled && observed.OpenVpnStatus != ObservedComponentState.Stopped)
                 actions.Add(new(PlanActionType.StopOpenVpn, "Остановка OpenVPN", ComponentId.OpenVpnLink));
-            if (!desired.MainVpnEnabled && observed.MainRouterStatus != ObservedComponentState.Stopped)
+            if (!desired.RouterEnabled && observed.MainRouterStatus != ObservedComponentState.Stopped)
                 actions.Add(new(PlanActionType.StopMainRouter, "Остановка VPN", ComponentId.MainRouter));
             actions.Add(new PlanAction(PlanActionType.WaitForPhysicalNetwork, "Ожидание физической сети"));
             return new RuntimePlan(actions, pendingComponents, TimeSpan.Zero);
         }
 
         // 2. Zapret
-        if (desired.ZapretEnabled)
+        bool zapretRoutesActive = settings.YouTube == ServiceRoute.Zapret || settings.Discord == ServiceRoute.Zapret;
+        if (desired.ZapretEnabled && zapretRoutesActive)
         {
             bool zapretRebindNeeded = (diff != null && diff.PhysicalBindingChanged) ||
                 (observed.ZapretDetail != null && observed.PhysicalNetwork != null &&
@@ -61,7 +63,7 @@ public static class RuntimePlanner
                  observed.ZapretDetail.BoundPhysicalInterfaceIndex != observed.PhysicalNetwork.Index);
 
             bool needStart = observed.ZapretStatus != ObservedComponentState.RunningHealthy ||
-                             (diff != null && diff.ZapretProfileChanged) ||
+                             (diff != null && (diff.ZapretProfileChanged || diff.ZapretChanged)) ||
                              zapretRebindNeeded;
             if (needStart)
             {
@@ -77,16 +79,34 @@ public static class RuntimePlanner
         }
 
         // 3. Main Router / TUN
-        if (desired.MainVpnEnabled)
+        if (desired.RouterEnabled)
         {
-            bool profileMismatch = desired.SelectedVpnProfileId.HasValue &&
+            bool profileMismatch = desired.MainVpnEnabled && desired.SelectedVpnProfileId.HasValue &&
                                     desired.SelectedVpnProfileId != observed.ActiveVpnProfileId;
 
             bool profileChanged = profileMismatch || (diff != null && diff.VpnProfileChanged);
             bool physicalChanged = diff != null && diff.PhysicalBindingChanged;
             bool baseConfigChanged = diff != null && (diff.MainRouterBaseChanged || diff.TunChanged || diff.RoutingRulesChanged || diff.DnsPolicyChanged);
 
-            if (desired.TunEnabled && observed.StructuralTunFailure && observed.MainRouterStatus != ObservedComponentState.Stopped)
+            if (forceMainRouterRestart)
+            {
+                // Stuck-dial watchdog: the bind-failure storm is a health
+                // signal the planner's observed state cannot see. Force a core
+                // restart even when everything looks healthy — fresh source
+                // ports heal pinned flows.
+                actions.Add(new PlanAction(PlanActionType.StartMainRouter, "Перезапуск основного VPN-маршрутизатора (stuck-dial)", ComponentId.MainRouter));
+                if (desired.EffectiveTunEnabled)
+                {
+                    actions.Add(new PlanAction(PlanActionType.WaitTunReady, "Ожидание готовности TUN", ComponentId.Tun, Prerequisite: PlanActionType.StartMainRouter));
+                }
+            }
+            else if(observed.MainRouterStatus==ObservedComponentState.Starting&&!profileChanged&&!physicalChanged&&!baseConfigChanged)
+            {
+                // The owned carrier/TUN can already be up while Tor bootstraps.
+                // Tor owns recovery; its readiness event resumes convergence.
+                pendingComponents.Add(ComponentId.MainRouter);
+            }
+            else if (desired.EffectiveTunEnabled && observed.StructuralTunFailure && observed.MainRouterStatus != ObservedComponentState.Stopped)
             {
                 // Structural TUN failure requires full router restart and TUN readiness verification
                 actions.Add(new PlanAction(PlanActionType.RestartMainRouterForStructuralTunFailure, "Перезапуск маршрутизатора для восстановления TUN", ComponentId.Tun));
@@ -95,7 +115,7 @@ public static class RuntimePlanner
             else if (observed.MainRouterStatus != ObservedComponentState.RunningHealthy)
             {
                 actions.Add(new PlanAction(PlanActionType.StartMainRouter, "Запуск основного VPN-маршрутизатора", ComponentId.MainRouter));
-                if (desired.TunEnabled)
+                if (desired.EffectiveTunEnabled)
                 {
                     actions.Add(new PlanAction(PlanActionType.WaitTunReady, "Ожидание готовности TUN", ComponentId.Tun, Prerequisite: PlanActionType.StartMainRouter));
                 }
@@ -103,7 +123,7 @@ public static class RuntimePlanner
             else if (profileChanged)
             {
                 actions.Add(new PlanAction(PlanActionType.EnsureMainRouterForProfileChange, "Смена профиля основного VPN", ComponentId.MainRouter));
-                if (desired.TunEnabled)
+                if (desired.EffectiveTunEnabled)
                 {
                     actions.Add(new PlanAction(PlanActionType.WaitTunReady, "Ожидание готовности TUN", ComponentId.Tun, Prerequisite: PlanActionType.EnsureMainRouterForProfileChange));
                 }
@@ -111,7 +131,7 @@ public static class RuntimePlanner
             else if (physicalChanged)
             {
                 actions.Add(new PlanAction(PlanActionType.EnsureMainRouterForPhysicalBinding, "Привязка VPN к новому физическому адаптеру", ComponentId.MainRouter));
-                if (desired.TunEnabled)
+                if (desired.EffectiveTunEnabled)
                 {
                     actions.Add(new PlanAction(PlanActionType.WaitTunReady, "Ожидание готовности TUN", ComponentId.Tun, Prerequisite: PlanActionType.EnsureMainRouterForPhysicalBinding));
                 }
@@ -119,12 +139,12 @@ public static class RuntimePlanner
             else if (baseConfigChanged)
             {
                 actions.Add(new PlanAction(PlanActionType.StartMainRouter, "Перезапуск основного VPN-маршрутизатора", ComponentId.MainRouter));
-                if (desired.TunEnabled)
+                if (desired.EffectiveTunEnabled)
                 {
                     actions.Add(new PlanAction(PlanActionType.WaitTunReady, "Ожидание готовности TUN", ComponentId.Tun, Prerequisite: PlanActionType.StartMainRouter));
                 }
             }
-            else if (desired.TunEnabled && observed.TunStatus is not (TunStructuralStatus.TransientDegraded or TunStructuralStatus.Unknown) && (!(observed.TunObservedHealthy ?? observed.TunReady) || !observed.TunReady))
+            else if (desired.EffectiveTunEnabled && observed.TunStatus is not (TunStructuralStatus.TransientDegraded or TunStructuralStatus.Unknown) && (!(observed.TunObservedHealthy ?? observed.TunReady) || !observed.TunReady))
             {
                 actions.Add(new PlanAction(PlanActionType.WaitTunReady, "Ожидание готовности TUN", ComponentId.Tun));
             }
@@ -160,7 +180,7 @@ public static class RuntimePlanner
                     pendingComponents.Add(ComponentId.OpenVpnLink);
                 }
             }
-            else if (observed.OpenVpnStatus != ObservedComponentState.Starting && (observed.OpenVpnRoutesInstalled != true || (diff != null && (diff.LearnedOpenVpnRoutesChanged || !desired.MainVpnEnabled && diff.HasRouterChanges)) || failureCounts.GetValueOrDefault(ComponentId.OpenVpnRoutes) > 0))
+            else if (observed.OpenVpnStatus != ObservedComponentState.Starting && (observed.OpenVpnRoutesInstalled != true || (diff != null && (diff.LearnedOpenVpnRoutesChanged || !desired.RouterEnabled && diff.HasRouterChanges)) || failureCounts.GetValueOrDefault(ComponentId.OpenVpnRoutes) > 0))
             {
                 actions.Add(new PlanAction(PlanActionType.FinalizeRouting, "Финализация маршрутов OpenVPN", ComponentId.OpenVpnRoutes));
             }
@@ -191,9 +211,9 @@ public static class RuntimePlanner
                 {
                     ComponentId.Zapret => (desired.ZapretEnabled && observed.ZapretStatus != ObservedComponentState.RunningHealthy) ||
                                           (!desired.ZapretEnabled && observed.ZapretStatus != ObservedComponentState.Stopped),
-                    ComponentId.MainRouter => (desired.MainVpnEnabled && observed.MainRouterStatus != ObservedComponentState.RunningHealthy) ||
-                                              (!desired.MainVpnEnabled && observed.MainRouterStatus != ObservedComponentState.Stopped),
-                    ComponentId.Tun => desired.MainVpnEnabled && desired.TunEnabled && (!(observed.TunObservedHealthy ?? observed.TunReady) || observed.StructuralTunFailure),
+                    ComponentId.MainRouter => (desired.RouterEnabled && observed.MainRouterStatus != ObservedComponentState.RunningHealthy) ||
+                                              (!desired.RouterEnabled && observed.MainRouterStatus != ObservedComponentState.Stopped),
+                    ComponentId.Tun => desired.RouterEnabled && desired.EffectiveTunEnabled && (!(observed.TunObservedHealthy ?? observed.TunReady) || observed.StructuralTunFailure),
                     ComponentId.OpenVpnLink => (desired.OpenVpnEnabled && observed.OpenVpnStatus != ObservedComponentState.RunningHealthy) ||
                                                (!desired.OpenVpnEnabled && observed.OpenVpnStatus != ObservedComponentState.Stopped),
                     ComponentId.OpenVpnRoutes => (desired.OpenVpnEnabled && observed.OpenVpnRoutesInstalled != true) ||

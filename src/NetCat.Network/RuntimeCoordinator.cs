@@ -760,7 +760,8 @@ public sealed class RuntimeCoordinator : IDisposable
         var plan = RuntimePlanner.CreatePlan(
             desired, observed, effectiveConfig.TargetSettings ?? settings, countsSnapshot, BackoffIntervals, diff,
             canStartOpenVpn: canStartOpenVpn,
-            openVpnRetryDelay: ovpnRetryDelay);
+            openVpnRetryDelay: ovpnRetryDelay,
+            forceMainRouterRestart: reason == ReconcileReason.StuckDialWatchdog);
         // Weak topology deliberately has no TUN restart action. An expired
         // observation deadline still needs the normal component backoff,
         // including passes that perform unrelated overlay maintenance.

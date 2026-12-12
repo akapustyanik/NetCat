@@ -459,7 +459,7 @@ public sealed class RouterService : IDisposable, IRouterRuntime
         {
             core.Line += line => {
                 ObserveEndpointFailure(line);
-                stuckDialWatchdog ??= new StuckDialWatchdog(count => { ResetResourceFailures(); StuckDialRecovery?.Invoke(count); })
+                stuckDialWatchdog ??= new StuckDialWatchdog(count => { ResetResourceFailures(); activeConfigFingerprint = null; StuckDialRecovery?.Invoke(count); })
                 { Log = l => Log?.Invoke(l), Notify = l => Log?.Invoke(l) };
                 stuckDialWatchdog.GuardedPort = guardedVpn?.Port ?? 0;   // перецелка на каждой строке; SetPort чистит буфер только при смене
                 stuckDialWatchdog.Feed(line);
