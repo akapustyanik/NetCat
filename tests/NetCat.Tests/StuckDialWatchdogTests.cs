@@ -197,6 +197,51 @@ public sealed class StuckDialWatchdogTests
         using var router=new RouterService("unused",Path.Combine(Path.GetTempPath(),"stuckdial-nullsafe-"+Guid.NewGuid().ToString("N")));//до первого core.Line — watchdog не создан
         router.NotifyWatchdogReconcileCompleted();
     }
+    [Fact] public void BackgroundOnlyStaysEffective()//fix 1: фон (<40/60с) НЕ лочит оценку — исцелённая волна не даёт ложный страйк
+    {
+        var time=new ManualTime();var recovered=new List<int>();var logs=new List<string>();var notifies=new List<string>();
+        var wd=new StuckDialWatchdog(recovered.Add,time){GuardedPort=Port,Log=logs.Add,Notify=notifies.Add};
+        for(int cycle=0;cycle<3;cycle++)
+        {
+            if(cycle>0)time.Advance(TimeSpan.FromMinutes(7.1));//следующая волна: ≥10 мин от предыдущего действия (cooldown)
+            for(int i=0;i<40;i++)wd.Feed(BindForbidden());//волна ≥40 → действие
+            time.Advance(TimeSpan.FromSeconds(61));//хвост волны выпал из 60-секундного окна — окно пусто
+            for(int i=0;i<36;i++){time.Advance(TimeSpan.FromSeconds(5));wd.Feed(BindForbidden());}//фон 12 строк/мин — 3 мин, заведомо <40/60с
+            time.Advance(TimeSpan.FromSeconds(10));
+            wd.Feed(BindForbidden());//e≥X (4:11 от действия) → ленивая оценка: результативно — окно ≤12<40, лочить нечего
+            Assert.Equal(0,wd.Strikes);
+        }
+        Assert.Equal(3,recovered.Count);//лечение работает каждый цикл — 3 действия
+        Assert.False(wd.Stopped);
+        Assert.Empty(notifies);//ложная терминальная цепочка «3 попытки без эффекта» не запустилась
+        Assert.DoesNotContain(logs,l=>l.Contains("evaluation=ineffective"));//ни одного ложного страйка
+    }
+    [Fact] public void BoundaryEqualityFiresExactlyOnTime()//fix 3: >= на всех трёх границах — X=3:00, Cooldown=10:00, StrikeReset=30:00
+    {
+        var time=new ManualTime();var recovered=new List<int>();var logs=new List<string>();
+        var wd=new StuckDialWatchdog(recovered.Add,time){GuardedPort=Port,Log=logs.Add};
+        for(int i=0;i<40;i++)wd.Feed(BindForbidden());//T=0 → действие#1
+        time.Advance(TimeSpan.FromMinutes(1));
+        for(int i=0;i<40;i++)wd.Feed(BindForbidden());//волна-возврат: 40-я строка лочит (count=40≥40, e=1:00≤3:00)
+        time.Advance(TimeSpan.FromMinutes(2));//ровно T+3:00 — граница EvaluationWindow
+        wd.Feed(BindForbidden());//e=3:00>=X → страйк 1 (>=, не >)
+        Assert.Equal(1,wd.Strikes);
+        Assert.Contains(logs,l=>l=="WATCHDOG_STUCK_DIAL evaluation=ineffective strike=1/3");
+        time.Advance(TimeSpan.FromMinutes(7));//ровно T+10:00 — граница Cooldown
+        for(int i=0;i<40;i++)wd.Feed(BindForbidden());//step 7: 10:00<10:00 — ложь → действие#2 РОВНО на границе
+        Assert.Equal(2,recovered.Count);
+        time.Advance(TimeSpan.FromMinutes(2));
+        for(int i=0;i<40;i++)wd.Feed(BindForbidden());//волна в пределах X от действия#2 → лочит (40-я строка)
+        time.Advance(TimeSpan.FromMinutes(3));//ровно T+15:00 — e=3:00 от действия#2
+        wd.Feed(BindForbidden());//>= → страйк 2
+        Assert.Equal(2,wd.Strikes);
+        Assert.Contains(logs,l=>l=="WATCHDOG_STUCK_DIAL evaluation=ineffective strike=2/3");
+        time.Advance(TimeSpan.FromMinutes(25));//ровно +30:00 от lastFiredAt (действие#2 на T+10:00) — граница StrikeReset
+        wd.Feed(BindForbidden());//elapsed=30:00>=30:00 → сброс страйков
+        Assert.Equal(0,wd.Strikes);
+        Assert.Contains(logs,l=>l=="WATCHDOG_STUCK_DIAL strikes=0 reason=30min-quiet");
+        Assert.Equal(2,recovered.Count);//после сброса действий не было
+    }
     [Fact] public void StrikeResetWinsOverStaleEvaluation()//carry-over M1: тихая пауза РЫВЁТ серию — stale-оценка не перезатирает сброс
     {
         var time=new ManualTime();var recovered=new List<int>();var logs=new List<string>();

@@ -10,13 +10,16 @@ public sealed class StuckDialDetector
     private readonly List<long> marks = [];
     private readonly TimeProvider time;
     private int port;
-    public StuckDialDetector(int guardedPort, TimeProvider? time = null) { port = guardedPort; this.time = time ?? TimeProvider.System; }
+    private string needle;// fast-path Observe: игла строится ОДИН раз на порт (hot path — core.Line на каждую строку), а не на каждую строку
+    public StuckDialDetector(int guardedPort, TimeProvider? time = null) { port = guardedPort; needle = NeedleFor(guardedPort); this.time = time ?? TimeProvider.System; }
     public int Port => port;
-    public static bool Matches(string line, int guardedPort)
-        => line.Contains($"dial tcp 127.0.0.1:{guardedPort}", StringComparison.OrdinalIgnoreCase)
+    private static string NeedleFor(int guardedPort) => $"dial tcp 127.0.0.1:{guardedPort}";
+    public static bool Matches(string line, int guardedPort) => Matches(line, NeedleFor(guardedPort));
+    private static bool Matches(string line, string needle)
+        => line.Contains(needle, StringComparison.OrdinalIgnoreCase)
             && line.Contains("bind", StringComparison.OrdinalIgnoreCase)
             && line.Contains("forbidden", StringComparison.OrdinalIgnoreCase);
-    public void Observe(string line) { if (Matches(line, port)) marks.Add(time.GetTimestamp()); }
+    public void Observe(string line) { if (Matches(line, needle)) marks.Add(time.GetTimestamp()); }
     public int CountInWindow
     {
         get
@@ -28,7 +31,7 @@ public sealed class StuckDialDetector
             return marks.Count;
         }
     }
-    public void SetPort(int guardedPort) { port = guardedPort; marks.Clear(); }
+    public void SetPort(int guardedPort) { port = guardedPort; needle = NeedleFor(guardedPort); marks.Clear(); }
 }
 
 // Оркестратор эскалации: волна ≥40/60с → RECONFIG с cooldown 10 мин, оценкой
@@ -90,11 +93,13 @@ public sealed class StuckDialWatchdog
             }
             // 2. Ленивая оценка X: было ли последнее действие результативным? evaluationPending —
             // ЛАТЧ («волна вернулась в окне X»); страйк считается ОДИН раз — по истечении e>=X
-            // (evaluated), иначе каждая строка волны увеличивала бы страйк.
+            // (evaluated), иначе каждая строка волны увеличивала бы страйк. Лочит ТОЛЬКО волна
+            // (count ≥ Threshold — спека возврата волны), а не фоновая строка: иначе одна фоновая
+            // строка за X давала бы страйк даже исцелённой волне (ложная терминальная цепочка).
             if (lastActionAt is long action && !evaluated)
             {
                 var e = _time.GetElapsedTime(action);
-                if (e <= EvaluationWindow && _detector.CountInWindow > 0) evaluationPending = true;
+                if (e <= EvaluationWindow && _detector.CountInWindow >= StuckDialDetector.Threshold) evaluationPending = true;
                 if (e >= EvaluationWindow)
                 {
                     evaluated = true;
