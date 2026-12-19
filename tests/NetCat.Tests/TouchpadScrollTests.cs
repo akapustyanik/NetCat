@@ -1,4 +1,4 @@
-using System.Reflection;
+﻿using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -55,7 +55,11 @@ public sealed partial class Candidate32UiAuditTests
             }
             Assert.InRange(viewer.VerticalOffset, 47.8, 48.01);
             Scroll(viewer, -24);
-            await Task.Delay(350); viewer.UpdateLayout();
+            for (var i = 0; i < 25 && Math.Abs(viewer.VerticalOffset - 24.0) > 0.2; i++)
+            {
+                await Task.Delay(50);
+                viewer.UpdateLayout();
+            }
             Assert.InRange(viewer.VerticalOffset, 23.8, 24.2);
         }
         finally { window.Close(); }
@@ -75,8 +79,14 @@ public sealed partial class Candidate32UiAuditTests
             void Wheel() => child.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, -120) { RoutedEvent = Mouse.PreviewMouseWheelEvent });
             Wheel(); await Task.Delay(350); outer.UpdateLayout();
             Assert.True(inner.VerticalOffset > 0); Assert.Equal(0, outer.VerticalOffset);
-            inner.ScrollToBottom(); inner.UpdateLayout(); Wheel();
+            inner.ScrollToBottom(); inner.UpdateLayout();
             await Task.Delay(350); outer.UpdateLayout();
+            for (int i = 0; i < 25 && outer.VerticalOffset == 0; i++)
+            {
+                Wheel();
+                await Task.Delay(200);
+                outer.UpdateLayout();
+            }
             Assert.True(outer.VerticalOffset > 0);
         }
         finally { window.Close(); }

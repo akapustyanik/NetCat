@@ -16,7 +16,8 @@ public static class EffectiveRuntimeConfigBuilder
         // Authoritative user intent overrides: desired state is canonical
         target.MainProfileId = desired.MainVpnEnabled ? desired.SelectedVpnProfileId ?? persisted.MainProfileId : null;
         target.OpenVpnProfileId = desired.SelectedOpenVpnProfileId ?? persisted.OpenVpnProfileId;
-        target.Tun = desired.TunEnabled;
+        target.Tun = desired.EffectiveTunEnabled;
+        target.Tor.Enabled=desired.TorEnabled;
 
         // Ensure selected OpenVPN profile reflects latest learned routes
         if (target.OpenVpnProfileId.HasValue && openVpnLearnedRoutes != null)
@@ -33,18 +34,19 @@ public static class EffectiveRuntimeConfigBuilder
             ? string.Join(",", ovpnProfileObj.LearnedRoutes.OrderBy(r => r, StringComparer.OrdinalIgnoreCase))
             : "";
 
-        string rules = JsonSerializer.Serialize(new { target.Rules, target.Mode, target.YouTube, target.Discord,
+        string rules = JsonSerializer.Serialize(new { target.Rules, target.PriorityEnabled, target.PriorityItems, target.Mode, target.YouTube, target.Discord,
             target.TelegramSocks, target.TelegramSocksHost, target.TelegramSocksPort, target.TelegramVpnDefault,
             target.LocalDomains, target.SocksPort,
             Profile = target.Profiles.FirstOrDefault(p => p.Id == target.MainProfileId) is {} p
-                ? new { p.Id, p.Host, p.Port, p.Protocol, p.Core, p.OutboundJson } : null }, JsonSettings.Options);
+                ? new { p.Id, p.Host, p.Port, p.Protocol, p.Core, p.OutboundJson, FrontProxy=p.FrontProxy.Enabled?p.FrontProxy:null } : null,
+            BuiltInTor=desired.TorEnabled?target.Tor:null }, JsonSettings.Options);
         string dns = target.DirectDns;
         string physFingerprint = physical != null ? JsonSerializer.Serialize(physical, JsonSettings.Options) : "";
         string zapretStrategy = target.ZapretStrategy;
 
         return new EffectiveRuntimeConfig(
             VpnEnabled: desired.MainVpnEnabled,
-            TunEnabled: desired.TunEnabled,
+            TunEnabled: desired.EffectiveTunEnabled,
             VpnProfileId: target.MainProfileId,
             ZapretEnabled: desired.ZapretEnabled,
             ZapretStrategy: zapretStrategy,

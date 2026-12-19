@@ -16,7 +16,7 @@ public sealed class OpenVpnDestinationGateway : IDisposable
 {
     private readonly OpenVpnDestinationLeases leases;
     private readonly Func<int> peerProcess;
-    private readonly TcpListener listener=new(IPAddress.Loopback,0);
+    private readonly TcpListener listener = PortStartup.BindTcp();
     private readonly CancellationTokenSource lifetime=new();
     private readonly SemaphoreSlim capacity=new(512);
     private readonly object activationGate=new();
@@ -37,9 +37,12 @@ public sealed class OpenVpnDestinationGateway : IDisposable
     {
         this.leases=leases;this.peerProcess=peerProcess;
         this.acceptTcp=acceptTcp??((server,ct)=>server.AcceptTcpClientAsync(ct));
-        listener.Server.ExclusiveAddressUse=true;listener.Start();
+        try
+        {
         Endpoint=new(((IPEndPoint)listener.LocalEndpoint).Port,Convert.ToHexString(RandomNumberGenerator.GetBytes(32)),Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
         VerifyOwnership();acceptTask=AcceptAsync();
+        }
+        catch { listener.Stop(); lifetime.Dispose(); capacity.Dispose(); throw; }
     }
     public void VerifyOwnership()
     {if(LocalListener.Owner(Endpoint.Port)!=Environment.ProcessId)throw new IOException("OpenVPN egress listener ownership mismatch.");}
@@ -171,7 +174,7 @@ public sealed class OpenVpnDestinationGateway : IDisposable
     {
         if(!IPAddress.TryParse(requested.Host,out var requestedIp) || !(IPAddress.IsLoopback(requestedIp)||requestedIp.Equals(IPAddress.Any)||requestedIp.Equals(IPAddress.IPv6Any)))throw new IOException("Invalid UDP association.");
         using var stop=CancellationTokenSource.CreateLinkedTokenSource(ct);var token=stop.Token;
-        using var relay=new UdpClient(AddressFamily.InterNetwork);relay.Client.ExclusiveAddressUse=true;relay.Client.Bind(new IPEndPoint(IPAddress.Loopback,0));
+        using var relay = PortStartup.BindLoopbackUdp();
         await client.GetStream().WriteAsync(Reply(((IPEndPoint)relay.Client.LocalEndPoint!).Port),token).ConfigureAwait(false);
         var sessions=new Dictionary<IPEndPoint,UdpSession>();using var sessionGate=new SemaphoreSlim(1);
         var answers=new Dictionary<string,(IReadOnlyList<OpenVpnResolvedAddress> Addresses,DateTimeOffset Expiry)>();

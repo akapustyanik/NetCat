@@ -71,10 +71,7 @@ public sealed partial class Candidate32TrafficAndDisplayTests
     public async Task WebChecksNeverFallBackToDirectWhenSocksIsUnavailable()
     {
         await using var fixture = new TrafficFixture();
-        var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
+        var port = OpenVpnService.FreePort();
         var result = await ProfileTrafficProbe.MeasureAsync(port, CancellationToken.None, StrictWebTargets(fixture, 204));
         Assert.False(result.Success);
         Assert.Equal(2, result.WebChecks!.Count);

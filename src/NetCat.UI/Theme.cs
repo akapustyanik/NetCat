@@ -22,6 +22,8 @@ public static class Theme
         Set("AccentBrush", palette.Accent); Set("AccentForegroundBrush", palette.AccentForeground);
         Set("AccentSoftBrush", palette.AccentSoft); Set("AccentTextBrush", palette.AccentText);
         Set("DangerBrush", palette.Danger);
+        var updateFill=new SolidColorBrush(Color.FromArgb(42,196,74,180));updateFill.Freeze();
+        Application.Current.Resources["UpdateFillBrush"]=updateFill;
         Application.Current.Resources[SystemColors.HighlightBrushKey] = Application.Current.Resources["AccentBrush"];
         Application.Current.Resources[SystemColors.HighlightTextBrushKey] = Application.Current.Resources["AccentTextBrush"];
         Application.Current.Resources[SystemColors.WindowBrushKey] = Application.Current.Resources["PanelBrush"];

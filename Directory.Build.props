@@ -4,9 +4,10 @@
     <LangVersion>12</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>1.0.5</Version>
-    <AssemblyVersion>1.0.5.0</AssemblyVersion>
-    <FileVersion>1.0.5.0</FileVersion>
+    <Version>1.0.6-tor.12</Version>
+    <AssemblyVersion>1.0.6.12</AssemblyVersion>
+    <FileVersion>1.0.6.12</FileVersion>
+    <InformationalVersion>1.0.6-tor.12</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>NetCat</Product>
     <Company>NetCat</Company>

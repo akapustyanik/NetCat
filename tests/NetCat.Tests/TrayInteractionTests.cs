@@ -155,6 +155,8 @@ public sealed class TrayInteractionTests
         var dispatcher = Application.Current?.Dispatcher;
         if (dispatcher == null)
         {
+            // T10 gap fix: restore WPF's preload state before the cold path (see WpfAppStateRepair).
+            WpfAppStateRepair.Repair();
             var ready = new TaskCompletionSource<Dispatcher>(TaskCreationOptions.RunContinuationsAsynchronously);
             var thread = new Thread(() =>
             {
@@ -166,7 +168,14 @@ public sealed class TrayInteractionTests
                     ready.SetResult(app.Dispatcher);
                     Dispatcher.Run();
                 }
-                catch (Exception ex) { ready.TrySetException(ex); }
+                catch (Exception ex)
+                {
+                    // T10 gap fix: the half-constructed app would become Application.Current and
+                    // hang every later test's warm-path Invoke; reset the singleton so the next
+                    // test cold-starts fresh instead.
+                    WpfAppStateRepair.Repair();
+                    ready.TrySetException(ex);
+                }
             }) { IsBackground = true };
             thread.SetApartmentState(ApartmentState.STA);
             thread.Start();

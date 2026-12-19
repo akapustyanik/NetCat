@@ -119,11 +119,29 @@ public sealed record ModuleCheck(
 }
 public sealed partial class ModuleUpdater(string bin, Func<int>? proxyPort = null) : IDisposable
 {
+    private readonly Func<WinDivertCleanupResult>? releaseWinDivert;
+    private readonly Func<string, bool>? candidateLibraryCheck;
+    // Synthetic installer fixtures model driver state without touching the
+    // machine's real shared WinDivert service. Production always uses the
+    // public constructor and the native ownership-aware implementation.
+    internal ModuleUpdater(string bin, Func<int>? proxyPort, Func<WinDivertCleanupResult> releaseDriver)
+        : this(bin, proxyPort) => releaseWinDivert = releaseDriver;
+    // candidateLibraryCheck replaces the WinDivert.dll candidate verification for
+    // synthetic fixtures; null means the real check against KnownLibraryHashes.
+    internal ModuleUpdater(string bin, Func<int>? proxyPort, Func<WinDivertCleanupResult> releaseDriver, Func<string, bool>? candidateLibraryCheck)
+        : this(bin, proxyPort, releaseDriver) => this.candidateLibraryCheck = candidateLibraryCheck;
+    internal ModuleUpdater(string bin,Func<int>? proxyPort,Func<int,HttpClient> createClient)
+        :this(bin,proxyPort)
+    {clients.Dispose();clients=new(()=>proxyPort?.Invoke()??0,createClient);}
+    internal ModuleUpdater(string bin, Func<int>? proxyPort, Func<int, HttpClient> createClient, Func<WinDivertCleanupResult> releaseDriver, Func<string, bool>? candidateLibraryCheck = null)
+        : this(bin, proxyPort)
+    { clients.Dispose(); clients = new(() => proxyPort?.Invoke() ?? 0, createClient); releaseWinDivert = releaseDriver; this.candidateLibraryCheck = candidateLibraryCheck; }
     private readonly ProxyHttpClientPool clients = new(() => proxyPort?.Invoke() ?? 0, CreateClient);
     public static HttpClient CreateClient(int port) => new(new SocketsHttpHandler { UseProxy=port>0, Proxy=port>0 ? new System.Net.WebProxy($"socks5://127.0.0.1:{port}") : null }) { Timeout=TimeSpan.FromMinutes(10) };
     public void Dispose() => clients.Dispose();
     private static readonly Dictionary<string,(string Repo,string Pattern,string Binary)> Sources = new()
     {
+        ["tor"] = ("torproject/tor", "", "tor.exe"),
         ["netcat"] = ("akapustyanik/NetCat", @"^NetCat-v[0-9.]+\.zip$", "NetCat.exe"),
         ["sing-box"] = ("SagerNet/sing-box", @"^sing-box-[0-9.]+-windows-amd64\.zip$", "sing-box.exe"),
         ["xray"] = ("XTLS/Xray-core", @"^Xray-windows-64\.zip$", "xray.exe"),
@@ -238,7 +256,7 @@ public sealed partial class ModuleUpdater(string bin, Func<int>? proxyPort = nul
     {
         try
         {
-            if (key is "sing-box" or "xray" && ComponentTrust.Read(Path.Combine(bin,key),key) is {} component) return component.Version;
+            if (key is "sing-box" or "xray" or "tor" && ComponentTrust.Read(Path.Combine(bin,key),key) is {} component) return component.Version;
             string? packaged=null;var installed=Path.Combine(Path.GetDirectoryName(bin)!,"metadata","installed.json");
             if(File.Exists(installed)) packaged=JsonNode.Parse(File.ReadAllText(installed))?[key]?.ToString();
             if(key=="netcat") return packaged ?? typeof(ModuleUpdater).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute),false).Cast<System.Reflection.AssemblyInformationalVersionAttribute>().First().InformationalVersion.Split('+')[0];
@@ -277,7 +295,7 @@ public sealed partial class ModuleUpdater(string bin, Func<int>? proxyPort = nul
                             ? initialCheck.AutoUpdateSupported
                                 ? InstallabilityStatus.Supported
                                 : InstallabilityStatus.BlockedByPolicy
-                            : key is "sing-box" or "xray" &&
+                            : key is "sing-box" or "xray" or "tor" &&
                               !HasComponentAuthorization(release!)
                                 ? InstallabilityStatus.PublisherManifestRequired
                                 : initialCheck.AutoUpdateSupported
@@ -310,6 +328,7 @@ public sealed partial class ModuleUpdater(string bin, Func<int>? proxyPort = nul
         using var clientLease = clients.Acquire();
         var client = clientLease.Client;
         var source = Sources[key];
+        if(key=="tor")return await CheckTorAsync(client,ct);
         if (key == "wintun")
         {
             var page = await client.GetStringAsync("https://www.wintun.net/", ct);
@@ -401,7 +420,7 @@ public sealed partial class ModuleUpdater(string bin, Func<int>? proxyPort = nul
             if (ParseVersion(release!["tag_name"]!.ToString()) != null && (newest == null || IsNewer(release["tag_name"]!.ToString(), newest["tag_name"]!.ToString()))) newest = release;
         return newest ?? throw new InvalidDataException("Нет выпусков выбранного канала.");
     }
-    public async Task InstallAsync(
+    private async Task InstallCoreAsync(
         ModuleRelease release,
         AppSettings settings,
         CancellationToken ct,
@@ -477,8 +496,7 @@ public sealed partial class ModuleUpdater(string bin, Func<int>? proxyPort = nul
             throw new InvalidOperationException(
                 "Runtime не прошёл проверку официального upstream.");
         }
-        if ((release.Key == "sing-box" ||
-             release.Key == "xray") &&
+        if ((release.Key is "sing-box" or "xray" or "tor") &&
             !HasComponentAuthorization(release) &&
             !forceUnreviewed)
         {
@@ -486,8 +504,7 @@ public sealed partial class ModuleUpdater(string bin, Func<int>? proxyPort = nul
                 "Эта версия VPN-ядра не подтверждена NetCat.");
         }
 
-        if ((release.Key == "sing-box" ||
-             release.Key == "xray") &&
+        if ((release.Key is "sing-box" or "xray" or "tor") &&
             HasComponentAuthorization(release))
         {
             await PrepareSignedComponentAsync(release,settings,ct,selectedVersion);
@@ -527,13 +544,19 @@ public sealed partial class ModuleUpdater(string bin, Func<int>? proxyPort = nul
         try
         {
             using var response = await client.GetAsync(release.Url, HttpCompletionOption.ResponseHeadersRead, ct); response.EnsureSuccessStatusCode();
-            await PackageLimits.DownloadAsync(response, archive, ct);
+            await PackageLimits.DownloadAsync(response, archive, ct, ReportDownload);
+            ReportStage(UpdateProgressPhase.Verifying, 80, true);
             await using (var file = File.OpenRead(archive)) if (Convert.ToHexString(await SHA256.HashDataAsync(file, ct)).ToLowerInvariant() != release.Sha256) throw new InvalidDataException("SHA-256 не совпадает.");
             var extracted = Path.Combine(staging, "extracted"); Directory.CreateDirectory(extracted); string payload;
             if (release.Asset.EndsWith(".zip"))
             {
                 await PackageLimits.ExtractAsync(archive, extracted, ct);
-                var found = Directory.GetFiles(extracted, source.Binary, SearchOption.AllDirectories);
+                var found = release.Key == "zapret"
+                    ? Directory.GetFiles(extracted, "winws.exe", SearchOption.AllDirectories)
+                        .Concat(Directory.GetFiles(extracted, "winws2.exe", SearchOption.AllDirectories))
+                        .Where(path => Path.GetFileName(Path.GetDirectoryName(path))?.Equals("bin", StringComparison.OrdinalIgnoreCase) == true)
+                        .ToArray()
+                    : Directory.GetFiles(extracted, source.Binary, SearchOption.AllDirectories);
                 if (found.Length != 1) throw new InvalidDataException("Некорректный состав архива.");
                 payload = release.Key == "zapret" ? Directory.GetParent(Path.GetDirectoryName(found[0])!)!.FullName : Path.GetDirectoryName(found[0])!;
             }
@@ -708,7 +731,8 @@ public sealed partial class ModuleUpdater(string bin, Func<int>? proxyPort = nul
         }
         try
         {
-            var archive=Path.Combine(staging,release.Asset); using(var response=await client.GetAsync(release.Url,HttpCompletionOption.ResponseHeadersRead,ct)) await PackageLimits.DownloadAsync(response,archive,ct);
+            var archive=Path.Combine(staging,release.Asset); using(var response=await client.GetAsync(release.Url,HttpCompletionOption.ResponseHeadersRead,ct)) await PackageLimits.DownloadAsync(response,archive,ct,ReportDownload);
+            ReportStage(UpdateProgressPhase.Verifying,80,true);
             var payload=Path.Combine(staging,"payload"); Directory.CreateDirectory(payload);
             if(ovpn)
             {
@@ -856,16 +880,24 @@ public sealed partial class ModuleUpdater(string bin, Func<int>? proxyPort = nul
         {
             using var request = new HttpRequestMessage(HttpMethod.Get,$"https://api.github.com/repos/Flowseal/tg-ws-proxy/git/trees/{release.SourceTree}?recursive=1"); request.Headers.UserAgent.ParseAdd($"NetCat/{ReleaseTrust.CurrentVersion}");
             using var response = await client.SendAsync(request,ct); response.EnsureSuccessStatusCode(); var tree=JsonNode.Parse(await response.Content.ReadAsStringAsync(ct))!;
-            foreach (var item in tree["tree"]!.AsArray())
+            var blobs = tree["tree"]!.AsArray().Where(item => item != null && item["type"]?.ToString() == "blob" &&
+                (System.Text.RegularExpressions.Regex.IsMatch(item["path"]!.ToString(),@"^proxy/[a-zA-Z0-9_/]+\.py$") || item["path"]!.ToString() == "LICENSE")).ToArray();
+            long downloadedBytes = 0;
+            var downloadMeter = new DownloadMeter(ReportDownload, blobs.Sum(item => item!["size"]?.GetValue<long>() ?? 0));
+            downloadMeter.Sample(0,true);
+            foreach (var item in blobs)
             {
                 var path=item!["path"]!.ToString();
                 if (item["type"]!.ToString() != "blob" || !(System.Text.RegularExpressions.Regex.IsMatch(path,@"^proxy/[a-zA-Z0-9_/]+\.py$") || path == "LICENSE")) continue;
                 var bytes=await client.GetByteArrayAsync($"https://raw.githubusercontent.com/Flowseal/tg-ws-proxy/{release.SourceTree}/{path}",ct);
+                downloadedBytes += bytes.Length; downloadMeter.Sample(downloadedBytes);
                 var prefix=System.Text.Encoding.UTF8.GetBytes($"blob {bytes.Length}\0");
                 var blob=new byte[prefix.Length+bytes.Length]; prefix.CopyTo(blob,0); bytes.CopyTo(blob,prefix.Length);
                 if (Convert.ToHexString(SHA1.HashData(blob)).ToLowerInvariant()!=item["sha"]!.ToString()) throw new InvalidDataException("Хеш исходника Telegram не совпал.");
                 var file=Path.Combine(staging,path); Directory.CreateDirectory(Path.GetDirectoryName(file)!); await File.WriteAllBytesAsync(file,bytes,ct);
             }
+            downloadMeter.Sample(downloadedBytes,true);
+            ReportStage(UpdateProgressPhase.Verifying,80,true);
             if (!File.Exists(Path.Combine(staging,"proxy","tg_ws_proxy.py"))) throw new InvalidDataException("Нет CLI-модуля Telegram.");
             await ValidateTelegramAsync(staging,ct);
             if(!IsTrustedDirectUpstreamRelease(release))
@@ -949,7 +981,7 @@ public sealed partial class ModuleUpdater(string bin, Func<int>? proxyPort = nul
         var destination=PreparedFolder(release.Key); PrivateFiles.ProtectDirectory(Path.GetDirectoryName(destination)!,true);
         ct.ThrowIfCancellationRequested(); if(Directory.Exists(destination)) Directory.Delete(destination,true); Directory.Move(payload,destination);
     }
-    public async Task InstallPreparedAsync(ModuleRelease release,AppSettings settings,CancellationToken ct,Func<CancellationToken,Task>? postInstallHealth=null,Func<Task>? beforeRollback=null)
+    private async Task InstallPreparedCoreAsync(ModuleRelease release,AppSettings settings,CancellationToken ct,Func<CancellationToken,Task>? postInstallHealth=null,Func<Task>? beforeRollback=null)
     {
         ct.ThrowIfCancellationRequested();
 
@@ -1002,6 +1034,7 @@ public sealed partial class ModuleUpdater(string bin, Func<int>? proxyPort = nul
                 : UpstreamRuntimeTrust.Exists(folder, release.Key)
                     ? UpstreamRuntimeTrust.Acquire(release.Key, folder) : null)
             {
+            var verifiedFiles = 0;
             foreach(var file in prepared.Files)
             {
                 if(file.Key.Equals("prepared.json",StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Манифест не является файлом модуля.");
@@ -1022,6 +1055,7 @@ public sealed partial class ModuleUpdater(string bin, Func<int>? proxyPort = nul
                     copiedSecurity.SetSecurityDescriptorBinaryForm(security.GetSecurityDescriptorBinaryForm());
                     new FileInfo(copy).SetAccessControl(copiedSecurity);
                 }
+                ReportStage(UpdateProgressPhase.Installing,85 + 8d * ++verifiedFiles / prepared.Files.Count);
             }
             }
             var userApprovedCore =
@@ -1039,7 +1073,7 @@ public sealed partial class ModuleUpdater(string bin, Func<int>? proxyPort = nul
                     "Нужен подписанный пакет NetCat либо явно подтверждённая пользователем версия официального VPN-core.");
             }
 
-            if(release.Key is "sing-box" or "xray")
+            if(release.Key is "sing-box" or "xray" or "tor")
             {
                 if(HasComponentAuthorization(release))
                 {
@@ -1100,6 +1134,12 @@ public sealed partial class ModuleUpdater(string bin, Func<int>? proxyPort = nul
                 }
             }
             ComponentInstallJournal.EnsureNoPending(bin,release.Key);
+            if (release.Key == "zapret")
+            {
+                if (candidateLibraryCheck is null) ZapretUpdatePreflight.EnsureSupportedLibrary(clean);
+                else if (!candidateLibraryCheck(clean)) throw new InvalidDataException(ZapretUpdatePreflight.UnsupportedLibraryMessage);
+                ZapretUpdatePreflight.Prepare(bin, Log, releaseWinDivert);
+            }
             ct.ThrowIfCancellationRequested(); if(Directory.Exists(backup)) Directory.Delete(backup,true);
             // Elevated installs exclude the unelevated user; user-mode portable
             // installs restrict journal writes to their actual owner and SYSTEM.
@@ -1109,18 +1149,22 @@ public sealed partial class ModuleUpdater(string bin, Func<int>? proxyPort = nul
             ComponentInstallJournal.Begin(bin,release.Key,clean);
             journalStarted=true;
             if(Directory.Exists(target)) { Directory.Move(target,backup); moved=true; }
+            ReportStage(UpdateProgressPhase.Installing,94);
             Directory.Move(clean,target); installed=true;
             Log?.Invoke($"UPDATE_INSTALL module={release.Key} result=swapped");
             if(release.Key=="wintun") CopyWintun(target);
-            if(release.Key is "sing-box" or "xray") {using var lease=ModuleIntegrity.Acquire(release.Key,target);}
+            if(release.Key is "sing-box" or "xray" or "tor") {using var lease=ModuleIntegrity.Acquire(release.Key,target);}
             Log?.Invoke($"UPDATE_POST_VERIFY module={release.Key} result=ok");
             RecordOwnership(release.Key);
+            ReportStage(UpdateProgressPhase.Checking,97,true);
             if(postInstallHealth!=null)await postInstallHealth(ct);
             ComponentInstallJournal.Commit(bin,release.Key);
         }
-        catch
+        catch (Exception installError)
         {
-            Log?.Invoke($"UPDATE_ROLLBACK module={release.Key} reason=install-or-health-failed");
+            Log?.Invoke(moved || installed
+                ? $"UPDATE_ROLLBACK module={release.Key} reason=install-or-health-failed"
+                : $"UPDATE_INSTALL module={release.Key} result=not-applied errorClass={installError.GetType().Name}");
             if(installed&&beforeRollback!=null)await beforeRollback();
             if(installed) Directory.Move(target,clean);
             if(moved) { Directory.Move(backup,target); if(release.Key=="wintun") CopyWintun(target); RecordOwnership(release.Key); }
@@ -1130,8 +1174,8 @@ public sealed partial class ModuleUpdater(string bin, Func<int>? proxyPort = nul
         finally { if(Directory.Exists(clean)) Directory.Delete(clean,true); }
         Directory.Delete(folder,true);
     }
-    public void RecoverInterruptedInstalls()=>ComponentInstallJournal.RecoverAll(bin,RecordOwnership);
-    private void RecordOwnership(string key)
+    public IReadOnlyList<string> RecoverInterruptedInstalls()=>ComponentInstallJournal.RecoverAll(bin,RecordOwnership);
+    internal void RecordOwnership(string key)
     {
         var files=new List<PackageFile>();
         foreach(var directory in key=="tg-ws-proxy" ? new[]{"tg-ws-proxy","tg-runtime"} : new[]{key})
@@ -1148,7 +1192,8 @@ public sealed partial class ModuleUpdater(string bin, Func<int>? proxyPort = nul
         var root=Path.GetDirectoryName(Path.GetFullPath(bin))!;
         var metadata=PortableUpdate.SafePath(root,"metadata/components/"+key+".json"); Directory.CreateDirectory(Path.GetDirectoryName(metadata)!);
         var temporary=metadata+".new";
-        var receipt=System.Text.Json.JsonSerializer.SerializeToNode(new PackageComponent(key,InstalledVersion(key),files),JsonSettings.Options)!.AsObject();
+        var installedVersion=InstalledVersion(key);
+        var receipt=System.Text.Json.JsonSerializer.SerializeToNode(new PackageComponent(key,installedVersion,files),JsonSettings.Options)!.AsObject();
         receipt["InstalledAtUtc"]=DateTimeOffset.UtcNow;
         receipt["TrustSource"] =
             key is "sing-box" or "xray" &&
@@ -1165,6 +1210,19 @@ public sealed partial class ModuleUpdater(string bin, Func<int>? proxyPort = nul
                     ? "publisher-signed-component"
                     : "bundled-or-verified-upstream";
         File.WriteAllText(temporary,receipt.ToJsonString(JsonSettings.Options)); File.Move(temporary,metadata,true);
+        // installed.json — манифест пакета (его обновляет PortableUpdate при самом себе), а не живое
+        // состояние модуля: InstalledVersion отдаёт приоритет receipt. Синхронизируем файл здесь,
+        // чтобы после установки модуля он не расходился с receipt.
+        var installedManifest=PortableUpdate.SafePath(root,"metadata/installed.json");
+        if(File.Exists(installedManifest))
+        {
+            var manifestNode=JsonNode.Parse(File.ReadAllText(installedManifest))?.AsObject();
+            if(manifestNode!=null)
+            {
+                manifestNode[key]=JsonValue.Create(installedVersion);
+                File.WriteAllText(installedManifest,manifestNode.ToJsonString(JsonSettings.Options));
+            }
+        }
     }
     public void Rollback(string key)
     {
@@ -1192,7 +1250,7 @@ public sealed partial class ModuleUpdater(string bin, Func<int>? proxyPort = nul
                 "Резервной версии нет.");
 
         // Verify the candidate BEFORE changing any live directories.
-        if(key is "sing-box" or "xray")
+        if(key is "sing-box" or "xray" or "tor")
         {
             using var lease=
                 ModuleIntegrity.Acquire(

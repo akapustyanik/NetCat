@@ -96,7 +96,19 @@ public static class DurableUpdate
     {
         root=Canonical(root); var path=PortableUpdate.SafePath(root,JournalPath); if(!File.Exists(path)) return null;
         var journal=JsonSerializer.Deserialize<UpdateJournal>(File.ReadAllText(path),JsonSettings.Options) ?? throw new InvalidDataException("Пустой журнал обновления.");
-        if(journal.Schema!=1 || !string.Equals(Canonical(journal.Root),root,StringComparison.OrdinalIgnoreCase) || !Guid.TryParseExact(journal.UpdateId,"N",out _) || !Enum.IsDefined(journal.Phase)) throw new InvalidDataException("Некорректный журнал обновления.");
+        if(journal.Schema!=1 || !Guid.TryParseExact(journal.UpdateId,"N",out _) || !Enum.IsDefined(journal.Phase)) throw new InvalidDataException("Некорректный журнал обновления.");
+        // UPD-1c: portable move — the folder was renamed and journal.Root no longer
+        // matches. Quarantine the foreign journal (set aside for diagnosis) instead of
+        // killing every entry point (App startup, recovery helper) with Shutdown(1);
+        // manual journal deletion is no longer required. Other causes of
+        // "Некорректный журнал обновления." remain fatal.
+        if(!string.Equals(Canonical(journal.Root),root,StringComparison.OrdinalIgnoreCase))
+        {
+            var stranded=path+".stranded";
+            File.Move(path,stranded,true);
+            System.Diagnostics.Trace.WriteLine("UPDATE_JOURNAL quarantined reason=foreign-root file="+stranded);
+            return null;
+        }
         var paths=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach(var op in journal.Operations)
         { if(!Allowed(op.Target) || !paths.Add(op.Target)) throw new InvalidDataException("Недопустимый путь восстановления."); PortableUpdate.SafePath(root,op.Target); }
@@ -156,9 +168,9 @@ public static class DurableUpdate
         journal=journal with {Phase=UpdatePhase.CleanupPending}; Save(journal);
         foreach(var op in journal.Operations) File.Delete(PortableUpdate.SafePath(journal.Root,op.Target+".netcat-new"));
         DeleteTree(journal.Root,BackupPath(journal));
-        try {File.Delete(PortableUpdate.SafePath(journal.Root,"NetCat.exe.netcat-displaced"));}
-        catch(IOException) {return;}
-        catch(UnauthorizedAccessException) {return;}
+        // UPD-1l: NetCat.exe.netcat-displaced has no writer left in src — the dead delete
+        // (which could only silently defer stage/journal removal) is gone. RecoveryProbe
+        // still reads the flag; it stays false.
         // A running helper may still lock its EXE. Keep the journal so the restarted app can retry.
         if(journal.Stage!=null && !UpdateCleanup.TryRemoveStage(journal.Stage)) return;
         File.Delete(PortableUpdate.SafePath(journal.Root,JournalPath+".netcat-new"));

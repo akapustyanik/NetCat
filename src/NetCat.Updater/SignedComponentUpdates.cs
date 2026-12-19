@@ -11,7 +11,7 @@ public sealed partial class ModuleUpdater
 {
     public static string ComponentReleaseBase(string key,string version)
     {
-        if(key is not ("sing-box" or "xray" or "zapret" or "tg-ws-proxy") || !Regex.IsMatch(version,@"^v?\d+(?:\.\d+){1,3}(?:-[A-Za-z0-9.]+)?$"))throw new InvalidDataException("Недопустимый выпуск компонента.");
+        if(key is not ("sing-box" or "xray" or "zapret" or "tg-ws-proxy" or "tor") || !Regex.IsMatch(version,@"^v?\d+(?:\.\d+){1,3}(?:-[A-Za-z0-9.]+)?$"))throw new InvalidDataException("Недопустимый выпуск компонента.");
         return $"https://github.com/akapustyanik/NetCat/releases/download/modules-{key}-{version}/";
     }
     public static ComponentManifest VerifyComponentAuthorization(ModuleRelease release)
@@ -63,7 +63,8 @@ public sealed partial class ModuleUpdater
             Log?.Invoke($"UPDATE_DOWNLOAD module={release.Key} source=signed-component");
             var archive=Path.Combine(staging,"archive.zip");
             using(var response=await client.GetAsync(release.Url,HttpCompletionOption.ResponseHeadersRead,ct))
-                await PackageLimits.DownloadAsync(response,archive,ct);
+                await PackageLimits.DownloadAsync(response,archive,ct,ReportDownload);
+            ReportStage(UpdateProgressPhase.Verifying,80,true);
             await using(var file=File.OpenRead(archive))
                 if(!Convert.ToHexString(await SHA256.HashDataAsync(file,ct)).Equals(manifest.ArchiveSha256,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("SHA-256 архива компонента не совпадает.");
             var payload=Path.Combine(staging,"payload");Directory.CreateDirectory(payload);
@@ -84,7 +85,7 @@ public sealed partial class ModuleUpdater
             Log?.Invoke($"UPDATE_VERIFY module={release.Key} result=signature-and-files-ok");
             var binaryName = release.Key switch
             {
-                "zapret" => File.Exists(Path.Combine(payload, "bin", "winws.exe")) ? Path.Combine("bin", "winws.exe") : "winws.exe",
+                "zapret" => File.Exists(Path.Combine(payload, "bin", "winws2.exe")) ? Path.Combine("bin", "winws2.exe") : File.Exists(Path.Combine(payload, "bin", "winws.exe")) ? Path.Combine("bin", "winws.exe") : "winws.exe",
                 "tg-ws-proxy" => "TgWsProxy_windows.exe",
                 _ => release.Key + ".exe"
             };
@@ -92,6 +93,7 @@ public sealed partial class ModuleUpdater
             {
                 "zapret" => new[] { "--version" },
                 "tg-ws-proxy" => new[] { "--help" },
+                "tor" => new[] { "--version" },
                 _ => new[] { "version" }
             };
             var binaryPath = Path.Combine(payload, binaryName);

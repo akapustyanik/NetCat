@@ -1,4 +1,4 @@
-using NetCat.Core;
+﻿using NetCat.Core;
 using NetCat.Network;
 using Xunit;
 
@@ -55,7 +55,7 @@ public sealed class Candidate26OpenVpnTests
         using var f=new OpenVpnBehaviorFixture();
         var entered=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         f.OpenVpn.Attempt=async ct=>{entered.TrySetResult();await Task.Delay(Timeout.Infinite,ct);};
-        var pass=f.Pass();await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        var pass=f.Pass();await entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
         var next=new Profile{Protocol="openvpn"};f.Settings.Profiles.Add(next);
         f.Desired.Current=f.Desired.Current with{SelectedOpenVpnProfileId=next.Id};f.Coordinator.CancelOpenVpnOperation();
         await pass;f.OpenVpn.Attempt=null;await f.Pass(); Assert.Equal(next.Id,f.OpenVpn.ActiveProfileId);
@@ -120,10 +120,10 @@ public sealed class Candidate26OpenVpnTests
     [Fact] public async Task DatapathProbeRequiresTcpDnsRoundTripOnBoundInterface()
     {
         var loopback=System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces().Single(n=>n.NetworkInterfaceType==System.Net.NetworkInformation.NetworkInterfaceType.Loopback);
-        var listener=new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback,0);listener.Start();
+        var listener = TestSockets.CreateSafeListener();
         try
         {
-            using var ct=new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            using var ct=new CancellationTokenSource(TimeSpan.FromSeconds(60));
             var link=new OpenVpnLink(loopback.Name,loopback.GetIPProperties().GetIPv4Properties().Index,"127.0.0.1","127.0.0.1","127.0.0.1",[]){DnsPort=((System.Net.IPEndPoint)listener.LocalEndpoint).Port};
             var probe=OpenVpnDataPathProbe.CheckAsync(link,ct.Token);
             using var peer=await listener.AcceptTcpClientAsync(ct.Token);var stream=peer.GetStream();

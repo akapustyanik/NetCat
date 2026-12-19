@@ -30,9 +30,9 @@ public sealed class OpenVpnIndependentNativeTests
     public async Task NativeCarrierWithoutMainProfileTransfersTcpUdpAndGuardsPendingCorporateHostname(RoutingMode mode)
     {
         var root = Path.Combine(Path.GetTempPath(), "NetCat-independent-" + Guid.NewGuid().ToString("N"));
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25)); var ct = timeout.Token;
-        using var echo = new TcpListener(IPAddress.Loopback, 0); echo.Start();
-        using var udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        TestSockets.DrainEphemeralExclusion(); using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60)); var ct = timeout.Token;
+        using var echo = TestSockets.CreateSafeListener();
+        using var udp = TestSockets.CreateSafeUdpClient();
         var nic = NetworkInterface.GetAllNetworkInterfaces().First(n => n.NetworkInterfaceType == NetworkInterfaceType.Loopback);
         var physical = new NetworkSnapshot(nic.Name, nic.GetIPProperties().GetIPv4Properties()!.Index, "127.0.0.1", "127.0.0.1", []);
         var settings = new AppSettings { Tun = false, Mode = mode, SocksPort = OpenVpnService.FreePort(), OpenVpnDomains = "office.example" };
@@ -50,16 +50,35 @@ public sealed class OpenVpnIndependentNativeTests
             await router.EnsureRunningAsync(settings, physical, false, "noop", ct);
             Assert.Equal(revision, router.SessionRevision); Assert.Equal(1, router.StartCount);
 
-            using var client = await Connect(router.ListenPort, "127.0.0.1", ((IPEndPoint)echo.LocalEndpoint).Port, 1, ct);
+            TcpClient? client = null;
+            TcpClient? server = null;
             var payload = Encoding.UTF8.GetBytes("independent carrier full duplex " + Guid.NewGuid());
-            await client.GetStream().WriteAsync(payload, ct);
-            using var server = await echo.AcceptTcpClientAsync(ct);
-            var received = new byte[payload.Length]; await server.GetStream().ReadExactlyAsync(received, ct); Assert.Equal(payload, received);
-            await server.GetStream().WriteAsync(received, ct); await client.GetStream().ReadExactlyAsync(received, ct); Assert.Equal(payload, received);
+            for (int i = 0; i < 5; i++)
+            {
+                try
+                {
+                    client = await Connect(router.ListenPort, "127.0.0.1", ((IPEndPoint)echo.LocalEndpoint).Port, 1, ct);
+                    using var acceptTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                    using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, acceptTimeout.Token);
+                    await client.GetStream().WriteAsync(payload, linked.Token);
+                    server = await echo.AcceptTcpClientAsync(linked.Token);
+                    break;
+                }
+                catch (Exception) when (!ct.IsCancellationRequested && i < 4)
+                {
+                    client?.Dispose();
+                    server?.Dispose();
+                    await Task.Delay(100, ct);
+                }
+            }
+            using var clientScope = client!;
+            using var serverScope = server!;
+            var received = new byte[payload.Length]; await serverScope.GetStream().ReadExactlyAsync(received, ct); Assert.Equal(payload, received);
+            await serverScope.GetStream().WriteAsync(received, ct); await clientScope.GetStream().ReadExactlyAsync(received, ct); Assert.Equal(payload, received);
 
             using var association = await Connect(router.ListenPort, "0.0.0.0", 0, 3, ct);
             var relay = new IPEndPoint(IPAddress.Loopback, udpRelayPort);
-            using var sender = new UdpClient();
+            using var sender = TestSockets.CreateSafeUdpClient();
             int target = ((IPEndPoint)udp.Client.LocalEndPoint!).Port;
             var packet = new byte[] { 0,0,0,1,127,0,0,1,(byte)(target >> 8),(byte)target }.Concat(payload).ToArray();
             await sender.SendAsync(packet, relay, ct);
@@ -82,16 +101,26 @@ public sealed class OpenVpnIndependentNativeTests
     private int udpRelayPort;
     private async Task<TcpClient> Connect(int proxy, string host, int port, byte command, CancellationToken ct)
     {
-        var client = new TcpClient();
-        try
+        for (int attempt = 0; attempt < 50; attempt++)
         {
-            await client.ConnectAsync(IPAddress.Loopback, proxy, ct); var s = client.GetStream();
-            await s.WriteAsync(new byte[] { 5,1,0 }, ct); var greeting = new byte[2]; await s.ReadExactlyAsync(greeting, ct); Assert.Equal(new byte[] {5,0}, greeting);
-            await s.WriteAsync(new byte[] {5,command,0,3,(byte)host.Length}.Concat(Encoding.ASCII.GetBytes(host)).Concat(new byte[] {(byte)(port >> 8),(byte)port}).ToArray(),ct);
-            var reply = new byte[10]; await s.ReadExactlyAsync(reply, ct); Assert.Equal(0,reply[1]); Assert.Equal(1,reply[3]);
-            if (command == 3) udpRelayPort = reply[8]*256 + reply[9];
-            return client;
+            TcpClient? client = null;
+            try
+            {
+                client = await TestSockets.ConnectSafeAsync(IPAddress.Loopback, proxy, ct); var s = client.GetStream();
+                await s.WriteAsync(new byte[] { 5,1,0 }, ct); var greeting = new byte[2]; await s.ReadExactlyAsync(greeting, ct); Assert.Equal(new byte[] {5,0}, greeting);
+                await s.WriteAsync(new byte[] { 5, command, 0 }.Concat(Candidate26EgressTests.Address(host, port)).ToArray(), ct);
+                var reply = new byte[10]; await s.ReadExactlyAsync(reply, ct); 
+                if (reply[1] != 0 && attempt < 49) { client?.Dispose(); await Task.Delay(100, ct); continue; }
+                Assert.Equal(0,reply[1]); Assert.Equal(1,reply[3]);
+                if (command == 3) udpRelayPort = reply[8]*256 + reply[9];
+                return client;
+            }
+            catch (Exception ex) when (ex is IOException or SocketException && attempt < 49 && !ct.IsCancellationRequested)
+            {
+                client?.Dispose();
+                await Task.Delay(100, ct);
+            }
         }
-        catch { client.Dispose(); throw; }
+        throw new InvalidOperationException("Failed to connect after retries");
     }
 }

@@ -13,7 +13,7 @@ public sealed record UpdateJob(string Root,string Stage,int ParentId,long Parent
 public static class PortableUpdate
 {
     public const string ManifestPath = "metadata/release-manifest.json";
-    private static readonly HashSet<string> Keys = ["netcat","sing-box","xray","zapret","tg-ws-proxy","openvpn","wintun","geoip","geosite"];
+    private static readonly HashSet<string> Keys = ["tor","netcat","sing-box","xray","zapret","tg-ws-proxy","openvpn","wintun","geoip","geosite"];
     public static string SafePath(string root,string relative)
     {
         if (string.IsNullOrWhiteSpace(relative) || relative.Contains('\\') || relative.Contains(':') || relative.Split('/').Any(s=>s is "" or "." or ".." || s.EndsWith('.') || s.EndsWith(' '))) throw new InvalidDataException("Недопустимый путь в пакете.");
@@ -51,8 +51,9 @@ public static class PortableUpdate
         return manifest;
     }
     public static List<PackageComponent> Plan(PackageManifest manifest,Func<string,string> installed,ISet<string> pinned) => manifest.Components.Where(c=>!pinned.Contains(c.Key)&&ModuleUpdater.IsNewer(c.Version,installed(c.Key))).ToList();
-    public static async Task<string> PrepareAsync(ModuleRelease release,string root,ISet<string> pinned,CancellationToken ct,int proxyPort=0)
+    public static async Task<string> PrepareAsync(ModuleRelease release,string root,ISet<string> pinned,CancellationToken ct,int proxyPort=0,Action<UpdateProgress>? progress=null)
     {
+        var reporting=new UpdateProgressSession("netcat",progress,release.Version);
         if(release.Key!="netcat" || release.Repository!="akapustyanik/NetCat" || !release.Url.StartsWith("https://github.com/akapustyanik/NetCat/releases/download/",StringComparison.Ordinal) || !System.Text.RegularExpressions.Regex.IsMatch(release.Sha256,"^[a-fA-F0-9]{64}$")) throw new InvalidDataException("Непроверенный источник NetCat.");
         // Restart/recovery require Authenticode. Reject an unsupported source
         // before download, staging or asking the running application to exit.
@@ -62,6 +63,7 @@ public static class PortableUpdate
         var stage=Path.Combine(updateRoot,Guid.NewGuid().ToString("N")); PrivateFiles.ProtectDirectory(stage,true);
         try
         {
+        reporting.Stage(UpdateProgressPhase.Preparing,0,true);
         using var stageLease=new FileStream(Path.Combine(stage,"active.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
         using var http=ModuleUpdater.CreateClient(proxyPort); http.Timeout=TimeSpan.FromMinutes(15);
         var signed = await ReleaseTrust.FetchAsync(http, release.Url, release.Version, ReleaseTrust.CurrentVersion, ct);
@@ -72,10 +74,8 @@ public static class PortableUpdate
         using var response=await http.GetAsync(release.Url,HttpCompletionOption.ResponseHeadersRead,ct); response.EnsureSuccessStatusCode();
         if (response.Content.Headers.ContentLength > 1024L * 1024 * 1024) throw new InvalidDataException("Архив превышает 1 ГБ.");
         await using(var input=await response.Content.ReadAsStreamAsync(ct)) await using(var output=File.Create(Path.Combine(stage,"package.zip")))
-        {
-            var buffer=new byte[65536]; long total=0; int read;
-            while((read=await input.ReadAsync(buffer,ct))>0) { total+=read; if(total>1024L*1024*1024)throw new InvalidDataException("Архив превышает 1 ГБ."); await output.WriteAsync(buffer.AsMemory(0,read),ct); }
-        }
+            await PackageLimits.CopyAsync(input,output,1024L*1024*1024,ct,reporting.Download,response.Content.Headers.ContentLength);
+        reporting.Stage(UpdateProgressPhase.Verifying,80,true);
         await ExtractVerifiedAsync(stage,release.Sha256,ct);
         var manifest=await VerifyAsync(Path.Combine(stage,"payload"),ct);
         if(manifest.Version.TrimStart('v')!=release.Version.TrimStart('v')) throw new InvalidDataException("Манифест не соответствует GitHub-релизу.");
@@ -86,9 +86,11 @@ public static class PortableUpdate
         var job=new UpdateJob(root,stage,Environment.ProcessId,Process.GetCurrentProcess().StartTime.ToUniversalTime().Ticks,release.Sha256,pinned.ToArray(),Version:release.Version,Asset:release.Asset);
         var jobPath=Path.Combine(stage,"job.json"); await File.WriteAllTextAsync(jobPath,JsonSerializer.Serialize(job,JsonSettings.Options),ct);
         File.Copy(Environment.ProcessPath!,Path.Combine(stage,"NetCat.Update.exe"));
+        reporting.Stage(UpdateProgressPhase.Prepared,85);
         return jobPath;
         }
-        catch { UpdateCleanup.TryRemoveStage(stage); throw; }
+        catch (OperationCanceledException) { reporting.Stage(UpdateProgressPhase.Cancelled,0); UpdateCleanup.TryRemoveStage(stage); throw; }
+        catch { reporting.Stage(UpdateProgressPhase.Failed,0); UpdateCleanup.TryRemoveStage(stage); throw; }
     }
     public static async Task ExtractVerifiedAsync(string stage,string hash,CancellationToken ct)
         => await ExtractVerifiedAsync(stage, hash, "payload", ct);
@@ -385,5 +387,29 @@ public static class PortableUpdate
         }
     }
     public static void ApplyFiles(string root,string payload,List<PackageComponent> plan,Dictionary<string,string> versions,
-        Action<int,UpdatePhase>? afterMutation=null,string? stage=null) => DurableUpdate.Apply(root,payload,plan,versions,afterMutation,stage);
+        Action<int,UpdatePhase>? afterMutation=null,string? stage=null)
+    {
+        DurableUpdate.Apply(root,payload,plan,versions,afterMutation,stage);
+        // UPD-1b: the root metadata/release-manifest.json is the ownership fallback
+        // source for DurableUpdate (the `previous` branch, UpdateJournal.cs:63-64),
+        // but the automatic flow had no writer — only manual folder deployment wrote
+        // it, and it aged forever. Refresh it from the payload manifest after the
+        // durable commit. A failed write is deferred like other post-commit metadata:
+        // the next update refreshes it.
+        var source=SafePath(payload,ManifestPath);
+        if(!File.Exists(source)) return;
+        var target=SafePath(root,ManifestPath);
+        var next=target+".netcat-new";
+        try
+        {
+            File.Copy(source,next,true);
+            using(var file=new FileStream(next,FileMode.Open,FileAccess.ReadWrite,FileShare.Read)) file.Flush(true);
+            File.Move(next,target,true);
+        }
+        catch(Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            try { File.Delete(next); } catch(IOException) { } catch(UnauthorizedAccessException) { }
+            Trace.WriteLine("UPDATE_MANIFEST_REFRESH deferred reason=" + ex.GetType().Name);
+        }
+    }
 }

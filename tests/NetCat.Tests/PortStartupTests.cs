@@ -7,10 +7,25 @@ using Xunit;
 namespace NetCat.Tests;
 public sealed class PortStartupTests
 {
+    private static TcpListener SafeListener()
+    {
+        for (int i = 0; i < 30; i++)
+        {
+            try
+            {
+                int p = TestSockets.SafePort();
+                var l = new TcpListener(IPAddress.Loopback, p);
+                l.Start();
+                return l;
+            }
+            catch (SocketException) when (i < 29) { }
+        }
+        throw new InvalidOperationException("Failed to bind SafeListener");
+    }
     [Theory][InlineData(false)][InlineData(true)]
     public async Task OccupiedInternalPortRetriesAndLeavesNoPartialCore(bool alwaysOccupied)
     {
-        using var occupied=new TcpListener(IPAddress.Loopback,0);occupied.Start();var port=((IPEndPoint)occupied.LocalEndpoint).Port;int allocations=0;
+        using var occupied=SafeListener();var port=((IPEndPoint)occupied.LocalEndpoint).Port;int allocations=0;
         var started=new List<int>();var root=RoutingTests.TestArtifacts("ports-"+Guid.NewGuid().ToString("N"));
         using var router=new RouterService(RoutingTests.ModuleRoot,root)
         {
@@ -36,7 +51,7 @@ public sealed class PortStartupTests
     [Fact]
     public async Task XrayBridgeRetriesWithFreshTcpUdpPort()
     {
-        using var occupied=new TcpListener(IPAddress.Loopback,0);occupied.Start();var port=((IPEndPoint)occupied.LocalEndpoint).Port;int allocations=0;
+        using var occupied=SafeListener();var port=((IPEndPoint)occupied.LocalEndpoint).Port;int allocations=0;
         var root=Path.Combine(Path.GetTempPath(),"NetCat-XrayPort-"+Guid.NewGuid());
         using(var router=new RouterService(RoutingTests.ModuleRoot,root){AllocateTcpUdpPort=()=>++allocations==1?port:OpenVpnService.FreeTcpUdpPort()})
         {
@@ -48,7 +63,7 @@ public sealed class PortStartupTests
     [Fact]
     public async Task ProfileProbeBoundsForeignPortRetriesWithoutTouchingRuntime()
     {
-        using var occupied=new TcpListener(IPAddress.Loopback,0);occupied.Start();var port=((IPEndPoint)occupied.LocalEndpoint).Port;int allocations=0;
+        using var occupied=SafeListener();var port=((IPEndPoint)occupied.LocalEndpoint).Port;int allocations=0;
         var root=Path.Combine(Path.GetTempPath(),"NetCat-ProbePort-"+Guid.NewGuid());
         using var router=new RouterService(RoutingTests.ModuleRoot,root){AllocatePort=()=>{allocations++;return port;}};
         var result=await router.TestProfileAsync(ProfileImporter.ParseLink("socks://192.0.2.1:1080"),new(){Tun=false},CancellationToken.None);
@@ -58,7 +73,7 @@ public sealed class PortStartupTests
     [Fact]
     public async Task OpenVpnManagementCollisionIsBoundedBeforeCreatingAdapter()
     {
-        using var occupied=new TcpListener(IPAddress.Loopback,0);occupied.Start();var port=((IPEndPoint)occupied.LocalEndpoint).Port;int allocations=0;
+        using var occupied=SafeListener();var port=((IPEndPoint)occupied.LocalEndpoint).Port;int allocations=0;
         var root=Path.Combine(Path.GetTempPath(),"NetCat-ManagementPort-"+Guid.NewGuid());
         using var service=new OpenVpnService("unused-no-driver-or-executable",root)
         {

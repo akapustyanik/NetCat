@@ -1,4 +1,4 @@
-param([ValidatePattern('^NetCat-[a-zA-Z0-9][a-zA-Z0-9.-]*$')][string]$BuildName = 'NetCat-1.0.0',[switch]$Archive)
+﻿param([ValidatePattern('^NetCat-[a-zA-Z0-9][a-zA-Z0-9.-]*$')][string]$BuildName = 'NetCat-1.0.0',[switch]$Archive,[switch]$IncludePrivateAcceptance)
 $ErrorActionPreference = 'Stop'
 $taskRoot = Split-Path $PSScriptRoot -Parent
 Push-Location $taskRoot
@@ -6,7 +6,9 @@ try {
     if (-not (Test-Path -LiteralPath 'bin/modules.lock.json')) { throw 'Run scripts/Fetch-OfficialModules.ps1 first' }
     if (-not (Test-Path -LiteralPath 'bin/tg-runtime/NetCat.Telegram.exe')) { throw 'Run scripts/Fetch-TelegramHeadless.ps1 first' }
     if (-not (Test-Path -LiteralPath 'bin/geoip/geoip.dat') -or -not (Test-Path -LiteralPath 'bin/geosite/geosite.dat')) { throw 'Run scripts/Fetch-Geodata.ps1 first' }
-    dotnet test NetCat.sln -c Release -warnaserror --logger "trx;LogFileName=$BuildName.trx" --results-directory "artifacts/$BuildName-test-results"
+    if (-not (Test-Path -LiteralPath 'bin/tor')) { throw 'Run scripts/Fetch-OfficialTor.ps1 first — без tor манифест пакета неполон' }
+    $taskTestFilter = if($IncludePrivateAcceptance){@()}else{@("--filter","Category!=ExternalTorAcceptance&Category!=LocalSignedTorAcceptance")}
+    dotnet test NetCat.sln -c Release -warnaserror @taskTestFilter --logger "trx;LogFileName=$BuildName.trx" --results-directory "artifacts/$BuildName-test-results"
     if ($LASTEXITCODE -ne 0) { throw 'Tests failed.' }
     $taskDestination = Join-Path $taskRoot "artifacts/$BuildName"
     $taskOutput = Join-Path $taskRoot ("artifacts/.build-"+[guid]::NewGuid().ToString('N'))

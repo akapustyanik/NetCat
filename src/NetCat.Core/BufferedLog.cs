@@ -14,7 +14,11 @@ public enum SemanticLogCategory
     DnsOverflowUnpacking,
     DirectRouteUnavailable,
     DnsMalformedAggregate,
-    VpnUpstreamTimeout
+    VpnUpstreamTimeout,
+    LocalSocketResources,
+    LocalProxyUnavailable,
+    VpnEndpointDnsFailure,
+    VpnTransportClosed
 }
 
 public sealed class SemanticLogCoalescer
@@ -45,11 +49,26 @@ public sealed class SemanticLogCoalescer
     private TimeSpan GetWindow(SemanticLogCategory cat) =>
         customWindow ?? (
             cat == SemanticLogCategory.DnsMalformedAggregate ? TimeSpan.FromSeconds(60.0) :
-            cat == SemanticLogCategory.VpnUpstreamTimeout ? TimeSpan.FromSeconds(10.0) :
+            cat is SemanticLogCategory.VpnUpstreamTimeout or SemanticLogCategory.LocalSocketResources or SemanticLogCategory.LocalProxyUnavailable
+                or SemanticLogCategory.VpnEndpointDnsFailure or SemanticLogCategory.VpnTransportClosed ? TimeSpan.FromSeconds(10.0) :
             TimeSpan.FromSeconds(2.0));
 
     public static SemanticLogCategory Classify(string line)
     {
+        if (line.Contains("lacked sufficient buffer space", StringComparison.OrdinalIgnoreCase) ||
+            line.Contains("WSAENOBUFS", StringComparison.OrdinalIgnoreCase) ||
+            line.Contains("Локальные сетевые ресурсы исчерпаны", StringComparison.OrdinalIgnoreCase))
+            return SemanticLogCategory.LocalSocketResources;
+        if (line.Contains("127.0.0.1:", StringComparison.OrdinalIgnoreCase) &&
+            line.Contains("actively refused", StringComparison.OrdinalIgnoreCase))
+            return SemanticLogCategory.LocalProxyUnavailable;
+        bool vpn = line.Contains("[vpn]", StringComparison.OrdinalIgnoreCase) ||
+            line.Contains("[vpn-user]", StringComparison.OrdinalIgnoreCase) ||
+            line.Contains("[vpn-return]", StringComparison.OrdinalIgnoreCase);
+        if (vpn && line.Contains("lookup ", StringComparison.OrdinalIgnoreCase))
+            return SemanticLogCategory.VpnEndpointDnsFailure;
+        if (vpn && line.Contains("EOF", StringComparison.OrdinalIgnoreCase))
+            return SemanticLogCategory.VpnTransportClosed;
         if (line.Contains("bad question size", StringComparison.OrdinalIgnoreCase) ||
             line.Contains("overflow unpacking", StringComparison.OrdinalIgnoreCase) ||
             line.Contains("bad rdata", StringComparison.OrdinalIgnoreCase))
@@ -69,9 +88,7 @@ public sealed class SemanticLogCoalescer
             return SemanticLogCategory.RawReadClosed;
         if (line.Contains("Прямой маршрут временно недоступен", StringComparison.OrdinalIgnoreCase))
             return SemanticLogCategory.DirectRouteUnavailable;
-        if ((line.Contains("outbound/vless[vpn]", StringComparison.OrdinalIgnoreCase) ||
-             line.Contains("outbound/trojan[vpn]", StringComparison.OrdinalIgnoreCase) ||
-             line.Contains("[vpn]", StringComparison.OrdinalIgnoreCase)) &&
+        if (vpn &&
             (line.Contains("timeout", StringComparison.OrdinalIgnoreCase) ||
              line.Contains("deadline exceeded", StringComparison.OrdinalIgnoreCase) ||
              line.Contains("EOF", StringComparison.OrdinalIgnoreCase)))
@@ -104,6 +121,14 @@ public sealed class SemanticLogCoalescer
                 $"dns: bad question size / malformed (повторено {count} раз за {timeStr} с; bad_question_size={state?.DnsBadQuestionCount ?? 0} overflow_unpacking={state?.DnsOverflowCount ?? 0} bad_rdata={state?.DnsBadRdataCount ?? 0} window={Math.Max(1, (int)Math.Round(seconds))}s)",
             SemanticLogCategory.VpnUpstreamTimeout =>
                 $"vpn: таймаут вышестоящего сервера (повторено {count} раз за {timeStr} с)",
+            SemanticLogCategory.LocalSocketResources =>
+                $"сокеты: нехватка локальных сетевых ресурсов (повторено {count} раз за {timeStr} с)",
+            SemanticLogCategory.LocalProxyUnavailable =>
+                $"локальный прокси: соединение отклонено (повторено {count} раз за {timeStr} с)",
+            SemanticLogCategory.VpnEndpointDnsFailure =>
+                $"vpn: ошибка разрешения имени сервера (повторено {count} раз за {timeStr} с)",
+            SemanticLogCategory.VpnTransportClosed =>
+                $"vpn: транспорт закрыт без ответа; причина уточняется (повторено {count} раз за {timeStr} с)",
             _ => $"сообщение повторено {count} раз за {timeStr} с"
         };
     }
@@ -204,10 +229,23 @@ public sealed class SemanticLogCoalescer
 
 public sealed class BatchedLog : ObservableCollection<string>
 {
+    // A batch must publish ONE Reset, not N+1 per-item events: the UI pump prepends up
+    // to 512 lines every 200ms and each spurious CollectionChanged forces a full ListBox
+    // pass (the dominant contributor to dispatcher-queue starvation / maxQueueMs).
+    private bool suppressItemEvents;
+    protected override void OnCollectionChanged(NotifyCollectionChangedEventArgs e)
+    {
+        if (!suppressItemEvents) base.OnCollectionChanged(e);
+    }
     public void Prepend(IEnumerable<string> lines, int limit = 2000)
     {
-        foreach (var line in lines) Items.Insert(0, line);
-        while (Items.Count > limit) Items.RemoveAt(Items.Count - 1);
+        suppressItemEvents = true;
+        try
+        {
+            foreach (var line in lines) Items.Insert(0, line);
+            while (Items.Count > limit) Items.RemoveAt(Items.Count - 1);
+        }
+        finally { suppressItemEvents = false; }
         OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
     }
 }

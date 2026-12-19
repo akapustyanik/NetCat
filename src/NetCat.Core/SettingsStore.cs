@@ -1,4 +1,4 @@
-using System.Security.Cryptography;
+﻿using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
@@ -50,14 +50,23 @@ public class SettingsStore
             null,
             DataProtectionScope.CurrentUser);
 
-        var settings = JsonSerializer.Deserialize<AppSettings>(
+        try
+        {
+            var settings = JsonSerializer.Deserialize<AppSettings>(
             plaintext,
             JsonSettings.Options)
             ?? throw new InvalidDataException(
                 "Защищённый файл настроек содержит null.");
 
         SettingsValidation.RepairSelections(settings);
-        return settings;
+            // SEC-1c: same bounds as the write path; a corrupt file cannot drag the timeout outside 2..60.
+            settings.TestTimeoutSeconds = Math.Clamp(settings.TestTimeoutSeconds, 2, 60);
+            return settings;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(plaintext);
+        }
     }
 
     private AppSettings RestoreBackup()
@@ -176,10 +185,19 @@ public class SettingsStore
             settings,
             JsonSettings.Options);
 
-        var bytes = ProtectedData.Protect(
-            Encoding.UTF8.GetBytes(serialized),
-            null,
-            DataProtectionScope.CurrentUser);
+        var utf8 = Encoding.UTF8.GetBytes(serialized);
+        byte[] bytes;
+        try
+        {
+            bytes = ProtectedData.Protect(
+                utf8,
+                null,
+                DataProtectionScope.CurrentUser);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(utf8);
+        }
 
         await gate.WaitAsync().ConfigureAwait(false);
 

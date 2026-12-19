@@ -352,7 +352,7 @@ public static class OpenVpnConfiguration
             if (!inline && Regex.IsMatch(t, @"^(--)?(redirect-gateway|redirect-private|route|route-ipv6|route-gateway|dhcp-option|register-dns|block-outside-dns|windows-driver|dev-node|script-security|auth-user-pass|management|route-nopull|route-noexec|ncp-ciphers)\b")) continue;
             output.Add(line);
         }
-        output.AddRange(["route-nopull", "route-noexec", "pull-filter ignore redirect-gateway", "pull-filter ignore block-outside-dns", "pull-filter ignore \"dns \"", "pull-filter ignore \"dhcp-option \"", "script-security 1", "windows-driver wintun", "dev-node NetCat-OpenVPN"]);
+        output.AddRange(["route-nopull", "route-noexec", "pull-filter ignore \"route \"", "pull-filter ignore redirect-gateway", "pull-filter ignore block-outside-dns", "pull-filter ignore \"dns \"", "pull-filter ignore \"dhcp-option \"", "script-security 1", "windows-driver wintun", "dev-node NetCat-OpenVPN"]);
         return string.Join(Environment.NewLine, output);
     }
     public static string ReadWithCertificates(string path)

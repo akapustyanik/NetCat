@@ -1,5 +1,6 @@
 # Dot-source only. Never executes a scenario on import. Guest collectors are VM-only.
-$script:ReleaseHash = 'C14B5FAC884BB570489E06E2BA694AD9BEEFFA1ECFF281BB9A5D8F7DCBF68BAE'
+# Single source of truth: immutable Candidate25 release hash (ERR-7q/ERR-11c); VerificationModel reads it.
+$script:ReleaseHash = '2671DB7C363C9ACBD3FCC9F6E1C992C2F92E8509063133DBFBC9EB8682A8D5B3'
 function Assert-AcceptanceGuest {
     if ($env:COMPUTERNAME -ne 'WIN-FMC6ISGUK3D') { throw 'Disposable VM required; host execution forbidden.' }
 }

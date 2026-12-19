@@ -32,6 +32,7 @@ public class VpnHealthMonitorService : IVpnHealthMonitorService
     public bool IsRunning => isRunning;
     public DelayResult? LastHealthResult { get; private set; }
     public DelayResult? LastSystemHealthResult { get; private set; }
+    public FrontProxyCheck LastFrontProxyCheck { get; private set; } = FrontProxyCheck.Direct;
     public event Action<DelayResult?, DelayResult?>? HealthUpdated;
 
     public Func<int, string, CancellationToken, int, Task<DelayResult>> MeasureLatencyFunc { get; set; } =
@@ -141,6 +142,7 @@ public class VpnHealthMonitorService : IVpnHealthMonitorService
                 coordinator.VpnUpstreamHealthy = null;
                 LastHealthResult = null;
                 LastSystemHealthResult = null;
+                LastFrontProxyCheck = FrontProxyCheck.Direct;
                 PublishHealth(null, null);
                 return;
             }
@@ -156,14 +158,22 @@ public class VpnHealthMonitorService : IVpnHealthMonitorService
             var settings = configRepo.CurrentSettings;
             int timeoutSec = settings.AutoSwitch ? 4 : settings.TestTimeoutSeconds;
 
-            var result = await MeasureLatencyFunc(router.LatencyPort, settings.TestUrl, ct, timeoutSec).ConfigureAwait(false);
+            var frontCheck = await router.CheckFrontProxyAsync(ct).ConfigureAwait(false);
+            var result = frontCheck.Success
+                ? await MeasureLatencyFunc(router.LatencyPort, settings.TestUrl, ct, timeoutSec).ConfigureAwait(false)
+                : new DelayResult(false, -1, frontCheck.Detail);
             if (router.SessionRevision != revision) return;
+            LastFrontProxyCheck = frontCheck;
 
             coordinator.VpnUpstreamHealthy = result.Success;
             LastHealthResult = result;
 
             DelayResult? systemResult = null;
-            if (router.TunActive && (result.Success || !settings.AutoSwitch) && CheckTunnelHealthFunc != null && router.HealthSourcePort > 0)
+            LastSystemHealthResult = null;
+            // A failed primary VPN request already establishes unavailable
+            // payload. Do not add another TLS/socket attempt over that known
+            // failed path, or mislabel the missing secondary result as bad TUN.
+            if (router.TunActive && result.Success && CheckTunnelHealthFunc != null && router.HealthSourcePort > 0)
             {
                 systemResult = await CheckTunnelHealthFunc(router.HealthSourcePort, ct).ConfigureAwait(false);
                 LastSystemHealthResult = systemResult;

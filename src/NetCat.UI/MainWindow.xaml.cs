@@ -28,14 +28,45 @@ public partial class MainWindow : Window
     private readonly IUnelevatedShellLauncher journalShell;
     private int journalActionRunning;
     private int backgroundTicks;
+    private readonly UiResponsivenessMonitor responsiveness;
     private readonly Queue<double> traffic = new();
     private sealed record ModuleVersionChoice(
         string Version,
         bool PinAfterInstall);
+    private void PriorityPreset_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (sender is ComboBox { IsLoaded: true, DataContext: PriorityItem item, SelectedValue: double value } box
+            && item.GuaranteeMbit != value)
+            VM.ApplyPriorityPreset(item, box.SelectedIndex);
+    }
+
+    private void PriorityLimit_Commit(object sender, System.Windows.Input.KeyboardFocusChangedEventArgs e)
+    {
+        if (sender is TextBox { DataContext: PriorityItem item } field && field.IsLoaded)
+            CommitPriorityLimit(field, item);
+    }
+
+    private void PriorityLimit_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (sender is not TextBox { DataContext: PriorityItem item } field) return;
+        if (e.Key == System.Windows.Input.Key.Enter) CommitPriorityLimit(field, item);
+        else if (e.Key == System.Windows.Input.Key.Escape) field.GetBindingExpression(TextBox.TextProperty)?.UpdateTarget();
+        else return;
+        e.Handled = true;
+    }
+
+    private void CommitPriorityLimit(TextBox field, PriorityItem item)
+    {
+        if (!VM.SetPriorityLimit(item, field.Text))
+            field.GetBindingExpression(TextBox.TextProperty)?.UpdateTarget();
+    }
+
     public MainWindow(MainViewModel vm, IUnelevatedShellLauncher? journalShell = null, WindowPresentationSession? presentation = null)
     {
         this.presentation = presentation;
         InitializeComponent(); VM = vm; this.journalShell = journalShell ?? new UnelevatedExplorerShellLauncher(); DataContext = vm;
+        responsiveness=new(Dispatcher,metrics=>VM.WriteLog($"UI_METRICS samples={metrics.Samples} maxLatencyMs={metrics.MaximumLatencyMilliseconds:0.0} p95LatencyMs={metrics.P95LatencyMilliseconds:0.0} maxActionMs={metrics.MaximumActionMilliseconds:0.0} cpuPercent={metrics.CpuPercent:0.00} {VM.UiProjectionMetrics}"));
+        Closed+=(_,_)=>responsiveness.Dispose();
         WindowFrame.Apply(this);
         Closing += WindowClosing;
         StateChanged += (_, _) => SaveCurrentPresentationState();
@@ -57,8 +88,9 @@ public partial class MainWindow : Window
             }
         };
     }
-    private void Vpn_Click(object sender, RoutedEventArgs e) => VM.UserRequestedVpnChange(!VM.DesiredState.MainVpnEnabled);
-    private void OpenVpn_Click(object sender, RoutedEventArgs e) => VM.UserRequestedOpenVpnChange(!VM.DesiredState.OpenVpnEnabled);
+    private void Vpn_Click(object sender, RoutedEventArgs e) => responsiveness.Measure("VPN",()=>VM.UserRequestedVpnChange(!VM.DesiredState.MainVpnEnabled));
+    private void OpenVpn_Click(object sender, RoutedEventArgs e) => responsiveness.Measure("OpenVPN",()=>VM.UserRequestedOpenVpnChange(!VM.DesiredState.OpenVpnEnabled));
+    private void ToggleTor_Click(object sender,RoutedEventArgs e)=>responsiveness.Measure("Tor",()=>VM.UserRequestedTorChange(!VM.DesiredState.TorEnabled));
     private async void Save_Click(object sender, RoutedEventArgs e) => await VM.RunAsync(_ => VM.SaveAsync());
     private async void Apply_Click(object sender, RoutedEventArgs e) => await VM.RunAsync(VM.ApplyRoutesAsync);
     private void Cancel_Click(object sender, RoutedEventArgs e) => VM.CancelCurrentOperation();
@@ -96,16 +128,26 @@ public partial class MainWindow : Window
         dialog.OnAccept = async () =>
         {
             var raw = text.Text.Trim(); Subscription? subscription = null;
+            bool restoreExclusions = false;
             if (Uri.TryCreate(raw, UriKind.Absolute, out var url) && url.Scheme is "http" or "https")
             {
-                var source = raw; raw = await ReadSubscriptionAsync(source, CancellationToken.None, insecure.IsChecked == true);
+                var source = raw;
+                var existingSub = VM.State.Subscriptions.FirstOrDefault(s => Uri.TryCreate(s.Url, UriKind.Absolute, out var old) && old.AbsoluteUri == url.AbsoluteUri);
+                if (existingSub != null && existingSub.ExcludedProfileKeys.Count > 0)
+                {
+                    var msg = $"Эта подписка уже добавлена. Ранее для неё было скрыто {existingSub.ExcludedProfileKeys.Count} профилей.\n\nВосстановить скрытые профили при импорте?";
+                    var answer = MessageBox.Show(dialog, msg, "Повторный импорт подписки", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+                    if (answer == MessageBoxResult.Cancel) return false;
+                    restoreExclusions = (answer == MessageBoxResult.Yes);
+                }
+                raw = await ReadSubscriptionAsync(source, CancellationToken.None, insecure.IsChecked == true);
                 if (subscribe.IsChecked == true) subscription = new Subscription { Name = name.Text, Url = source, AllowInsecureTransport = insecure.IsChecked == true, UpdatedAt = DateTimeOffset.Now };
             }
             var result = ProfileImporter.ParseForImport(raw, name.Text);
             if (result.Profiles.Count == 0) throw new InvalidDataException(string.Join(Environment.NewLine, result.Errors.DefaultIfEmpty("Профили не найдены.")));
             if (!PreviewImport(result.Profiles, result.Errors, dialog)) return false;
             if (subscription != null) foreach (var p in result.Profiles) p.SubscriptionId = subscription.Id;
-            await VM.ImportProfilesAsync(result.Profiles,subscription); return true;
+            await VM.ImportProfilesAsync(result.Profiles, subscription, restoreExclusions); return true;
         };
         dialog.ShowDialog();
     }
@@ -129,6 +171,13 @@ public partial class MainWindow : Window
         var config = dialog.Text(copy.IsOpenVpn ? "Конфигурация OpenVPN" : "Конфигурация outbound (JSON)", copy.IsOpenVpn ? copy.OpenVpnConfig : copy.OutboundJson, true);
         TextBox? user = null; PasswordBox? password = null;
         if (copy.IsOpenVpn) { user = dialog.Text("Логин, если сервер требует", copy.Username); dialog.Insert(new TextBlock { Text = "Пароль (пусто — сохранить прежний)" }); password = new PasswordBox(); dialog.Insert(password); }
+        using var frontProxy = copy.IsOpenVpn ? null : new FrontProxyEditor(dialog, copy.FrontProxy, () =>
+        {
+            var target = JsonSettings.Clone(copy); target.Host=host.Text.Trim();
+            if (!int.TryParse(port.Text,out int targetPort)) throw new FormatException("Некорректный порт VPN-сервера.");
+            target.Port=targetPort; target.OutboundJson=config.Text; target.Core=(string)core.SelectedItem;
+            return target;
+        }, () => JsonSettings.Clone(VM.State), lifetime.Token);
         var candidate = dialog.Check("Участвовать в автосмене основного VPN", copy.Candidate && !copy.IsOpenVpn); candidate.IsEnabled = !copy.IsOpenVpn;
         dialog.Note("Активный VPN-профиль сначала проверяется отдельно. Изменения сохраняются только после успешного переключения. Работающий OpenVPN перед редактированием нужно остановить.");
         dialog.OnAccept = async () =>
@@ -138,6 +187,7 @@ public partial class MainWindow : Window
             if (copy.IsOpenVpn) OpenVpnConfiguration.Validate(config.Text); else if (JsonNode.Parse(config.Text) is not JsonObject) throw new FormatException("Нужен объект JSON.");
             copy.Name = name.Text.Trim(); copy.Host = host.Text.Trim(); copy.Port = p; copy.Core = (string)core.SelectedItem; copy.Candidate = candidate.IsChecked == true;
             if (copy.IsOpenVpn) { copy.OpenVpnConfig = config.Text; copy.Username = user!.Text; if (password!.Password.Length > 0) copy.Password = password.Password; } else copy.OutboundJson = config.Text;
+            if (frontProxy != null) copy.FrontProxy=frontProxy.Read();
             SettingsMigration.NormalizeCore(copy);
             await VM.EditProfileAsync(copy,lifetime.Token);
             return true;
@@ -174,7 +224,49 @@ public partial class MainWindow : Window
         var d = new EditorDialog(this, "Подписки"); var choice = d.Choice("Подписка", VM.State.Subscriptions, VM.State.Subscriptions[0]); var interval = d.Text("Интервал обновления, часов (0 — вручную)", VM.State.Subscriptions[0].UpdateHours.ToString());
         var insecure = d.Check("Дополнительно: разрешить HTTP и локальную сеть (небезопасно)", VM.State.Subscriptions[0].AllowInsecureTransport);
         var restoreDeleted = d.Check("Сбросить исключения вручную удалённых профилей", false);
-        choice.SelectionChanged += (_, _) => { var selected=(Subscription)choice.SelectedItem; interval.Text=selected.UpdateHours.ToString(); insecure.IsChecked=selected.AllowInsecureTransport; restoreDeleted.IsChecked=false; };
+        var selectedSub = (Subscription)choice.SelectedItem;
+        int excludedCount = SubscriptionMerge.CountExcluded(VM.State, selectedSub.Id);
+        var excludedInfo = new TextBlock
+        {
+            Text = $"Скрытых профилей (удалённых ранее): {excludedCount}",
+            Margin = new Thickness(0, 4, 0, 4),
+            Foreground = System.Windows.Media.Brushes.Gray
+        };
+        d.Insert(excludedInfo);
+
+        var restoreButton = new Button { Content = "Восстановить скрытые профили подписки" };
+        d.Insert(restoreButton);
+        restoreButton.Click += async (_, _) =>
+        {
+            if (VM.Busy) { d.Error.Text = "Дождитесь текущей операции."; return; }
+            var selected = (Subscription)choice.SelectedItem;
+            int count = SubscriptionMerge.CountExcluded(VM.State, selected.Id);
+            if (count == 0)
+            {
+                d.Error.Text = "У этой подписки нет скрытых профилей.";
+                return;
+            }
+            if (MessageBox.Show(d, $"Восстановить {count} скрытых профилей для подписки «{selected.Name}» и обновить её список?",
+                "Восстановление профилей", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+            try
+            {
+                VM.Busy = true;
+                await VM.RestoreSubscriptionExclusionsAsync(selected.Id);
+                d.Error.Text = await RefreshSubscriptionAsync(selected, CancellationToken.None, interactive: true, restoreExclusions: true);
+                excludedInfo.Text = $"Скрытых профилей (удалённых ранее): {SubscriptionMerge.CountExcluded(VM.State, selected.Id)}";
+            }
+            catch (Exception ex) { d.Error.Text = ProcessHost.Redact(ex.Message); }
+            finally { VM.Busy = false; }
+        };
+
+        choice.SelectionChanged += (_, _) =>
+        {
+            var selected = (Subscription)choice.SelectedItem;
+            interval.Text = selected.UpdateHours.ToString();
+            insecure.IsChecked = selected.AllowInsecureTransport;
+            restoreDeleted.IsChecked = false;
+            excludedInfo.Text = $"Скрытых профилей (удалённых ранее): {SubscriptionMerge.CountExcluded(VM.State, selected.Id)}";
+        };
         var update = new Button { Content = "Обновить выбранную сейчас" }; d.Insert(update);
         update.Click += async (_, _) => { if(VM.Busy) { d.Error.Text="Дождитесь текущей операции."; return; } try { VM.Busy=true; update.IsEnabled = false; d.Error.Text = await RefreshSubscriptionAsync((Subscription)choice.SelectedItem, CancellationToken.None, interactive:true); } catch (Exception ex) { d.Error.Text = ProcessHost.Redact(ex.Message); } finally { VM.Busy=false; update.IsEnabled = true; } };
         var remove = new Button { Content = "Удалить подписку и её профили" }; d.Insert(remove);
@@ -198,16 +290,30 @@ public partial class MainWindow : Window
         d.Note("Вручную удалённые профили не возвращаются при обновлении. Чтобы разрешить их повторное добавление, отметьте сброс исключений, сохраните и затем обновите выбранную подписку.");
         d.OnAccept = async () => { var id=((Subscription)choice.SelectedItem).Id;if (!int.TryParse(interval.Text, out var hours) || hours is < 0 or > 8760) throw new InvalidDataException("Укажите интервал от 0 до 8760 часов."); await VM.UpdateSettingsAsync(next=>{var selected=next.Subscriptions.Single(p=>p.Id==id);selected.UpdateHours=hours;selected.AllowInsecureTransport=insecure.IsChecked==true;if(restoreDeleted.IsChecked==true)selected.ExcludedProfileKeys.Clear();}); return true; }; d.ShowDialog();
     }
-    private async Task<string> RefreshSubscriptionAsync(Subscription sub, CancellationToken ct, bool interactive=false)
+    private async Task<string> RefreshSubscriptionAsync(Subscription sub, CancellationToken ct, bool interactive = false, bool restoreExclusions = false)
     {
-        var revision=VM.SettingsRevision;
-        var result=ProfileImporter.ParseForImport(await ReadSubscriptionAsync(sub.Url,ct,sub.AllowInsecureTransport),sub.Name);
-        try { return await VM.RefreshSubscriptionAsync(sub.Id,ct,approvedDocument:result,approvedRevision:revision); }
+        var revision = VM.SettingsRevision;
+        var result = ProfileImporter.ParseForImport(await ReadSubscriptionAsync(sub.Url, ct, sub.AllowInsecureTransport), sub.Name);
+        try
+        {
+            var summary = await VM.RefreshSubscriptionAsync(sub.Id, ct, approvedDocument: result, approvedRevision: revision, restoreExclusions: restoreExclusions);
+            if (interactive && summary.Contains("Все профили скрыты"))
+            {
+                var ask = MessageBox.Show(this,
+                    "Все полученные профили этой подписки были скрыты, так как ранее удалялись вручную.\n\nВосстановить их сейчас?",
+                    "Скрытые профили", MessageBoxButton.YesNo, MessageBoxImage.Question);
+                if (ask == MessageBoxResult.Yes)
+                {
+                    return await VM.RefreshSubscriptionAsync(sub.Id, ct, approvedDocument: result, approvedRevision: revision, restoreExclusions: true);
+                }
+            }
+            return summary;
+        }
         catch (SubscriptionSecurityApprovalRequiredException) when (interactive)
         {
-            var names=string.Join(Environment.NewLine,result.Profiles.Where(ProfileSecurity.CertificateValidationDisabled).Select(p=>p.Name+": проверка TLS-сертификата отключена"));
-            if(MessageBox.Show(this,names+Environment.NewLine+"Применить именно эти небезопасные изменения?", "Изменение безопасности подписки",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes) throw;
-            return await VM.RefreshSubscriptionAsync(sub.Id,ct,approveSecurityChanges:true,approvedDocument:result,approvedRevision:revision);
+            var names = string.Join(Environment.NewLine, result.Profiles.Where(ProfileSecurity.CertificateValidationDisabled).Select(p => p.Name + ": проверка TLS-сертификата отключена"));
+            if (MessageBox.Show(this, names + Environment.NewLine + "Применить именно эти небезопасные изменения?", "Изменение безопасности подписки", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) throw;
+            return await VM.RefreshSubscriptionAsync(sub.Id, ct, approveSecurityChanges: true, approvedDocument: result, approvedRevision: revision, restoreExclusions: restoreExclusions);
         }
     }
     private void AddRule_Click(object sender,RoutedEventArgs e) => EditRule(null);
@@ -266,7 +372,10 @@ public partial class MainWindow : Window
     }
     private async void PreviewConfig_Click(object sender, RoutedEventArgs e) => await VM.RunAsync(_ =>
     {
-        VM.State.Rules = VM.Rules.ToList(); var json = SingBoxConfig.Build(VM.State, PhysicalNetwork.Capture(VM.State.PhysicalInterface), VM.MainProfile, VM.Router.OpenVpn.Link, VM.State.Tun, geodataDirectory: VM.Bin).ToJsonString(JsonSettings.Options);
+        // T7/ruling 2: the preview must not leak port-0 artifacts when prioritization is ON —
+        // pass consistent (allocated) ports; the secret is omitted (the users-less shape is
+        // valid and check-verified; the preview never dials, so allocated numbers are display-only).
+        VM.State.Rules = VM.Rules.ToList(); var json = SingBoxConfig.Build(VM.State, PhysicalNetwork.Capture(VM.State.PhysicalInterface), VM.MainProfile, VM.Router.OpenVpn.Link, VM.State.Tun, geodataDirectory: VM.Bin, priorityEnabled: VM.State.PriorityEnabled, bulkReturnPort: VM.Router.AllocatePort(), clashApiPort: VM.Router.AllocatePort()).ToJsonString(JsonSettings.Options);
         var d = new EditorDialog(this, "Предпросмотр конфигурации", 850); d.Note("Конфигурация содержит параметры профиля. Она не записывается в репозиторий и не отправляется в журнал."); var box = d.Text("sing-box JSON", json, true); box.IsReadOnly = true; box.MinHeight = 350; d.Accept.Content = "Закрыть"; d.ShowDialog(); return Task.CompletedTask;
     });
     private void ExplainRoute_Click(object sender, RoutedEventArgs e)
@@ -617,6 +726,12 @@ public partial class MainWindow : Window
             await VM.SaveAsync(); VM.RefreshPublisherTrust();
         });
     }
+    private async void SaveTor_Click(object sender,RoutedEventArgs e) => await VM.RunAsync(VM.SaveTorAsync);
+    private async void StartTor_Click(object sender,RoutedEventArgs e) => await VM.RunAsync(ct=>VM.StartTorAsync(false,ct));
+    private async void RestartTor_Click(object sender,RoutedEventArgs e) => await VM.RunAsync(ct=>VM.StartTorAsync(true,ct));
+    private async void StopTor_Click(object sender,RoutedEventArgs e) => await VM.RunAsync(VM.StopTorAsync);
+    private async void FetchTorBridges_Click(object sender,RoutedEventArgs e) => await VM.RunAsync(VM.FetchTorBridgesAsync);
+    private async void TestTorVpn_Click(object sender,RoutedEventArgs e) => await VM.RunAsync(VM.CheckBuiltinTorVpnAsync);
     private async void InstallModule_Click(object sender, RoutedEventArgs e)
     {
         string? launch = null;
@@ -630,7 +745,7 @@ public partial class MainWindow : Window
                 {
                     VM.UpdateStatus = "Скачиваю и проверяю NetCat" + (VM.Router.VpnRunning ? " через VPN…" : "…");
                     return await PortableUpdate.PrepareAsync(release, AppContext.BaseDirectory, VM.State.PinnedModules, token,
-                        VM.Router.VpnRunning ? VM.Router.LatencyPort : 0);
+                        VM.Router.VpnRunning ? VM.Router.LatencyPort : 0, VM.ReportUpdateProgress);
                 },
                 async (release, token) =>
                 {
@@ -949,8 +1064,44 @@ public partial class MainWindow : Window
         finally { Interlocked.Exchange(ref journalActionRunning, 0); }
     }
     private static string JournalResult(ShellHandoffResult result) => result switch { ShellHandoffResult.OpenedUnelevatedShell => "ok method=unelevated-shell", ShellHandoffResult.FallbackCopied => "fallback-copied", _ => "failed" };
-    private async void StopAll_Click(object sender, RoutedEventArgs e) => await RunJournalActionAsync("stop-all", _ => VM.StopComponentsAsync());
+    private async void StopAll_Click(object sender, RoutedEventArgs e)
+    {
+        VM.WriteLog("UI_ACTION page=log action=stop-all begin");
+        VM.JournalActionStatus = "Останавливаю все подключения…";
+        try
+        {
+            await VM.StopComponentsAsync();
+            VM.Status = "Все подключения остановлены";
+            VM.JournalActionStatus = VM.Status;
+            VM.WriteLog("UI_ACTION page=log action=stop-all result=ok");
+        }
+        catch (Exception error)
+        {
+            var redacted = ProcessHost.Redact(error.Message);
+            VM.Status = redacted;
+            VM.JournalActionStatus = "Ошибка остановки: " + redacted;
+            VM.WriteLog("UI_ACTION page=log action=stop-all result=failed");
+        }
+    }
     private async void RetryNetwork_Click(object sender, RoutedEventArgs e) => await RunJournalActionAsync("retry-network", VM.RetryNetworkAsync);
+    private async void CleanupResources_Click(object sender,RoutedEventArgs e)
+    {
+        if(!VM.CanCleanupResources)return;
+        try
+        {
+            var plan=await Task.Run(()=>NetCatResourceManager.Current.Snapshot());
+            var active=plan.Where(p=>p.Active).ToArray();bool includeActive=false;
+            if(active.Length>0)
+            {
+                var names=string.Join(", ",active.Select(p=>p.Component).Distinct());
+                var answer=MessageBox.Show(this,"Работают: "+names+".\n\nДа — остановить перечисленные компоненты и очистить их ресурсы. VPN временно отключится; после проверки ресурсов будет предпринята попытка восстановления, результат будет показан в журнале. Telegram, если он был подключён, потребуется включить снова.\nНет — очистить только неиспользуемые ресурсы.\nОтмена — ничего не менять.","Очистка ресурсов NetCat",MessageBoxButton.YesNoCancel,MessageBoxImage.Question,MessageBoxResult.No);
+                if(answer==MessageBoxResult.Cancel)return;includeActive=answer==MessageBoxResult.Yes;
+            }
+            var confirmed=active.ToDictionary(p=>p.Id,p=>p.Generation);
+            await RunJournalActionAsync("cleanup-owned-resources",ct=>VM.CleanupTemporaryResourcesAsync(includeActive,confirmed,ct));
+        }
+        catch(Exception error){VM.JournalActionStatus="Очистка не завершена: "+ProcessHost.Redact(error.Message);VM.WriteLog(VM.JournalActionStatus);}
+    }
     private async void NetworkInfo_Click(object sender, RoutedEventArgs e) => await RunJournalActionAsync("check-physical-dns", _ => { var n = PhysicalNetwork.Capture(VM.State.PhysicalInterface); VM.WriteLog($"Физический адаптер: {n.Name}; DNS: {n.Dns}; суффиксы: {string.Join(", ", n.Suffixes)}. Прямые локальные домены используют этот DNS."); return Task.CompletedTask; });
     private void TimerTick(object? sender, EventArgs e)
     {
@@ -988,6 +1139,11 @@ public partial class MainWindow : Window
     private void UpdatePingDisplay()
     {
         if (App.IsSmoke || exiting) return;
+        if(VM.DesiredState.TorEnabled&&!VM.DesiredState.MainVpnEnabled)
+        {
+            var tor=VM.TorSnapshot;PingValue.Text=tor.NetworkVerified&&tor.NetworkMilliseconds>=0?$"{tor.NetworkMilliseconds} мс":"— мс";
+            PingValue.ToolTip="Последний HTTPS-ответ через встроенный Tor; это отдельная проверка Tor, а не ICMP и не подтверждение системного TUN.";return;
+        }
         if (!VM.Router.VpnRunning || VM.Router.LatencyPort == 0 || VM.InNetworkTransition)
         {
             PingValue.Text = VM.InNetworkTransition ? "… перестройка" : "— мс";
@@ -1037,18 +1193,24 @@ public partial class MainWindow : Window
     }
     public async Task ExitAsync()
     {
-        if (exiting) return;
+        // Reentrant exit during an update drain: consume the proof gate here — the update
+        // chain's finally would otherwise null it before the in-flight drain gets there.
+        if (exiting) { VM.ConsumeShutdownProof(); return; }
         SaveCurrentPresentationState();
         exiting = true; timer.Stop(); lifetime.Cancel(); VM.WorkCancellation.Cancel(); VM.TestsCancellation.Cancel();
-        VM.FlushDesiredState();
         var exitCode = 0;
-        try { for (int i = 0; i < 100 && (VM.Busy||VM.TestsBusy); i++) await Task.Delay(100); await VM.StopForExitAsync(); }
+        try { VM.FlushDesiredState(); for (int i = 0; i < 100 && (VM.Busy||VM.TestsBusy); i++) await Task.Delay(100); await VM.StopForExitAsync(); }
         catch (Exception ex) { exitCode = 1; VM.WriteLog("Завершение: " + ex.Message); if (App.IsSmoke) Console.Error.WriteLine(ex); }
         finally
         {
             try { VM.Dispose(); } catch (Exception ex) { VM.WriteLog("Очистка при завершении: " + ex.Message); }
             try {Close();}finally{Application.Current.Shutdown(exitCode);}
         }
+    }
+    internal void CloseTestWindow()
+    {
+        if(!App.IsSmoke)throw new InvalidOperationException("Только изолированная UI-проверка.");
+        exiting=true;timer.Stop();responsiveness.Dispose();Close();
     }
     public async Task CaptureScreensAsync(string destination)
     {
@@ -1114,7 +1276,7 @@ public partial class MainWindow : Window
         var apps=new ProcessPickerWindow(this) { WindowStartupLocation=WindowStartupLocation.Manual,Left=-20000,Top=-20000 };
         apps.Show(); await apps.Initialization; await Task.Delay(150); Capture(apps,"process-picker.png"); apps.Close();
         var trayActions=0;
-        var trayMenu=TrayIntegration.CreateMenu(()=>trayActions++,()=>trayActions++,new[]{new TrayCommand("VPN",true,true,()=>trayActions++),new TrayCommand("OpenVPN",false,false,()=>trayActions++),new TrayCommand("Zapret",true,true,()=>trayActions++),new TrayCommand("Telegram",false,true,()=>trayActions++)});
+        var trayMenu=TrayIconService.CreateMenu(()=>trayActions++,()=>trayActions++,new[]{new TrayCommand("VPN",true,true,()=>trayActions++),new TrayCommand("OpenVPN",false,false,()=>trayActions++),new TrayCommand("Zapret",true,true,()=>trayActions++),new TrayCommand("Telegram",false,true,()=>trayActions++)});
         trayMenu.ApplyTemplate(); trayMenu.Measure(new Size(double.PositiveInfinity,double.PositiveInfinity)); trayMenu.Arrange(new Rect(trayMenu.DesiredSize)); trayMenu.UpdateLayout();
         var trayImage=new System.Windows.Media.Imaging.RenderTargetBitmap((int)Math.Ceiling(trayMenu.ActualWidth),(int)Math.Ceiling(trayMenu.ActualHeight),96,96,PixelFormats.Pbgra32); trayImage.Render(trayMenu);
         var trayPng=new System.Windows.Media.Imaging.PngBitmapEncoder(); trayPng.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(trayImage));

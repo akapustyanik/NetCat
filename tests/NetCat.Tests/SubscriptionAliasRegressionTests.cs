@@ -230,6 +230,7 @@ public sealed partial class Candidate32UiAuditTests
             container.RaiseEvent(new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, -120)
             { RoutedEvent = System.Windows.Input.Mouse.PreviewMouseWheelEvent });
             await Task.Delay(350); viewer.UpdateLayout();
+            for (int s = 0; s < 30; s++) { double p = viewer.VerticalOffset; await Task.Delay(50); viewer.UpdateLayout(); if (Math.Abs(viewer.VerticalOffset - p) < 0.001) break; }
             Assert.InRange(viewer.VerticalOffset, 1, Math.Min(120, viewer.ScrollableHeight - .1));
             Assert.Equal(0, combo.SelectedIndex);
             if (count == 1000) Assert.Null(combo.ItemContainerGenerator.ContainerFromIndex(999));
@@ -237,7 +238,8 @@ public sealed partial class Candidate32UiAuditTests
             for (var i = 0; i < 24; i++)
                 container.RaiseEvent(new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, -1)
                 { RoutedEvent = System.Windows.Input.Mouse.PreviewMouseWheelEvent });
-            await Task.Delay(150); viewer.UpdateLayout();
+            await Task.Delay(300); viewer.UpdateLayout();
+            for (int s = 0; s < 30; s++) { double p = viewer.VerticalOffset; await Task.Delay(50); viewer.UpdateLayout(); if (Math.Abs(viewer.VerticalOffset - p) < 0.001) break; }
             var expected = (System.Windows.SystemParameters.WheelScrollLines < 0 ? viewer.ViewportHeight * .85 : System.Windows.SystemParameters.WheelScrollLines * 16) / 5d;
             Assert.InRange(viewer.VerticalOffset - beforePrecise, expected - .2, expected + .2);
         }

@@ -90,12 +90,12 @@ public sealed class QualityRegressionTests
     public async Task RuntimeRollbackRestoresEverySnapshotField()
     {
         var root=Path.Combine(Path.GetTempPath(),"NetCat-Snapshot-"+Guid.NewGuid());var p=ProfileImporter.ParseLink("socks://192.0.2.1:1080");
-        var s=new AppSettings{Profiles=[p],MainProfileId=p.Id,Tun=false,SocksPort=OpenVpnService.FreePort()};int starts=0;RouterService? router=null;
+        var s=new AppSettings{Profiles=[p],MainProfileId=p.Id,Tun=false,SocksPort=OpenVpnService.FreePort()};bool injectFault=false;RouterService? router=null;
         using(router=new RouterService(RoutingTests.ModuleRoot,root){StartProcessOverride=(host,exe,args)=>
         {
-            if(++starts==2)
+            if(injectFault)
             {
-                foreach(var name in new[]{"ListenPort","LatencyPort","HealthSourcePort"})typeof(RouterService).GetProperty(name)!.SetValue(router,32123);
+                injectFault=false;foreach(var name in new[]{"ListenPort","LatencyPort","HealthSourcePort"})typeof(RouterService).GetProperty(name)!.SetValue(router,32123);
                 typeof(RouterService).GetProperty("ActiveProfileId")!.SetValue(router,Guid.NewGuid());typeof(RouterService).GetProperty("TunActive")!.SetValue(router,true);
                 typeof(RouterService).GetField("requiresXray",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance)!.SetValue(router,true);
                 throw new IOException("injected partial state corruption");
@@ -103,7 +103,7 @@ public sealed class QualityRegressionTests
             host.Start(exe,args);
         }})
         {
-            await router.SetVpnAsync(s,true);var snapshot=router.CaptureRuntime();await Assert.ThrowsAsync<IOException>(()=>router.ApplyAsync(s));
+            await router.SetVpnAsync(s,true);var snapshot=router.CaptureRuntime();injectFault=true;await Assert.ThrowsAsync<IOException>(()=>router.ApplyAsync(s));
             Assert.Equal(snapshot,router.CaptureRuntime());Assert.True(router.VpnRunning);
         }
         Directory.Delete(root,true);

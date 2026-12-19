@@ -44,17 +44,39 @@ public static partial class UpdateChannel
         catch { UpdateCleanup.TryRemoveStage(stage); throw; }
     }
 
+    // CONC-4a: parent wait with the full catch set, extracted so the timeout budget is
+    // testable. A parent that outlives the budget must not kill the recovery job with a
+    // bare TimeoutException — mirror ProcessHost.StopAsync:181-193 (the timeout is handled:
+    // kill + bounded re-wait) and let the death processing run. Plain Kill, not
+    // entireProcessTree: the recovery helper itself runs inside the parent's tree.
+    internal static async Task WaitUntilParentExitsAsync(UpdateJob job, TimeSpan budget)
+    {
+        Process? parent = null;
+        try
+        {
+            parent = Process.GetProcessById(job.ParentId);
+            if (parent.StartTime.ToUniversalTime().Ticks == job.ParentStart)
+                await parent.WaitForExitAsync().WaitAsync(budget);
+        }
+        // The original exited during the lookup — a normal recovery-channel scenario.
+        // Mirrors ApplyAuthenticatedJobAsync: Access Denied (5) is deliberately not swallowed.
+        catch (ArgumentException) { }
+        catch (InvalidOperationException) { }
+        catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode is 6 or 87 or 1168) { }
+        catch (TimeoutException)
+        {
+            try { parent?.Kill(); } catch { }
+            try { if (parent != null) await parent.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5)); }
+            catch (TimeoutException) { }
+        }
+        finally { parent?.Dispose(); }
+    }
+
     private static async Task ApplyRecoveryAsync(UpdateJob job)
     {
         using var active = new FileStream(Path.Combine(job.Stage, "active.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         // The authenticated sender must exit before any executable replacement.
-        try
-        {
-            using var parent = Process.GetProcessById(job.ParentId);
-            if (parent.StartTime.ToUniversalTime().Ticks == job.ParentStart)
-                await parent.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(90));
-        }
-        catch (ArgumentException) { }
+        await WaitUntilParentExitsAsync(job, TimeSpan.FromSeconds(90));
         using (var updateLock = new FileStream(PortableUpdate.SafePath(job.Root, "metadata/update.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
         {
             var backup = ValidateRecoveryJob(job);

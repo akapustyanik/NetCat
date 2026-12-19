@@ -71,6 +71,7 @@ public static class WindowFrame
         window.SetValue(FrameSizeProperty, size);
         WindowChrome.SetWindowChrome(window, new WindowChrome { CaptionHeight = main ? 38 : 40, ResizeBorderThickness = new Thickness(main ? 3 : 6), GlassFrameThickness = new Thickness(0), CornerRadius = new CornerRadius(0), UseAeroCaptionButtons = false });
         var grid = new Grid { Background = Brushes.Transparent, UseLayoutRounding = true }; if (!main) { grid.RowDefinitions.Add(new() { Height = new GridLength(40) }); grid.RowDefinitions.Add(new()); }
+        grid.SetResourceReference(Panel.BackgroundProperty,"BaseBrush");
         grid.SetResourceReference(FrameworkElement.LayoutTransformProperty, "InterfaceScaleTransform");
         var presenter = new ContentPresenter { Content = content }; if (!main) Grid.SetRow(presenter,1); grid.Children.Add(presenter);
         var bar = new DockPanel { LastChildFill = !main, Height = 38, VerticalAlignment = VerticalAlignment.Top }; if (!main) bar.SetResourceReference(Panel.BackgroundProperty, "PanelBrush");

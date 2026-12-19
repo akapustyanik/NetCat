@@ -1,4 +1,4 @@
-param([string]$Root = (Split-Path $PSScriptRoot -Parent), [switch]$SourceOnly)
+﻿param([string]$Root = (Split-Path $PSScriptRoot -Parent), [switch]$SourceOnly)
 $ErrorActionPreference='Stop'
 $taskRoot=[IO.Path]::GetFullPath($Root)
 $taskCache=Join-Path $taskRoot 'artifacts/downloads/telegram-headless'
@@ -35,7 +35,9 @@ New-Item -ItemType Directory -Force $taskWheels | Out-Null
 # v1.11.0 imports HTTP/2 unconditionally, including when --no-h2 is used.
 # Bundle its headless dependencies with NetCat; the module updater must never
 # install arbitrary packages into an already reviewed interpreter at runtime.
-python -m pip download --index-url https://pypi.org/simple --only-binary=:all: --platform win_amd64 --python-version 313 --dest $taskWheels 'cryptography==46.0.5' certifi
+# UPD-2d: все колёса запинены по reviewed-allowlist (PackageComponentAllowlist.json:
+# certifi-2026.7.22/cffi-2.1.1/pycparser-3.0), --require-hashes сверяет загрузку с индексом.
+python -m pip download --index-url https://pypi.org/simple --only-binary=:all: --platform win_amd64 --python-version 313 --require-hashes --dest $taskWheels 'cryptography==46.0.5' 'certifi==2026.7.22' 'cffi==2.1.1' 'pycparser==3.0'
 if($LASTEXITCODE -ne 0) { throw 'Python wheel download failed' }
 $taskPackages=Join-Path $taskRuntime 'Lib/site-packages'
 New-Item -ItemType Directory -Force $taskPackages | Out-Null

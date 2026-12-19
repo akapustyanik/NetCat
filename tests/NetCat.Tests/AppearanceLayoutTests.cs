@@ -56,6 +56,8 @@ public sealed partial class Candidate32UiAuditTests
             Assert.True(toggle.ActualWidth > 0);
             slider.Value = -12;
             toggle.IsChecked = true;
+            slider.GetBindingExpression(Slider.ValueProperty)?.UpdateSource();
+            toggle.GetBindingExpression(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty)?.UpdateSource();
             await vm.SaveAsync();
             Assert.Equal(-12, store.Load().PanelBrightness);
             Assert.True(store.Load().HighContrastText);

@@ -1,4 +1,5 @@
 using NetCat.Engine;
+using NetCat.Updater;
 using Xunit;
 
 namespace NetCat.Tests;
@@ -53,5 +54,28 @@ public sealed class WinDivertCleanupTests
     {
         var platform = new Platform { Registration = new(Driver, 1), StopResult = false };
         Assert.Equal(WinDivertCleanupResult.Unavailable, WinDivertDriverCleanup.Cleanup(Modules, platform));
+    }
+
+    [Theory]
+    [InlineData("C1E060EE19444A259B2162F8AF0F3FE8C4428A1C6F694DCE20DE194AC8D7D9A2")] // 1.9.7, 1.10.3
+    [InlineData("16ABD6A029E65557C6A309BEA7B13BF81FFF4E193567582E1CDDBF6719F323E0")] // 2.0.0
+    public void ReviewedLibraryIsKnown(string hash)
+    {
+        Assert.Equal(64, hash.Length);
+        Assert.True(WinDivertDriverCleanup.IsKnownLibraryHash(hash));
+    }
+
+    [Fact]
+    public void CandidateWithUnknownLibraryIsRejected()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var bin = root.CreateSubdirectory("bin");
+            File.WriteAllText(Path.Combine(bin.FullName, "WinDivert.dll"), "unknown");
+            Assert.Throws<InvalidDataException>(
+                () => ZapretUpdatePreflight.EnsureSupportedLibrary(root.FullName));
+        }
+        finally { root.Delete(true); }
     }
 }

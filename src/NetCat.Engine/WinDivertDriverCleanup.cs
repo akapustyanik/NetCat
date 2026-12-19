@@ -19,6 +19,16 @@ public interface IWinDivertCleanupPlatform
 // An explicit removal can also call it before deleting a closed installation.
 public static class WinDivertDriverCleanup
 {
+    // Verified WinDivert.dll from official Flowseal archives (SHA-256 of bin\WinDivert.dll).
+    private static readonly string[] KnownLibraryHashes =
+    [
+        "C1E060EE19444A259B2162F8AF0F3FE8C4428A1C6F694DCE20DE194AC8D7D9A2", // zapret 1.9.7, 1.10.3
+        "16ABD6A029E65557C6A309BEA7B13BF81FFF4E193567582E1CDDBF6719F323E0", // zapret 2.0.0
+    ];
+
+    internal static bool IsKnownLibraryHash(string hash) =>
+        KnownLibraryHashes.Contains(hash, StringComparer.OrdinalIgnoreCase);
+
     public static WinDivertCleanupResult TryCleanup(string modules, Action<string>? diagnostic = null)
     {
         try
@@ -61,8 +71,8 @@ public static class WinDivertDriverCleanup
 
     private sealed class NativePlatform : IWinDivertCleanupPlatform
     {
-        // A cleanup operation never loads arbitrary code from a mutable installation.
-        private const string LibraryHash = "C1E060EE19444A259B2162F8AF0F3FE8C4428A1C6F694DCE20DE194AC8D7D9A2";
+        // A cleanup operation never loads arbitrary code from a mutable installation;
+        // the verified hashes live in WinDivertDriverCleanup.KnownLibraryHashes.
         public WinDivertRegistration? ReadRegistration()
         {
             using var key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\WinDivert");
@@ -74,7 +84,7 @@ public static class WinDivertDriverCleanup
             using var directory = OpenDirectory(Path.GetDirectoryName(library)!, 0, 3, 0, 3, 0x02000000, 0);
             if (directory.IsInvalid) throw new Win32Exception();
             using var file = new FileStream(library, FileMode.Open, FileAccess.Read, FileShare.Read);
-            if (Convert.ToHexString(SHA256.HashData(file)) != LibraryHash) throw new InvalidDataException("Unknown WinDivert cleanup library.");
+            if (!IsKnownLibraryHash(Convert.ToHexString(SHA256.HashData(file)))) throw new InvalidDataException("Unknown WinDivert cleanup library.");
             var dll = LoadLibraryEx(library, 0, 0x100 | 0x800);
             if (dll == 0) throw new Win32Exception();
             try

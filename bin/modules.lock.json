@@ -66,5 +66,14 @@
     "asset": "geosite.dat",
     "url": "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/download/202610092207/geosite.dat",
     "verified": "GitHub release asset SHA-256"
+  },
+  {
+    "key": "tor",
+    "repo": "torproject/tor",
+    "version": "0.4.9.15",
+    "asset": "tor-expert-bundle-windows-x86_64-16.0.tar.gz",
+    "url": "https://dist.torproject.org/torbrowser/16.0/tor-expert-bundle-windows-x86_64-16.0.tar.gz",
+    "sha256": "2ee123e9167318a3742778ff704e75f01d4780f05a14522d451fe011011077c4",
+    "verified": "Official Tor OpenPGP VALIDSIG primary fingerprint; SHA-256 file inventory"
   }
 ]

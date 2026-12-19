@@ -62,6 +62,9 @@ public class VerificationHarnessTests
     }
     [Fact] public void GracefulExitRequiresOpenVpnAdapterRemoved(){var s=Graceful();Pass("Graceful",s);s["OpenVpnAdapterRemoved"]=false;Fail("Graceful",s);}
     [Fact] public void ManualDeploymentRequiresMatchingHash(){var s=new JsonObject{["DirectoryExists"]=true,["NetCatExeExists"]=true,["GuestHash"]=VerificationModel.ReleaseHash,["CandidateIdentity"]="Candidate25",["RunningExactPathInstances"]=0d};Pass("Manual",s);s["GuestHash"]="wrong";Fail("Manual",s);}
+    // ERR-7q/ERR-11c: the single-source ReleaseHash (Measurements.ps1) must equal the pinned
+    // Candidate25 EXE hash (CANDIDATE25_1_HARNESS_HANDOFF.md §E; CANDIDATE27/28_HANDOFF.md).
+    [Fact] public void ReleaseHashMatchesCandidate25ArtifactReference(){Assert.Equal("2671DB7C363C9ACBD3FCC9F6E1C992C2F92E8509063133DBFBC9EB8682A8D5B3",VerificationModel.ReleaseHash);}
     [Fact] public void ApplicationAccessControlIsNotStrictNetworkFailClosed(){var s=new JsonObject{["OffHttpStatus"]=403,["OnHttpStatus"]=200,["CorporatePathObserved"]=true};Pass("DomainAccessControl",s);Assert.Equal("NotVerified",Evaluate("DomainAccessControl",s)["Metrics"]!["StrictNetworkFailClosed"]!.GetValue<string>());}
     [Fact] public void AutostartManualLaunchCannotCountAsAutostartPass()
     {

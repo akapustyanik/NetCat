@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using NetCat.Core;
+using NetCat.Engine;
 
 namespace NetCat.Network;
 
@@ -17,6 +18,9 @@ public sealed class CorporateDnsGuard : IDisposable
     private readonly Func<UdpClient, CancellationToken, ValueTask<UdpReceiveResult>> receiveUdp;
     private readonly Func<TcpListener, CancellationToken, ValueTask<TcpClient>> acceptTcp;
     public CorporateDomainGuard DomainGuard { get; }
+    // NET-2a: supervisory output — loop restarts with their reasons. Wired by
+    // RouterService into the shared diagnostic log; null keeps the guard quiet.
+    public Action<string>? Log { get; set; }
 
     private sealed class Endpoint(TcpListener tcp, UdpClient udp, int returnPort)
     {
@@ -26,18 +30,29 @@ public sealed class CorporateDnsGuard : IDisposable
         public int Port => ((IPEndPoint)Tcp.LocalEndpoint).Port;
     }
     private readonly HashSet<int> retiredReturns = [];
+    internal sealed record ReturnPorts(int Direct, int Vpn);
     public void RestoreReturnPorts(int directPort,int vpnPort)
     { lock(gate) { direct.ReturnPort=directPort;vpn.ReturnPort=vpnPort; } }
 
     public void ReallocateReturnPorts(params int[] excluded)
+        => CommitReturnPorts(PlanReturnPorts(OpenVpnService.FreeTcpUdpPort, excluded));
+
+    internal ReturnPorts PlanReturnPorts(Func<int> allocate, params int[] excluded)
+    {
+        lock (gate)
+        {
+            var taken = retiredReturns.Concat(excluded).Concat([DirectPort, VpnPort, direct.ReturnPort, vpn.ReturnPort]).Select(p => (int?)p).ToArray();
+            int nextDirect = PortStartup.Distinct(allocate, taken);
+            int nextVpn = PortStartup.Distinct(allocate, taken.Append(nextDirect).ToArray());
+            return new(nextDirect, nextVpn);
+        }
+    }
+    internal void CommitReturnPorts(ReturnPorts ports)
     {
         lock (gate)
         {
             retiredReturns.Add(direct.ReturnPort); retiredReturns.Add(vpn.ReturnPort);
-            var taken = retiredReturns.Concat(excluded).Append(DirectPort).Append(VpnPort).Select(p => (int?)p).ToArray();
-            int nextDirect = PortStartup.Distinct(OpenVpnService.FreeTcpUdpPort, taken);
-            int nextVpn = PortStartup.Distinct(OpenVpnService.FreeTcpUdpPort, taken.Append(nextDirect).ToArray());
-            direct.ReturnPort = nextDirect; vpn.ReturnPort = nextVpn;
+            direct.ReturnPort = ports.Direct; vpn.ReturnPort = ports.Vpn;
         }
     }
 
@@ -65,14 +80,46 @@ public sealed class CorporateDnsGuard : IDisposable
             direct.Udp.Dispose();
             throw;
         }
-        _ = UdpLoop(direct); _ = UdpLoop(vpn); _ = TcpLoop(direct); _ = TcpLoop(vpn);
+        _ = Supervise("udp-direct", () => UdpLoop(direct)); _ = Supervise("udp-vpn", () => UdpLoop(vpn));
+        _ = Supervise("tcp-direct", () => TcpLoop(direct)); _ = Supervise("tcp-vpn", () => TcpLoop(vpn));
     }
+
+    // NET-2a: the four loops are fire-and-forget for the guard's lifetime. An
+    // unexpected failure used to end a loop silently: its port stayed bound but
+    // deaf and the reason reached no log. The supervisor owns that decision —
+    // every crash is logged with its reason and the loop restarts with a
+    // bounded backoff; cancellation ends the supervision quietly.
+    private async Task Supervise(string loop, Func<Task> body)
+    {
+        var ct = lifetime.Token;
+        var delay = 100;
+        while (!ct.IsCancellationRequested)
+        {
+            var started = Environment.TickCount64;
+            try { await body().ConfigureAwait(false); return; }
+            catch (Exception e)
+            {
+                if (ct.IsCancellationRequested) return;
+                // A failing log slot must not fault the supervision itself.
+                try { Log?.Invoke($"DNS_GUARD_LOOP_RESTART loop={loop} error={e.GetType().Name} reason={Reason(e)}"); }
+                catch (Exception) { }
+                // A loop that served for a while restarts promptly; the growing
+                // delay applies to consecutive crashes only (cap 1 s).
+                delay = Environment.TickCount64 - started < 1000 ? Math.Min(delay * 2, 1000) : 100;
+                try { await Task.Delay(delay, ct).ConfigureAwait(false); }
+                catch (Exception shutdown) when (shutdown is OperationCanceledException or ObjectDisposedException) { return; }
+            }
+        }
+    }
+
+    private static string Reason(Exception e) =>
+        e is SocketException se ? se.SocketErrorCode.ToString() : ProcessHost.Redact(e.Message);
 
     private static Endpoint Bind(Func<int>? allocatePort, IReadOnlyCollection<int> excluded)
     {
         for (int attempt = 0; attempt < 20; attempt++)
         {
-            var (tcp, udp) = PortStartup.BindTcpUdp();
+            var (tcp, udp) = PortAllocator.BindTcpUdpStaged();
             try
             {
                 int port = ((IPEndPoint)tcp.LocalEndpoint).Port;
@@ -81,7 +128,7 @@ public sealed class CorporateDnsGuard : IDisposable
                 int returnPort = PortStartup.Distinct(allocatePort ?? OpenVpnService.FreeTcpUdpPort, excludedArray);
                 return new(tcp, udp, returnPort);
             }
-            catch (SocketException)
+            catch (SocketException e) when (e.SocketErrorCode is SocketError.AddressAlreadyInUse or SocketError.AccessDenied)
             {
                 tcp.Stop();
                 udp.Dispose();
@@ -129,7 +176,7 @@ public sealed class CorporateDnsGuard : IDisposable
     {
         string name;
         try { name = Question(query); } catch (IOException) { return Refused(query); }
-        using var upstream = new UdpClient(AddressFamily.InterNetwork); upstream.Connect(IPAddress.Loopback, endpoint.ReturnPort);
+        using var upstream = SocketStartup.CreateLoopbackUdp(u => u.Connect(IPAddress.Loopback, endpoint.ReturnPort));
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct); deadline.CancelAfter(TimeSpan.FromSeconds(3));
         long started; ValueTask<int> send;
         lock (gate)
@@ -167,7 +214,7 @@ public sealed class CorporateDnsGuard : IDisposable
                     retryDelay = 100;
                 }
                 catch (SocketException e) when (e.SocketErrorCode is
-                    SocketError.NoBufferSpaceAvailable or SocketError.ConnectionReset or
+                    SocketError.NoBufferSpaceAvailable or SocketError.ConnectionAborted or SocketError.ConnectionReset or
                     SocketError.ConnectionRefused or SocketError.NetworkReset or
                     SocketError.NetworkDown or SocketError.Interrupted or SocketError.TryAgain or SocketError.TimedOut)
                 {
@@ -182,7 +229,14 @@ public sealed class CorporateDnsGuard : IDisposable
                 _ = AnswerUdp(endpoint, q);
             }
         }
-        catch (Exception e) when (e is SocketException or OperationCanceledException or ObjectDisposedException) { }
+        catch (Exception e) when (e is SocketException or OperationCanceledException or ObjectDisposedException)
+        {
+            // NET-2a: this family ends the loop on shutdown; anything else
+            // (e.g. HostUnreachable outside the retry filter) is rethrown so the
+            // supervisor logs the reason and restarts the loop instead of leaving
+            // the bound port deaf forever.
+            if (!ct.IsCancellationRequested) throw;
+        }
     }
 
     private async Task AnswerUdp(Endpoint endpoint, UdpReceiveResult q)
@@ -195,7 +249,12 @@ public sealed class CorporateDnsGuard : IDisposable
     private async Task TcpLoop(Endpoint endpoint)
     {
         try { while (!lifetime.IsCancellationRequested) { var client = await TcpListenerRecovery.AcceptAsync(endpoint.Tcp, lifetime.Token, acceptTcp); if (!capacity.Wait(0)) { client.Dispose(); continue; } _ = AnswerTcp(endpoint, client); } }
-        catch (Exception e) when (e is SocketException or OperationCanceledException or ObjectDisposedException) { }
+        catch (Exception e) when (e is SocketException or OperationCanceledException or ObjectDisposedException)
+        {
+            // NET-2a: as in UdpLoop — shutdown ends the loop quietly; anything
+            // else is rethrown so the supervisor logs it and restarts the loop.
+            if (!lifetime.IsCancellationRequested) throw;
+        }
     }
 
     private async Task AnswerTcp(Endpoint endpoint, TcpClient client)

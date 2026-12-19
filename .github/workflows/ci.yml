@@ -33,6 +33,7 @@ jobs:
           & ./scripts/Fetch-OfficialModules.ps1
           & ./scripts/Fetch-TelegramHeadless.ps1
           & ./scripts/Fetch-Geodata.ps1
+          & ./scripts/Fetch-OfficialTor.ps1
 
       - name: Stage previous reviewed package for upgrade regression tests
         shell: pwsh
@@ -62,4 +63,6 @@ jobs:
             Copy-Item -LiteralPath (Join-Path $stage "modules/$key") -Destination $moduleRoot -Recurse
           }
       - name: Run tests
-        run: dotnet test NetCat.sln -c Release --no-restore -warnaserror
+        # Private VPN credentials and the locally signed unpublished Tor package
+        # are acceptance prerequisites, never repository or CI secrets.
+        run: dotnet test NetCat.sln -c Release --no-restore -warnaserror --filter "Category!=ExternalTorAcceptance&Category!=LocalSignedTorAcceptance"

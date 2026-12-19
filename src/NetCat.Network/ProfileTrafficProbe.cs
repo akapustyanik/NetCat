@@ -122,14 +122,31 @@ public static class ProfileTrafficProbe
         timeout.CancelAfter(TimeSpan.FromSeconds(6));
         try
         {
-            using var control = new TcpClient(AddressFamily.InterNetwork);
-            using var udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
-            await control.ConnectAsync(IPAddress.Loopback, socksPort, timeout.Token);
-            using var stream = control.GetStream();
-            await stream.WriteAsync(new byte[] { 5, 1, 0 }, timeout.Token);
-            var auth = new byte[2]; await stream.ReadExactlyAsync(auth, timeout.Token);
-            if(auth[0] != 5 || auth[1] != 0) throw new IOException("SOCKS UDP authentication rejected");
-            var local = (IPEndPoint)udp.Client.LocalEndPoint!;
+            TcpClient? control = null;
+            for (int attempt = 0; attempt < 5; attempt++)
+            {
+                control = new TcpClient(AddressFamily.InterNetwork);
+                try
+                {
+                    await control.ConnectAsync(IPAddress.Loopback, socksPort, timeout.Token);
+                    break;
+                }
+                catch (SocketException ex) when (ex.SocketErrorCode == SocketError.AccessDenied && attempt < 4)
+                {
+                    control.Dispose();
+                    control = null;
+                    await Task.Delay(20, timeout.Token);
+                }
+            }
+            if (control == null) throw new SocketException((int)SocketError.AccessDenied);
+            using (control)
+            {
+                using var udp = SocketStartup.CreateLoopbackUdp(_ => {});
+                using var stream = control.GetStream();
+                await stream.WriteAsync(new byte[] { 5, 1, 0 }, timeout.Token);
+                var auth = new byte[2]; await stream.ReadExactlyAsync(auth, timeout.Token);
+                if(auth[0] != 5 || auth[1] != 0) throw new IOException("SOCKS UDP authentication rejected");
+                var local = (IPEndPoint)udp.Client.LocalEndPoint!;
             var request = new byte[] { 5, 3, 0, 1, 127, 0, 0, 1, (byte)(local.Port >> 8), (byte)local.Port };
             await stream.WriteAsync(request, timeout.Token);
             var head = new byte[4]; await stream.ReadExactlyAsync(head, timeout.Token);
@@ -158,7 +175,8 @@ public static class ProfileTrafficProbe
                 if(id == null) continue;
                 if(transactions.Contains(id)) replies.Add(id);
             }
-            return (sent, replies.Count, "");
+                return (sent, replies.Count, "");
+            }
         }
         catch(Exception ex) when(!ct.IsCancellationRequested) { return (sent, replies.Count, Describe(ex)); }
     }

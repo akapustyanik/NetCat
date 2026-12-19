@@ -5,6 +5,7 @@ public static class SettingsValidation
 {
     public static void Validate(AppSettings s)
     {
+        _=TorOptions.BridgeLines(s.Tor??throw new FormatException("Отсутствуют настройки Tor."));
         ThemeColor.Parse(s.BaseColor); ThemeColor.Parse(s.AccentColor);
         if (!double.IsFinite(s.InterfaceScale) || s.InterfaceScale is < .7 or > 1.3)
             throw new FormatException("Размер интерфейса должен быть от 70 до 130%.");
@@ -32,6 +33,7 @@ public static class SettingsValidation
         foreach(var profile in s.Profiles)
         {
             if(string.IsNullOrWhiteSpace(profile.Name)) throw new FormatException("Введите название профиля.");
+            FrontProxySettings.Validate(profile, s.SocksPort);
             if(profile.IsOpenVpn) continue; // Native OpenVPN validation belongs to the network layer.
             if(string.IsNullOrWhiteSpace(profile.Host) || Uri.CheckHostName(profile.Host)==UriHostNameType.Unknown) throw new FormatException("Некорректный адрес сервера.");
             if(profile.Port is <1 or >65535) throw new FormatException("Порт профиля должен быть от 1 до 65535.");

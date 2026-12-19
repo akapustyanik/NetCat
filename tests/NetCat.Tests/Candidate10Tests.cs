@@ -884,21 +884,31 @@ public sealed class Candidate10Tests : IDisposable
         {
             staThread = new Thread(() =>
             {
-                if (Application.Current == null)
+                // T10 gap fix: the outer try/catch turns a construction failure into a fast
+                // TCS exception instead of a dead thread leaving Run() blocked on GetResult()
+                // forever; Repair() restores WPF's preload state (see WpfAppStateRepair) and
+                // ensures a half-constructed app cannot become Application.Current for later
+                // tests' warm-path Invoke.
+                try
                 {
-                    _ = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-                    try
+                    if (Application.Current == null)
                     {
-                        var theme = new ResourceDictionary
+                        WpfAppStateRepair.Repair();
+                        _ = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+                        try
                         {
-                            Source = new Uri("pack://application:,,,/NetCat;component/Theme.xaml", UriKind.Absolute)
-                        };
-                        Application.Current?.Resources.MergedDictionaries.Add(theme);
+                            var theme = new ResourceDictionary
+                            {
+                                Source = new Uri("pack://application:,,,/NetCat;component/Theme.xaml", UriKind.Absolute)
+                            };
+                            Application.Current?.Resources.MergedDictionaries.Add(theme);
+                        }
+                        catch { }
                     }
-                    catch { }
+                    dispatcherTcs.SetResult(System.Windows.Threading.Dispatcher.CurrentDispatcher);
+                    System.Windows.Threading.Dispatcher.Run();
                 }
-                dispatcherTcs.SetResult(System.Windows.Threading.Dispatcher.CurrentDispatcher);
-                System.Windows.Threading.Dispatcher.Run();
+                catch (Exception error) { WpfAppStateRepair.Repair(); dispatcherTcs.TrySetException(error); }
             });
             staThread.SetApartmentState(ApartmentState.STA);
             staThread.IsBackground = true;

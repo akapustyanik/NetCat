@@ -10,7 +10,9 @@ namespace NetCat.Verification;
 // Test-only model, shared by the VM collector and offline evidence validator.
 public static class VerificationModel
 {
-    public const string ReleaseHash = "2671DB7C363C9ACBD3FCC9F6E1C992C2F92E8509063133DBFBC9EB8682A8D5B3";
+    // ERR-7q/ERR-11c: single source of truth = $script:ReleaseHash in scripts\verification\Measurements.ps1
+    // (the guest collectors sync that file); the model reads it instead of keeping a second divergent copy.
+    public static readonly string ReleaseHash = ReadReleaseHash();
     const double WarmupFraction=.4, MemoryRangeMb=50, MemorySlopeMbPerMinute=5, HealthyRatio=.95;
     const int SteadySamples=10, HandleRange=50, ThreadGrowthLimit=5;
     const double ThreadSlopeLimit=1;
@@ -28,6 +30,24 @@ public static class VerificationModel
     {
         var site=n["SiteA"] ?? throw new InvalidDataException("Missing Site-A measurement");
         return Read<bool>(site,"DnsSucceeded") && Read<bool>(site,"TcpSucceeded") && Read<bool>(site,"TlsCertificateValid") && Read<int>(site,"HttpStatus")==200;
+    }
+    // Walk up from the assembly: repo tree (scripts\verification\) or guest layout
+    // (work\runner\ under C:\NetCat-CXX-acceptance\ with a sibling verification\).
+    static string ReadReleaseHash()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null)
+        {
+            foreach (var relative in new[] { Path.Combine("scripts", "verification", "Measurements.ps1"), Path.Combine("verification", "Measurements.ps1") })
+            {
+                var candidate = Path.Combine(dir.FullName, relative);
+                if (!File.Exists(candidate)) continue;
+                var match = Regex.Match(File.ReadAllText(candidate), @"\$script:ReleaseHash\s*=\s*'([0-9A-Fa-f]{64})'");
+                return match.Success ? match.Groups[1].Value : throw new InvalidDataException("Measurements.ps1 не определяет $script:ReleaseHash: " + candidate);
+            }
+            dir = dir.Parent;
+        }
+        throw new InvalidDataException("Measurements.ps1 (источник ReleaseHash) не найден от " + AppContext.BaseDirectory);
     }
     public static bool AuthoritativeTun(string text)
     {

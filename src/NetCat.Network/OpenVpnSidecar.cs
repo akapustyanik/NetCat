@@ -41,10 +41,14 @@ public sealed class OpenVpnSidecar : IDisposable
     public Action<string>? Log { get; set; }
     public Action<AppSettings, OpenVpnLink?, OpenVpnOwnership>? OwnershipPrepared { get; set; }
 
-    public OpenVpnSidecar(string executable, string folder, OpenVpnDestinationLeases? destinationLeases = null)
+    public OpenVpnSidecar(string executable, string folder, OpenVpnDestinationLeases? destinationLeases = null, Func<int>? allocateBackendPort = null)
     {
         this.executable = executable; this.folder = folder;
         routeAuthority = destinationLeases;
+        process.LogObserverErrors("OpenVPN sidecar", line => Log?.Invoke(line));
+        if (allocateBackendPort != null) AllocateBackendPort = allocateBackendPort;
+        try
+        {
         OpenVpnRouteJournal.CheckPath(folder);
         PrivateFiles.ProtectDirectory(folder);
         lease = new();
@@ -56,10 +60,17 @@ public sealed class OpenVpnSidecar : IDisposable
             { TransportKey = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
               OwnedRouteKey = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
               ExplicitRouteKey = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)) };
-        var port = PortStartup.Distinct(OpenVpnService.FreeTcpUdpPort, Gateway.SocksPort, Gateway.DnsPort);
+        var port = PortStartup.Distinct(AllocateBackendPort, Gateway.SocksPort, Gateway.DnsPort);
         backend = Gateway with { SocksPort = port };
         process.Exited += (pid, _) => { if (pid == Volatile.Read(ref publishedPid)) Invalidate(); };
         process.Line += line => Log?.Invoke("OpenVPN sidecar: " + line);
+        }
+        catch
+        {
+            try { destination?.Dispose(); }
+            finally { lease?.Dispose(); process.Dispose(); }
+            throw;
+        }
     }
 
     public void RememberRoutes(AppSettings settings, OpenVpnLink? link = null, Func<bool>? stillCurrent = null)

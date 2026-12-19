@@ -41,8 +41,19 @@ public sealed class Candidate32UdpOwnershipTests
         => Assert.Equal(32,LocalListener.UdpOwner(new(IPAddress.Loopback,Port),Table(false),Table(true,("::ffff:127.0.0.1",32))));
     [Fact] public void WindowsUdpEndpointOwnerMatchesRealSocket()
     {
-        using var udp=new UdpClient(new IPEndPoint(IPAddress.Loopback,0));
-        Assert.Equal(Environment.ProcessId,LocalListener.UdpOwner((IPEndPoint)udp.Client.LocalEndPoint!));
+        UdpClient? udp = null;
+        for (int i = 0; i < 30; i++)
+        {
+            try
+            {
+                int p = TestSockets.SafePort();
+                udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, p));
+                break;
+            }
+            catch (SocketException) when (i < 29) { }
+        }
+        using var u = udp ?? new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        Assert.Equal(Environment.ProcessId,LocalListener.UdpOwner((IPEndPoint)u.Client.LocalEndPoint!));
     }
     [Fact] public void UdpOwnershipRetriesWhenTableGrows()
     {

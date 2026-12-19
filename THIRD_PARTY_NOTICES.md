@@ -65,3 +65,12 @@ NetCat integrates and interacts with several third-party open-source components 
 - **Package:** `BouncyCastle.Cryptography` 2.6.2
 - **License:** MIT License ([LICENSE.md](https://github.com/bcgit/bc-csharp/blob/master/LICENSE.md))
 - **Usage:** Managed cryptographic library (`BouncyCastle.Cryptography.dll`). Used for Ed25519 detached signature verification of portable update manifests. No private signing keys are bundled.
+
+---
+
+### 10. Tor Expert Bundle (Windows x64)
+- **Upstream:** https://download.torproject.org/tor/
+- **Bundle:** 16.0; Tor 0.4.9.15, lyrebird, conjure-client, GeoIP/GeoIPv6 and transport bridge resources.
+- **Verification:** official Tor Browser Developers detached OpenPGP signature; primary fingerprint EF6E286DDA85EA2A4BA7DE684E2C6E8793298290. Runtime uses an embedded SHA-256 inventory or a NetCat Ed25519 approved component package.
+- **Licenses:** Tor's BSD license and bundled component licenses are retained under `modules/tor/docs/`. See the license files shipped in the official Expert Bundle for component-specific terms.
+- **Usage:** owned loopback SOCKS/Control client transport; no external Tor application is required.

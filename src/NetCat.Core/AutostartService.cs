@@ -211,7 +211,7 @@ public sealed class WindowsStartupTasks(Action<string>? log = null, string? task
             {
                 LogFailure("register", e, task, stages);
                 Stage("AUTOSTART stage=register-fallback-schtasks");
-                TrySchtasksCreate(TaskName, task.Executable, task.Arguments, task.Highest, Stage);
+                TrySchtasksCreate(TaskName, task.Executable, task.Arguments, task.Highest, task.UserSid, Stage);
             }
 
             Stage("AUTOSTART stage=verify");
@@ -247,46 +247,67 @@ public sealed class WindowsStartupTasks(Action<string>? log = null, string? task
         log?.Invoke($"AUTOSTART Exception: stage={stage}, HRESULT=0x{e.HResult:X8}, TaskName={TaskName}, Exe={task.Executable}, DirExists={dirExists}, Sid={task.UserSid}");
     }
 
-    private static void TrySchtasksCreate(string taskName, string executable, string arguments, bool highest, Action<string>? log)
+    // SEC-1d: only the /XML route can express ExecutionTimeLimit and StartWhenAvailable
+    // (/DU is rejected for ONLOGON; the /TR route loses both) — parity with the COM path.
+    internal static string BuildSchtasksTaskXml(string userSid, string executable, string arguments, bool highest)
     {
-        var fullExe = Path.GetFullPath(executable);
-        var innerTr = string.IsNullOrWhiteSpace(arguments)
-            ? $"\\\"{fullExe}\\\""
-            : $"\\\"{fullExe}\\\" {arguments}";
+        string Esc(string value) => value.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;");
+        var dir = Path.GetDirectoryName(executable);
+        var workingDirectory = string.IsNullOrEmpty(dir) ? "" : $"<WorkingDirectory>{Esc(dir)}</WorkingDirectory>";
+        var taskArguments = string.IsNullOrEmpty(arguments) ? "" : $"<Arguments>{Esc(arguments)}</Arguments>";
+        return "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\n" +
+            "<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\n" +
+            "  <RegistrationInfo><Description>NetCat: interactive logon, no stored password</Description></RegistrationInfo>\n" +
+            $"  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{Esc(userSid)}</UserId></LogonTrigger></Triggers>\n" +
+            $"  <Principals><Principal id=\"Author\"><UserId>{Esc(userSid)}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>{(highest ? "HighestAvailable" : "LeastPrivilege")}</RunLevel></Principal></Principals>\n" +
+            "  <Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><AllowHardTerminate>true</AllowHardTerminate><StartWhenAvailable>true</StartWhenAvailable><RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable><IdleSettings><StopOnIdleEnd>true</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings><AllowStartOnDemand>true</AllowStartOnDemand><Enabled>true</Enabled><Hidden>false</Hidden><RunOnlyIfIdle>false</RunOnlyIfIdle><WakeToRun>false</WakeToRun><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Priority>7</Priority></Settings>\n" +
+            $"  <Actions Context=\"Author\"><Exec><Command>{Esc(executable)}</Command>{taskArguments}{workingDirectory}</Exec></Actions>\n" +
+            "</Task>";
+    }
 
-        var psi = new ProcessStartInfo
+    internal static IList<string> BuildSchtasksCreateArgs(string taskName, string xmlPath) =>
+        ["/Create", "/F", "/TN", taskName, "/XML", xmlPath];
+
+    private static void TrySchtasksCreate(string taskName, string executable, string arguments, bool highest, string userSid, Action<string>? log)
+    {
+        var xmlPath = Path.Combine(Path.GetTempPath(), "NetCat-AutoStart-" + Guid.NewGuid().ToString("N") + ".xml");
+        File.WriteAllText(xmlPath, BuildSchtasksTaskXml(userSid, Path.GetFullPath(executable), arguments, highest), System.Text.Encoding.Unicode);
+        try
         {
-            FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "schtasks.exe"),
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardError = true,
-            RedirectStandardOutput = true
-        };
-        psi.ArgumentList.Add("/Create");
-        psi.ArgumentList.Add("/F");
-        psi.ArgumentList.Add("/TN");
-        psi.ArgumentList.Add(taskName);
-        psi.ArgumentList.Add("/TR");
-        psi.ArgumentList.Add(innerTr);
-        psi.ArgumentList.Add("/SC");
-        psi.ArgumentList.Add("ONLOGON");
-        if (highest)
-        {
-            psi.ArgumentList.Add("/RL");
-            psi.ArgumentList.Add("HIGHEST");
+            var command = BuildSchtasksCreateArgs(taskName, xmlPath);
+            var psi = new ProcessStartInfo
+            {
+                FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "schtasks.exe"),
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardError = true,
+                RedirectStandardOutput = true
+            };
+            foreach (var argument in command) psi.ArgumentList.Add(argument);
+
+            log?.Invoke($"AUTOSTART schtasks command: schtasks.exe {string.Join(' ', command)}");
+            using var executableLease = WindowsExecutableTrust.Acquire(psi.FileName);
+            using var proc = Process.Start(psi);
+            if (proc == null) throw new IOException("Не удалось запустить schtasks.exe");
+            // SEC-7c: both pipes are drained concurrently — sequential ReadToEnd can deadlock on a full buffer.
+            var stdout = proc.StandardOutput.ReadToEndAsync();
+            var stderr = proc.StandardError.ReadToEndAsync();
+            if (!proc.WaitForExit(60_000))
+            {
+                try { proc.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+                throw new IOException("schtasks.exe не завершился за 60 секунд");
+            }
+            var outText = stdout.GetAwaiter().GetResult();
+            var errText = stderr.GetAwaiter().GetResult();
+            if (proc.ExitCode != 0)
+            {
+                log?.Invoke($"AUTOSTART schtasks failed: code={proc.ExitCode}, err={errText.Trim()}, out={outText.Trim()}");
+                throw new IOException($"schtasks.exe завершился с кодом {proc.ExitCode}: {errText.Trim()} {outText.Trim()}");
+            }
         }
-
-        log?.Invoke($"AUTOSTART schtasks command: schtasks.exe /Create /F /TN \"{taskName}\" /TR \"{innerTr}\" /SC ONLOGON {(highest ? "/RL HIGHEST" : "")}");
-        using var executableLease = WindowsExecutableTrust.Acquire(psi.FileName);
-        using var proc = Process.Start(psi);
-        if (proc == null) throw new IOException("Не удалось запустить schtasks.exe");
-        var stderr = proc.StandardError.ReadToEnd();
-        var stdout = proc.StandardOutput.ReadToEnd();
-        proc.WaitForExit();
-        if (proc.ExitCode != 0)
+        finally
         {
-            log?.Invoke($"AUTOSTART schtasks failed: code={proc.ExitCode}, err={stderr.Trim()}, out={stdout.Trim()}");
-            throw new IOException($"schtasks.exe завершился с кодом {proc.ExitCode}: {stderr.Trim()} {stdout.Trim()}");
+            try { File.Delete(xmlPath); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
     }
 

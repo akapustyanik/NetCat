@@ -55,7 +55,9 @@ public partial class App : Application
             catch(Exception ex) when(ex is System.ComponentModel.Win32Exception or UnauthorizedAccessException) {MessageBox.Show("Не удалось получить владение сетью: "+ex.Message,"NetCat");Shutdown(1);return;}
             if(!networkOwner.Acquired)
             {
-                if(!await NetworkOwner.ShowExistingAsync()) MessageBox.Show("NetCat уже управляет сетью в другой Windows-сессии или от имени другого пользователя.","NetCat");
+                // SEC-4a: the pipe appears late in the first instance's startup —
+                // retry ~10 s before the "another session/user" message.
+                if(!await ShowExistingWithRetryAsync()) MessageBox.Show("NetCat уже управляет сетью в другой Windows-сессии или от имени другого пользователя.","NetCat");
                 Shutdown();return;
             }
         }
@@ -85,8 +87,16 @@ public partial class App : Application
             if(!IsSmoke)
             {
                 using var recoveryUpdater=new NetCat.Updater.ModuleUpdater(Path.Combine(AppContext.BaseDirectory,"modules"));
-                recoveryUpdater.RecoverInterruptedInstalls();
+                foreach(var recoveryFailure in recoveryUpdater.RecoverInterruptedInstalls())
+                    startupMessages.Add("Журнал установки: восстановление не удалось — " + recoveryFailure);
             }
+            // UPD-3b: the update helper records its outcome in
+            // metadata/last-update.txt ("Обновлено: …" or "Обновление отменено: …",
+            // PortableUpdate.TryWriteUpdateStatusAsync) but nothing ever read it —
+            // the result died with the helper process. Consume the file after the
+            // journal recovery zone and surface it once MainViewModel exists.
+            string? lastUpdateResult = null;
+            if (!IsSmoke) lastUpdateResult = ReadLastUpdateStatus(AppContext.BaseDirectory);
             var store = new SettingsStore(e.Args.Contains("--smoke") ? Path.Combine(Path.GetTempPath(), "NetCat-Smoke-" + Environment.ProcessId) : null);
             var settings = store.Load(); Theme.Apply(settings);
             ApplicationUpdateResume? updateResume = null;
@@ -123,6 +133,16 @@ public partial class App : Application
             }
             var vm = new MainViewModel(store, settings);
             appVm = vm;
+            // UPD-3b: deliver the previous update's outcome through the existing
+            // mechanisms — UpdateStatus is the "Центр обновлений" card caption and
+            // WriteLog persists it in the diagnostic log.
+            if (lastUpdateResult != null) { vm.UpdateStatus = lastUpdateResult; vm.WriteLog(lastUpdateResult); }
+            if (!IsSmoke && e.Args.Contains("--trace-routing"))
+            {
+                try { vm.Router.EnableRoutingTrace(); vm.WriteLog("ROUTING_TRACE durationSeconds=60 maxBytes=262144 path=" + vm.Router.RoutingTracePath); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                { vm.WriteLog("ROUTING_TRACE unavailable errorClass=" + error.GetType().Name); }
+            }
             vm.ApplicationUpdatePrepared += job => Dispatcher.BeginInvoke(new Action(async () =>
             {
                 // Queue after the maintenance callback finishes so shutdown can
@@ -193,8 +213,9 @@ public partial class App : Application
                     getCommands: () => new TrayCommand[] {
                         new("VPN", vm.Router.VpnRequested, vm.Idle, () => vm.UserRequestedVpnChange(!vm.Router.VpnRequested)),
                         new("OpenVPN", vm.DesiredState.OpenVpnEnabled, vm.Idle && (vm.OpenVpnProfile != null || vm.DesiredState.OpenVpnEnabled), () => vm.UserRequestedOpenVpnChange(!vm.DesiredState.OpenVpnEnabled)),
+                        new("Tor",vm.DesiredState.TorEnabled,true,()=>vm.UserRequestedTorChange(!vm.DesiredState.TorEnabled)),
                         new("Zapret", vm.Zapret.Running, vm.Idle, () => vm.UserRequestedZapretChange(!vm.Zapret.Running)),
-                        new("Telegram · WS proxy", vm.TelegramRunning, vm.Idle, () => _ = vm.SetTelegramEnabledAsync(!vm.TelegramRunning, CancellationToken.None))
+                        new("Telegram · WS proxy", vm.TelegramRunning, vm.Idle, () => _ = ToggleTelegramFromTrayAsync(vm))
                     },
                     diagnostic: vm.WriteLog,
                     availabilityChanged: available =>
@@ -259,6 +280,53 @@ public partial class App : Application
     }
     private static Task RunOnDispatcherAsync(System.Windows.Threading.Dispatcher dispatcher, Func<Task> operation) =>
         dispatcher.InvokeAsync(operation).Task.Unwrap();
+
+    // The tray toggle bypassed the Busy gate and discarded its task, so a failed
+    // start dissolved into an unobserved exception. RunAsync routes errors into
+    // Status+log like the window buttons and makes the start cancellable.
+    internal static Task ToggleTelegramFromTrayAsync(MainViewModel vm) =>
+        vm.RunAsync(ct => vm.SetTelegramEnabledAsync(!vm.TelegramRunning, ct));
+
+    // SEC-4a: the first instance opens the SHOW pipe only at the end of OnStartup —
+    // after update recovery, MainViewModel construction and tray creation — so a
+    // second instance racing that window lost the single 2 s ShowExistingAsync
+    // attempt and claimed "another session/user" even within the same session
+    // (hidden autostart never surfaced the window). Every attempt keeps its own
+    // 2 s deadline (NetworkOwner.cs); the pause between attempts is the pipe
+    // server's first backoff step (100 ms) — total budget ~10 s before the message.
+    internal const int ShowRetryBudgetSeconds = 10;
+    internal static async Task<bool> ShowExistingWithRetryAsync(string? pipeName = null)
+    {
+        using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(ShowRetryBudgetSeconds));
+        while (!budget.IsCancellationRequested)
+        {
+            if (await NetworkOwner.ShowExistingAsync(pipeName)) return true;
+            try { await Task.Delay(100, budget.Token); }
+            catch (OperationCanceledException) { break; }
+        }
+        return false;
+    }
+
+    // UPD-3b: read-and-delete consumer for metadata/last-update.txt — the
+    // update helper's outcome note (PortableUpdate.TryWriteUpdateStatusAsync).
+    // The note is diagnostic, never part of the update transaction, so a
+    // missing, empty or locked file means silence: startup must not fail on it
+    // and an unreadable file stays for the next startup to consume.
+    internal static string? ReadLastUpdateStatus(string root)
+    {
+        var path = Path.Combine(root, "metadata", "last-update.txt");
+        try
+        {
+            if (!File.Exists(path)) return null;
+            var text = File.ReadAllText(path).Trim();
+            File.Delete(path);
+            return text.Length > 0 ? text : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
 
     protected override void OnSessionEnding(SessionEndingCancelEventArgs e)
     {

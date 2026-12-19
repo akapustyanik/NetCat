@@ -39,6 +39,17 @@
  </Style>
  <Style x:Key="GradientSlider" TargetType="Slider"><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Slider"><Grid><Border Background="{TemplateBinding Background}" Height="16" CornerRadius="8"/><Track x:Name="PART_Track"><Track.DecreaseRepeatButton><RepeatButton Command="Slider.DecreaseLarge" Style="{StaticResource ScrollPage}"/></Track.DecreaseRepeatButton><Track.Thumb><Thumb Width="18" Height="25"><Thumb.Template><ControlTemplate TargetType="Thumb"><Border Background="Transparent" BorderBrush="White" BorderThickness="3" CornerRadius="8"/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb><Track.IncreaseRepeatButton><RepeatButton Command="Slider.IncreaseLarge" Style="{StaticResource ScrollPage}"/></Track.IncreaseRepeatButton></Track></Grid></ControlTemplate></Setter.Value></Setter></Style>
 
+ <Style x:Key="UpdateProgressBar" TargetType="ProgressBar">
+  <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ProgressBar">
+   <Grid x:Name="PART_Track" ClipToBounds="True" Background="{TemplateBinding Background}">
+    <Border x:Name="PART_Indicator" HorizontalAlignment="Left" Background="{TemplateBinding Foreground}" CornerRadius="1.5"/>
+   </Grid>
+   <ControlTemplate.Triggers><Trigger Property="IsIndeterminate" Value="True">
+    <Trigger.EnterActions><BeginStoryboard x:Name="Pulse"><Storyboard><DoubleAnimation Storyboard.TargetName="PART_Indicator" Storyboard.TargetProperty="Opacity" From="0.25" To="1" Duration="0:0:0.7" AutoReverse="True" RepeatBehavior="Forever"/></Storyboard></BeginStoryboard></Trigger.EnterActions>
+    <Trigger.ExitActions><RemoveStoryboard BeginStoryboardName="Pulse"/></Trigger.ExitActions>
+   </Trigger></ControlTemplate.Triggers>
+  </ControlTemplate></Setter.Value></Setter>
+ </Style>
  <Style x:Key="CardListItem" TargetType="ListBoxItem">
   <Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Margin" Value="0,0,4,8"/><Setter Property="Padding" Value="16,13"/>
   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
@@ -48,6 +59,22 @@
     <DataTrigger Binding="{Binding Tag,RelativeSource={RelativeSource Self}}" Value="True"><Setter TargetName="card" Property="Background" Value="#2837B66A"/><Setter TargetName="card" Property="BorderBrush" Value="#369566"/></DataTrigger>
     <Trigger Property="IsSelected" Value="True"><Setter TargetName="card" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/><Setter TargetName="card" Property="Background" Value="{DynamicResource AccentSoftBrush}"/></Trigger>
     <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="card" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/></Trigger>
+   </ControlTemplate.Triggers>
+  </ControlTemplate></Setter.Value></Setter>
+ </Style>
+ <Style x:Key="ModuleCardListItem" TargetType="ListBoxItem" BasedOn="{StaticResource CardListItem}">
+  <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
+   <Border x:Name="card" CornerRadius="11" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1">
+    <Grid>
+     <local:ModuleProgressFill x:Name="fill" IsHitTestVisible="False" Percent="{Binding UpdatePercent,Mode=OneWay}" Indeterminate="{Binding UpdateIndeterminate}" Fill="{DynamicResource UpdateFillBrush}" ToolTip="{Binding UpdateDetails}">
+      <local:ModuleProgressFill.Style><Style TargetType="local:ModuleProgressFill"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding ShowProgress}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></local:ModuleProgressFill.Style>
+     </local:ModuleProgressFill>
+     <ContentPresenter Margin="{TemplateBinding Padding}"/>
+    </Grid>
+   </Border>
+   <ControlTemplate.Triggers>
+    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="card" Property="BorderBrush" Value="{DynamicResource MutedBrush}"/></Trigger>
+    <Trigger Property="IsSelected" Value="True"><Setter TargetName="card" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/><Setter TargetName="card" Property="Background" Value="{DynamicResource AccentSoftBrush}"/></Trigger>
    </ControlTemplate.Triggers>
   </ControlTemplate></Setter.Value></Setter>
  </Style>
