@@ -16,7 +16,7 @@ public sealed class Candidate21DiagnosticTests
     }
     [Fact] public async Task ConcurrentDiagnosticsOwnSeparateSourceSockets()
     {
-        using var listener=new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback,0);listener.Start();
+        using var listener = TestSockets.CreateSafeListener();
         using var ct=new CancellationTokenSource(TimeSpan.FromSeconds(5));
         var destination=(System.Net.IPEndPoint)listener.LocalEndpoint;
         using var first=await SystemTunnelHealth.ConnectProbeAsync(System.Net.IPAddress.Loopback,destination,ct.Token);

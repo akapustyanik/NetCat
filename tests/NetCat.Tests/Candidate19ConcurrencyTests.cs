@@ -24,8 +24,11 @@ public sealed class Candidate19ConcurrencyTests : IDisposable
     [Fact] public async Task ConcurrentTunHealthAndReconcileCannotLoseTunUpdate()
     {
         using var f=new Candidate12Tests.Fixture(new SettingsStore(root));await f.Reconcile();
+        // Repeated observations are now logged only on change/heartbeat. Keep
+        // this publication race deterministic without depending on log spam.
+        f.Clock.Advance(TimeSpan.FromSeconds(61));
         using var entered=new ManualResetEventSlim();using var release=new ManualResetEventSlim();int armed=1;
-        f.Coordinator.Log=s=>{if(s.StartsWith("TUN_OBSERVE processAlive=")&&Interlocked.Exchange(ref armed,0)==1){entered.Set();if(!release.Wait(TimeSpan.FromSeconds(5)))throw new TimeoutException();}};
+        f.Coordinator.Log=s=>{if(s.StartsWith("TUN_OBSERVE ")&&s.Contains("processAlive=")&&Interlocked.Exchange(ref armed,0)==1){entered.Set();if(!release.Wait(TimeSpan.FromSeconds(5)))throw new TimeoutException();}};
         var pass=Task.Run(()=>f.Reconcile());Assert.True(entered.Wait(TimeSpan.FromSeconds(5)));
         try
         {f.Tunnel.Status=TunStructuralStatus.TransientDegraded;await f.Coordinator.ObserveTunnelAsync("deterministic-race");}

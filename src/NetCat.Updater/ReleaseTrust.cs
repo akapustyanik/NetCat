@@ -11,6 +11,9 @@ namespace NetCat.Updater;
 public sealed record ReleasePackage(string Name, string Sha256);
 public static class ReleaseTrust
 {
+    private const string VersionPattern = @"\A\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?\z";
+    internal static bool IsReleaseVersion(string? version) => version is not null &&
+        Regex.IsMatch(version, VersionPattern) && ModuleUpdater.ParseVersion(version) is not null;
     public static string CurrentVersion => typeof(ReleaseTrust).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+')[0];
     public static string Channel => CurrentVersion.Contains('-') ? "beta" : "stable";
     public static void ValidateBuildVersion(string packageVersion, string? executableVersion)
@@ -33,8 +36,11 @@ public static class ReleaseTrust
         verifier.BlockUpdate(bytes, 0, bytes.Length);
         if (!verifier.VerifySignature(signature)) throw new InvalidDataException("Подпись Ed25519 обновления не прошла проверку.");
         var manifest = JsonSerializer.Deserialize<PackageManifest>(bytes, new JsonSerializerOptions(JsonSettings.Options) { PropertyNameCaseInsensitive = true }) ?? throw new InvalidDataException("Нет манифеста.");
-        if (manifest.Schema != 1 || manifest.Package == null || manifest.ExtraFiles == null || manifest.Components == null ||
-            !Regex.IsMatch(manifest.Version, @"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$") ||
+        if (manifest.Schema < 1 || manifest.Package == null || manifest.ExtraFiles == null || manifest.Components == null ||
+            !IsReleaseVersion(manifest.Version) ||
+            manifest.MinimumUpdaterVersion is { } minimum && !IsReleaseVersion(minimum) ||
+            manifest.Schema != 1 && manifest.Updater is null && (manifest.MinimumUpdaterVersion is null ||
+                !ModuleUpdater.IsNewer(manifest.MinimumUpdaterVersion, currentVersion)) ||
             manifest.Version != expectedVersion.TrimStart('v') || manifest.Channel is not ("beta" or "stable") ||
             manifest.Channel != (manifest.Version.Contains('-') ? "beta" : "stable") ||
             channel == "stable" && manifest.Channel != "stable" || channel is not ("stable" or "beta") ||
@@ -42,7 +48,17 @@ public static class ReleaseTrust
             manifest.Package.Name != expectedAsset || expectedAsset != $"NetCat-v{manifest.Version}-win-x64.zip" ||
             !Regex.IsMatch(manifest.Package.Sha256, "^[a-fA-F0-9]{64}$"))
             throw new InvalidDataException("Версия, канал или имя подписанного пакета недопустимы (повтор/понижение запрещены).");
+        if (manifest.Updater is { } worker) SeparateUpdater.ValidateAsset(worker, manifest.MinimumUpdaterVersion);
         return manifest;
+    }
+
+    internal static bool SupportsUpdaterVersion(string? minimum) => minimum is null ||
+        !ModuleUpdater.IsNewer(minimum, CurrentVersion);
+
+    internal static void RequireCompatibleUpdater(PackageManifest manifest, string? workerVersion = null)
+    {
+        if (manifest.MinimumUpdaterVersion is { } minimum && ModuleUpdater.IsNewer(minimum, workerVersion ?? CurrentVersion))
+            throw new InvalidDataException($"Для автообновления требуется NetCat {manifest.MinimumUpdaterVersion} или новее. Установите выпуск вручную.");
     }
     public static async Task<byte[]> DownloadAsync(HttpClient client, string url, int limit, CancellationToken ct)
     {
@@ -63,7 +79,8 @@ public static class ReleaseTrust
     public static async Task VerifyPayloadAsync(PackageManifest signed, string payload, CancellationToken ct)
     {
         var internalManifest = await PortableUpdate.VerifyAsync(payload, ct);
-        if (internalManifest.Version != signed.Version || JsonSerializer.Serialize(internalManifest.Components) != JsonSerializer.Serialize(signed.Components))
+        if (internalManifest.Version != signed.Version || internalManifest.MinimumUpdaterVersion != signed.MinimumUpdaterVersion ||
+            JsonSerializer.Serialize(internalManifest.Components) != JsonSerializer.Serialize(signed.Components))
             throw new InvalidDataException("Внутренний манифест не соответствует подписанному.");
         var files = signed.Components.SelectMany(c => c.Files).Concat(signed.ExtraFiles ?? []).ToArray();
         var expected = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -77,12 +94,23 @@ public static class ReleaseTrust
         var actual = Directory.EnumerateFiles(payload, "*", SearchOption.AllDirectories).Select(p => Path.GetRelativePath(payload, p).Replace('\\', '/'));
         if (!expected.SetEquals(actual)) throw new InvalidDataException("В пакете присутствуют неожиданные файлы.");
     }
-    public static async Task<PackageManifest> VerifyStageAsync(UpdateJob job, CancellationToken ct)
+    internal static async Task<PackageManifest> ReadSignedStageAsync(UpdateJob job, CancellationToken ct, string? sourceVersion = null)
     {
-        var bytes = await File.ReadAllBytesAsync(Path.Combine(job.Stage, "release-manifest.json"), ct);
-        var signature = await File.ReadAllBytesAsync(Path.Combine(job.Stage, "release-manifest.sig"), ct);
-        var manifest = Verify(bytes, signature, PublicKey, CurrentVersion, Channel, job.Asset, job.Version);
+        sourceVersion ??= CurrentVersion;
+        var bytes = await File.ReadAllBytesAsync(PortableUpdate.SafePath(job.Stage, "release-manifest.json"), ct);
+        var signature = await File.ReadAllBytesAsync(PortableUpdate.SafePath(job.Stage, "release-manifest.sig"), ct);
+        var manifest = Verify(bytes, signature, PublicKey, sourceVersion, sourceVersion.Contains('-') ? "beta" : "stable", job.Asset, job.Version);
         if (!manifest.Package!.Sha256.Equals(job.ArchiveHash, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Задание не соответствует подписанному архиву.");
+        if (!string.Equals(manifest.Updater?.Sha256, job.UpdaterSha256, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Задание не соответствует подписанному обновлятору.");
+        return manifest;
+    }
+
+    public static async Task<PackageManifest> VerifyStageAsync(UpdateJob job, CancellationToken ct, string? sourceVersion = null, string? workerVersion = null)
+    {
+        var manifest = await ReadSignedStageAsync(job, ct, sourceVersion);
+        RequireCompatibleUpdater(manifest, workerVersion);
+        PortableUpdate.ValidateLayout(manifest);
         return manifest;
     }
     public static void RememberVersion(string root, PackageManifest manifest)

@@ -26,17 +26,33 @@ public sealed partial class ModuleUpdater
         return
             release.Repository == source.Repo &&
 
-            release.Url.StartsWith(
-                $"https://github.com/{source.Repo}/releases/download/",
-                StringComparison.Ordinal) &&
-
-            System.Text.RegularExpressions.Regex.IsMatch(
-                release.Asset,
-                source.Pattern) &&
+            ParseVersion(release.Version) != null &&
+            release.Url == $"https://github.com/{source.Repo}/releases/download/{release.Version}/{release.Asset}" &&
+            MatchesReleaseAsset(release.Key, release.Version, release.Asset) &&
 
             System.Text.RegularExpressions.Regex.IsMatch(
                 release.Sha256 ?? "",
                 "^[a-fA-F0-9]{64}$");
+    }
+
+    private static bool MatchesReleaseAsset(string key, string tag, string asset) =>
+        key == "sing-box"
+            ? asset.Equals($"sing-box-{tag.TrimStart('v', 'V')}-windows-amd64.zip", StringComparison.Ordinal)
+            : Regex.IsMatch(asset, Sources[key].Pattern);
+
+    private static JsonNode SelectReleaseAsset(string key, string tag, JsonNode release)
+    {
+        var assets = release["assets"] as JsonArray;
+        var matches = assets?.Where(asset => asset?["name"]?.GetValue<string>() is { } name &&
+            MatchesReleaseAsset(key, tag, name)).ToArray() ?? [];
+        return matches.Length switch
+        {
+            1 => matches[0]!,
+            0 when key == "sing-box" => throw new InvalidDataException(
+                $"Для sing-box {tag} не опубликован стандартный ZIP Windows x64."),
+            0 => throw new InvalidDataException($"Для версии {tag} нет совместимого архива."),
+            _ => throw new InvalidDataException($"В выпуске {tag} несколько одинаковых совместимых архивов.")
+        };
     }
 
     public static bool RequiresForceUnreviewed(
@@ -135,6 +151,7 @@ public sealed partial class ModuleUpdater
 
                 if(tag.Length==0 ||
                    ParseVersion(tag)==null ||
+                   (key == "sing-box" && !HasSelectableSingBoxAsset(node, tag)) ||
                    !seen.Add(tag))
                     continue;
 
@@ -149,6 +166,16 @@ public sealed partial class ModuleUpdater
         }
 
         return result;
+    }
+
+    private static bool HasSelectableSingBoxAsset(JsonNode release, string tag)
+    {
+        try
+        {
+            var asset = SelectReleaseAsset("sing-box", tag, release);
+            return Regex.IsMatch(asset["digest"]?.GetValue<string>() ?? "", "^sha256:[a-fA-F0-9]{64}$");
+        }
+        catch (InvalidDataException) { return false; }
     }
 
     private async Task<JsonNode> ExactReleaseNodeAsync(
@@ -293,22 +320,7 @@ public sealed partial class ModuleUpdater
             return release;
         }
 
-        var matches=
-            root["assets"]!
-                .AsArray()
-                .Where(
-                    asset =>
-                        asset != null &&
-                        Regex.IsMatch(
-                            asset["name"]!.ToString(),
-                            source.Pattern))
-                .ToArray();
-
-        if(matches.Length!=1)
-            throw new InvalidDataException(
-                "Для выбранной версии не найден однозначный ZIP asset.");
-
-        var asset=matches[0]!;
+        var asset = SelectReleaseAsset(key, tag, root);
 
         var digest=
             asset["digest"]?.ToString()

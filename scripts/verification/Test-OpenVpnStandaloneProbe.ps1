@@ -1,4 +1,4 @@
-param([string]$TargetsPath = (Join-Path $env:LOCALAPPDATA 'NetCat-Test/acceptance-targets.json'))
+﻿param([string]$TargetsPath = (Join-Path $env:LOCALAPPDATA 'NetCat-Test/acceptance-targets.json'))
 . (Join-Path $PSScriptRoot 'Get-PrivateAcceptanceTargets.ps1')
 $targets = Get-PrivateAcceptanceTargets -Path $TargetsPath
 $targets | Add-Member -NotePropertyName DnsQuery -NotePropertyValue (New-PrivateDnsQuery -Domain $targets.SiteADomain)
@@ -11,7 +11,8 @@ try {
         Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
 
         # Stop any existing NetCat
-        Get-Process NetCat, sing-box, openvpn, xray, zapret -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        # UPD-4r: winws/tor/lyrebird/TgWsProxy_windows переживали прежний список имён.
+        Get-Process NetCat, sing-box, openvpn, xray, zapret, winws, tor, lyrebird, TgWsProxy_windows -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
         Start-Sleep -Seconds 2
 
         $work = 'C:\NetCat-C26-acceptance\work'

@@ -176,8 +176,8 @@ public sealed class Candidate20LifecycleTests
     }
     [Fact] public void DnsGuardPortCollisionCannotRedirectTraffic()
     {
-        using var tcp = new TcpListener(IPAddress.Loopback, 0) { ExclusiveAddressUse = true };
-        tcp.Start();
+        var tcp = TestSockets.CreateSafeListener(); using var tcpScope = tcp;
+
         int busyPort = ((IPEndPoint)tcp.LocalEndpoint).Port;
         using var guard = new CorporateDnsGuard(excludedPorts: [busyPort]);
         Assert.NotEqual(busyPort, guard.DirectPort);

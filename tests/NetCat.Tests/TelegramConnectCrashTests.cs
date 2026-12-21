@@ -92,7 +92,7 @@ public sealed partial class Candidate32UiAuditTests
                 typeof(MainWindow).GetMethod("TelegramLink_Click",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(window,[buttons[1],new RoutedEventArgs()]);
                 Assert.Equal(2,launcher.Calls);
             }
-            finally { window.Close(); }
+            finally { window.CloseTestWindow(); }
         });
     }
 }

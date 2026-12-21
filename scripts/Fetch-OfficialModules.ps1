@@ -23,18 +23,27 @@ function Get-GitHubModule([string]$Key, [string]$Repo, [string]$Tag, [string]$Pa
     $dest = Join-Path $moduleRoot $Key
     New-Item -ItemType Directory -Force $dest | Out-Null
     if ($asset.name.EndsWith('.zip')) {
-        $expanded = Join-Path $cache "$Key-expanded"
+        $expanded = Join-Path $cache "$Key-$Tag-expanded"
         Expand-Archive -LiteralPath $archive -DestinationPath $expanded -Force
         $found = @(Get-ChildItem $expanded -Filter $Binary -Recurse)
         if ($found.Count -ne 1) { throw "Missing or ambiguous executable: $Key" }
         $contentRoot = if ($Key -eq 'zapret') { Split-Path (Split-Path $found[0].FullName -Parent) -Parent } else { Split-Path $found[0].FullName -Parent }
-        Copy-Item -Path (Join-Path $contentRoot '*') -Destination $dest -Recurse -Force
+        if ($Key -eq 'xray') {
+            # Keep the canonical package layout when upstream renames the notice
+            # or adds an optional launcher.
+            foreach ($file in 'geoip.dat','geosite.dat','LICENSE','README.md','wintun.dll','xray.exe','xray_no_window.ps1','xray_no_window.vbs') {
+                Copy-Item -LiteralPath (Join-Path $contentRoot $file) -Destination $dest -Force
+            }
+            Copy-Item -LiteralPath (Join-Path $contentRoot 'LICENSE-Wintun') -Destination (Join-Path $dest 'LICENSE-wintun.txt') -Force
+        } else {
+            Copy-Item -Path (Join-Path $contentRoot '*') -Destination $dest -Recurse -Force
+        }
     } else { Copy-Item -LiteralPath $archive -Destination (Join-Path $dest $Binary) -Force }
     $script:records += @{ key=$Key; repo=$Repo; version=$Tag; asset=$asset.name; url=$asset.browser_download_url; sha256=$expected; verified='GitHub release asset SHA-256' }
     Write-Host "$Key $Tag verified"
 }
-Get-GitHubModule 'sing-box' 'SagerNet/sing-box' 'v1.14.3' '^sing-box-1\.14\.3-windows-amd64\.zip$' 'sing-box.exe'
-Get-GitHubModule 'xray' 'XTLS/Xray-core' 'v26.3.27' '^Xray-windows-64\.zip$' 'xray.exe'
+Get-GitHubModule 'sing-box' 'SagerNet/sing-box' 'v1.14.10' '^sing-box-1\.14\.10-windows-amd64\.zip$' 'sing-box.exe'
+Get-GitHubModule 'xray' 'XTLS/Xray-core' 'v26.11.9' '^Xray-windows-64\.zip$' 'xray.exe'
 Get-GitHubModule 'zapret' 'Flowseal/zapret-discord-youtube' '1.10.3' '\.zip$' 'winws.exe'
 Get-GitHubModule 'tg-ws-proxy' 'Flowseal/tg-ws-proxy' 'v1.11.1' '^TgWsProxy_windows\.exe$' 'TgWsProxy_windows.exe'
 $wintunZip = Join-Path $cache 'wintun-0.14.1.zip'

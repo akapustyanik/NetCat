@@ -157,13 +157,16 @@ public sealed class Candidate24Tests
         Assert.Equal(t2.AddSeconds(15), controller.NextAttemptAt);
 
         // Attempt 3 -> fails -> budget exhausted, transitions to WaitingForRelevantChange
+        // with a slow recheck deadline (NET-4a): the wait is no longer indefinite —
+        // a server that returns on its own becomes observable.
         var t3 = t2.AddSeconds(15);
         Assert.True(controller.CanAttempt(key, t3, ReconcileReason.ExternalConditionResolved));
         controller.RecordAttemptStarted(key, t3);
         controller.RecordFailure(key, OpenVpnFailureClass.TransientNetwork, "Connection reset", t3);
         Assert.Equal(OpenVpnRetryState.WaitingForRelevantChange, controller.State);
-        Assert.Null(controller.NextAttemptAt);
-        Assert.False(controller.CanAttempt(key, t3.AddMinutes(10), ReconcileReason.OpenVpnStateChanged));
+        Assert.Equal(t3.Add(OpenVpnRetryController.DefaultExhaustedRecheckDelay), controller.NextAttemptAt);
+        Assert.False(controller.CanAttempt(key, t3.AddMinutes(4), ReconcileReason.OpenVpnStateChanged));
+        Assert.True(controller.CanAttempt(key, t3.Add(OpenVpnRetryController.DefaultExhaustedRecheckDelay), ReconcileReason.OpenVpnStateChanged));
     }
 
     [Fact]

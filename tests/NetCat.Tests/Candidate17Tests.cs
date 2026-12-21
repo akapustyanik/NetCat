@@ -137,7 +137,7 @@ public sealed class Candidate17Tests : IDisposable
     {
         // Real bundled processes and TCP session, loopback only. No OS TUN is
         // created here, so this cannot disturb an existing user's NetCat-TUN.
-        var executable = Path.Combine(RoutingTests.ModuleRoot, "sing-box", "sing-box.exe");
+        var executable = Path.Combine(RoutingTests.FindRoot(), "bin", "sing-box", "sing-box.exe");
         await using var routes = new Candidate26RouteFixture();
         using var gateway = new OpenVpnSidecar(executable, Path.Combine(root, "gateway"),routes.Leases);
         var settings = new AppSettings(); gateway.RememberRoutes(settings);
@@ -145,10 +145,10 @@ public sealed class Candidate17Tests : IDisposable
         var config = SingBoxConfig.Build(settings, Physical, null, null, false, port: mainPort, openVpnGateway: gateway.Gateway);
         var configPath = Path.Combine(root, "main.json"); await File.WriteAllTextAsync(configPath, config.ToJsonString());
         using var main = new ProcessHost(); main.Start(executable, ["run", "-c", configPath]);
-        using var ct = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        using var ct = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         await RouterService.WaitPortAsync(mainPort, main, ct.Token);
         int pid = main.Id;
-        using var echo = new TcpListener(IPAddress.Any, 0); echo.Start(); int echoPort = ((IPEndPoint)echo.LocalEndpoint).Port;
+        using var echo = TestSockets.CreateSafeListener(IPAddress.Any); int echoPort = ((IPEndPoint)echo.LocalEndpoint).Port;
         var accept = echo.AcceptTcpClientAsync(ct.Token);
         using var client = await SocksConnect(mainPort, "127.0.0.1", echoPort, ct.Token);
         using var server = await accept;
@@ -189,10 +189,10 @@ public sealed class Candidate17Tests : IDisposable
 
     private static async Task<TcpClient> SocksConnect(int port, string ip, int targetPort, CancellationToken ct)
     {
-        var tcp = new TcpClient();
+        var tcp = await TestSockets.ConnectSafeAsync(IPAddress.Loopback, port, ct);
         try
         {
-            await tcp.ConnectAsync(IPAddress.Loopback, port, ct); var stream = tcp.GetStream();
+            var stream = tcp.GetStream();
             await stream.WriteAsync(new byte[] { 5, 1, 0 }, ct); var greeting = new byte[2]; await stream.ReadExactlyAsync(greeting, ct);
             var request = new byte[] { 5, 1, 0, 1 }.Concat(IPAddress.Parse(ip).GetAddressBytes()).Concat(new byte[] { (byte)(targetPort >> 8), (byte)targetPort }).ToArray();
             await stream.WriteAsync(request, ct); var reply = new byte[10]; await stream.ReadExactlyAsync(reply, ct);
@@ -205,14 +205,14 @@ public sealed class Candidate17Tests : IDisposable
     [Fact]
     public async Task ProductionRouterAndXrayPidsStayStableDuringGatewayUpdates()
     {
-        var bin = RoutingTests.ModuleRoot;
+        var bin = Path.Combine(RoutingTests.FindRoot(), "bin");
         var nic = NetworkInterface.GetAllNetworkInterfaces().First(n => n.NetworkInterfaceType == NetworkInterfaceType.Loopback);
         var physical = new NetworkSnapshot(nic.Name, nic.GetIPProperties().GetIPv4Properties()!.Index, "127.0.0.1", "127.0.0.1", []);
         var profile = new Profile { Name = "isolated test", Protocol = "vless", Core = "Xray", Host = "127.0.0.1", Port = 9,
             OutboundJson = "{\"type\":\"vless\",\"server\":\"127.0.0.1\",\"server_port\":9,\"uuid\":\"11111111-1111-1111-1111-111111111111\"}" };
         var settings = new AppSettings { Profiles = [profile], MainProfileId = profile.Id, Tun = false, SocksPort = OpenVpnService.FreePort() };
         using var router = new RouterService(bin, Path.Combine(root, "runtime"));
-        using var ct = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        using var ct = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         await router.SetVpnAsync(settings, true, ct.Token, physical: physical);
         ProcessHost Host(string field) => (ProcessHost)typeof(RouterService).GetField(field, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(router)!;
         var core = Host("core"); var xray = Host("xray");
@@ -229,13 +229,13 @@ public sealed class Candidate17Tests : IDisposable
     [Fact]
     public async Task NativeCorporateDnsForwarderUsesOnlyDedicatedResolver()
     {
-        var exe = Path.Combine(RoutingTests.ModuleRoot, "sing-box", "sing-box.exe");
-        using var upstream = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        var exe = Path.Combine(RoutingTests.FindRoot(), "bin", "sing-box", "sing-box.exe");
+        using var upstream = TestSockets.CreateSafeUdpClient();
         int upstreamPort = ((IPEndPoint)upstream.Client.LocalEndPoint!).Port;
         using var gateway = new OpenVpnSidecar(exe, Path.Combine(root, "dns-gateway")) { DnsUpstreamPort = upstreamPort };
         var nic = NetworkInterface.GetAllNetworkInterfaces().First(n => n.NetworkInterfaceType == NetworkInterfaceType.Loopback);
         var link = new OpenVpnLink(nic.Name, nic.GetIPProperties().GetIPv4Properties()!.Index, "127.0.0.1", "127.0.0.1", "127.0.0.1", []);
-        using var ct = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var ct = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         // Candidate18 owns public endpoints permanently: exercise the real lease,
         // encrypted transport and production sidecar rather than binding over it.
         await gateway.ApplyAsync(new(), link, ct.Token);
@@ -251,10 +251,22 @@ public sealed class Candidate17Tests : IDisposable
         var mainFile = Path.Combine(root, "dns-main.json"); await File.WriteAllTextAsync(mainFile, mainConfig.ToJsonString());
         using var main = new ProcessHost(); main.Start(exe, ["run", "-c", mainFile]);
         await RouterService.WaitPortAsync(mainPort, main, ct.Token); int mainPid = main.Id;
-        using var query = new UdpClient(); query.Connect(IPAddress.Loopback, dnsPort);
+        using var query = TestSockets.CreateSafeUdpClient(); query.Connect(IPAddress.Loopback, dnsPort);
         var payload = new byte[] { 0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 4, 99, 111, 114, 112, 4, 116, 101, 115, 116, 0, 0, 1, 0, 1 };
-        await query.SendAsync(payload, ct.Token);
-        var received = await upstream.ReceiveAsync(ct.Token); Assert.Equal(payload[12..], received.Buffer[12..]);
+        UdpReceiveResult received = default;
+        for (int i = 0; i < 15; i++)
+        {
+            await query.SendAsync(payload, ct.Token);
+            using var wait = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+            try
+            {
+                received = await upstream.ReceiveAsync(wait.Token);
+                break;
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested && i < 14) { }
+        }
+        Assert.NotNull(received.Buffer);
+        Assert.Equal(payload[12..], received.Buffer[12..]);
         var reply = (byte[])received.Buffer.Clone(); reply[2] = 0x81; reply[3] = 0x83;
         await upstream.SendAsync(reply, received.RemoteEndPoint, ct.Token);
         var response = (await query.ReceiveAsync(ct.Token)).Buffer;

@@ -31,6 +31,7 @@ public sealed class TcpListenerRecoveryTests
         Assert.Equal(initialCommands, routes.Commands);
     }
 
+    private static UdpClient CreateSafeUdp() => TestSockets.CreateSafeUdpClient();
     private static byte[] Query(string label) =>
         new byte[] { 0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, (byte)label.Length }
         .Concat(System.Text.Encoding.ASCII.GetBytes(label))
@@ -48,13 +49,13 @@ public sealed class TcpListenerRecoveryTests
                 : listener.AcceptTcpClientAsync(ct);
         var domains = new CorporateDomainGuard(); domains.Prepare("corp.test");
         using var guard = new CorporateDnsGuard(domains, acceptTcp: Accept);
-        using var upstream = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        using var upstream = CreateSafeUdp();
         var upstreamPort = ((IPEndPoint)upstream.Client.LocalEndPoint!).Port;
         guard.RestoreReturnPorts(upstreamPort, upstreamPort);
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(4));
         async Task<byte[]> Exchange(int ingress, byte[] query)
         {
-            using var client = new TcpClient(); await client.ConnectAsync(IPAddress.Loopback, ingress, deadline.Token);
+            using var client = await TestSockets.ConnectSafeAsync(IPAddress.Loopback, ingress, deadline.Token);
             var stream = client.GetStream();
             await stream.WriteAsync(new byte[] { (byte)(query.Length >> 8), (byte)query.Length }.Concat(query).ToArray(), deadline.Token);
             if (query.SequenceEqual(Query("ordinary")))

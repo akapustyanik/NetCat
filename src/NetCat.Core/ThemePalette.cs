@@ -41,7 +41,9 @@ public sealed record ThemePalette(ThemeColor Base, ThemeColor Panel, ThemeColor 
     ThemeColor Text, ThemeColor Muted, ThemeColor Line, ThemeColor Accent,
     ThemeColor AccentForeground, ThemeColor AccentSoft, ThemeColor AccentText, ThemeColor Danger)
 {
-    public static ThemePalette Create(AppSettings settings)
+    public static ThemePalette Create(AppSettings settings) => Create(settings, settings.PanelBrightness);
+
+    public static ThemePalette Create(AppSettings settings, double panelBrightness)
     {
         var surface = ThemeColor.Parse(settings.BaseColor);
         var accent = ThemeColor.Parse(settings.AccentColor);
@@ -50,7 +52,7 @@ public sealed record ThemePalette(ThemeColor Base, ThemeColor Panel, ThemeColor 
         // Polarity only affects text, never switches the surface to a different theme.
         var text = surface.Contrast(black) >= surface.Contrast(white) ? black : white;
         var required = Math.Min(settings.HighContrastText ? 7 : 4.5, surface.Contrast(text));
-        var amount = Math.Clamp(settings.PanelBrightness, -20, 20) / 100;
+        var amount = Math.Clamp(panelBrightness, -20, 20) / 100;
         var panel = LimitSurface(surface.Mix(amount >= 0 ? white : black, Math.Abs(amount)));
         var raised = LimitSurface(panel.Mix(text, .035));
         var soft = LimitSurface(panel.Mix(accent, .12));

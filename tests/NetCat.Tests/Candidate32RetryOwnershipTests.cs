@@ -57,7 +57,10 @@ public sealed class Candidate32RetryOwnershipTests
         f.Clock.Advance(TimeSpan.FromSeconds(15));
         Assert.Equal(TimeSpan.FromSeconds(60), await Pass(f));
         f.Clock.Advance(TimeSpan.FromSeconds(60));
-        Assert.Equal(TimeSpan.Zero, await Pass(f));
+        // NET-4a: exhaustion leaves a slow recheck deadline instead of Zero —
+        // the loop wakes at the deadline and observes a server that returned
+        // on its own (not an immediate wake: the loop sleeps until then).
+        Assert.Equal(OpenVpnRetryController.DefaultExhaustedRecheckDelay, await Pass(f));
         Assert.Equal(OpenVpnRetryState.WaitingForRelevantChange, f.Coordinator.OpenVpnRetryController.State);
         Assert.Equal(4, f.OpenVpn.Starts);
         Assert.False(f.Coordinator.CurrentConvergenceState.DesiredSatisfied);

@@ -238,7 +238,7 @@ public sealed class Candidate32VersionSelectionTests
             "zapret");
 
         using var updater=
-            new ModuleUpdater(Bin);
+            new ModuleUpdater(Bin, null, () => WinDivertCleanupResult.NotInstalled, _ => true);
 
         await updater.InstallPreparedAsync(
             selected,
@@ -282,7 +282,7 @@ public sealed class Candidate32VersionSelectionTests
             selectedVersion:false);
 
         using var updater=
-            new ModuleUpdater(Bin);
+            new ModuleUpdater(Bin, null, () => WinDivertCleanupResult.NotInstalled);
 
         await Assert.ThrowsAsync<InvalidOperationException>(
             () =>
@@ -317,7 +317,7 @@ public sealed class Candidate32VersionSelectionTests
             selectedVersion:true);
 
         using var updater=
-            new ModuleUpdater(Bin);
+            new ModuleUpdater(Bin, null, () => WinDivertCleanupResult.NotInstalled, _ => true);
 
         await updater.InstallPreparedAsync(
             selected,
@@ -408,7 +408,7 @@ public sealed class Candidate32VersionSelectionTests
             "tampered");
 
         using var updater=
-            new ModuleUpdater(Bin);
+            new ModuleUpdater(Bin, null, () => WinDivertCleanupResult.NotInstalled);
 
         Assert.Throws<InvalidDataException>(
             () =>
@@ -433,7 +433,7 @@ public sealed class Candidate32VersionSelectionTests
                 "openvpn.previous"));
 
         using var updater=
-            new ModuleUpdater(Bin);
+            new ModuleUpdater(Bin, null, () => WinDivertCleanupResult.NotInstalled);
 
         Assert.False(
             updater.CanRollback("openvpn"));

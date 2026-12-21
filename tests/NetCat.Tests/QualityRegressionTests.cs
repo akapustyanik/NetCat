@@ -90,12 +90,12 @@ public sealed class QualityRegressionTests
     public async Task RuntimeRollbackRestoresEverySnapshotField()
     {
         var root=Path.Combine(Path.GetTempPath(),"NetCat-Snapshot-"+Guid.NewGuid());var p=ProfileImporter.ParseLink("socks://192.0.2.1:1080");
-        var s=new AppSettings{Profiles=[p],MainProfileId=p.Id,Tun=false,SocksPort=OpenVpnService.FreePort()};int starts=0;RouterService? router=null;
+        var s=new AppSettings{Profiles=[p],MainProfileId=p.Id,Tun=false,SocksPort=OpenVpnService.FreePort()};bool injectFault=false;RouterService? router=null;
         using(router=new RouterService(RoutingTests.ModuleRoot,root){StartProcessOverride=(host,exe,args)=>
         {
-            if(++starts==2)
+            if(injectFault)
             {
-                foreach(var name in new[]{"ListenPort","LatencyPort","HealthSourcePort"})typeof(RouterService).GetProperty(name)!.SetValue(router,32123);
+                injectFault=false;foreach(var name in new[]{"ListenPort","LatencyPort","HealthSourcePort"})typeof(RouterService).GetProperty(name)!.SetValue(router,32123);
                 typeof(RouterService).GetProperty("ActiveProfileId")!.SetValue(router,Guid.NewGuid());typeof(RouterService).GetProperty("TunActive")!.SetValue(router,true);
                 typeof(RouterService).GetField("requiresXray",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance)!.SetValue(router,true);
                 throw new IOException("injected partial state corruption");
@@ -103,7 +103,7 @@ public sealed class QualityRegressionTests
             host.Start(exe,args);
         }})
         {
-            await router.SetVpnAsync(s,true);var snapshot=router.CaptureRuntime();await Assert.ThrowsAsync<IOException>(()=>router.ApplyAsync(s));
+            await router.SetVpnAsync(s,true);var snapshot=router.CaptureRuntime();injectFault=true;await Assert.ThrowsAsync<IOException>(()=>router.ApplyAsync(s));
             Assert.Equal(snapshot,router.CaptureRuntime());Assert.True(router.VpnRunning);
         }
         Directory.Delete(root,true);
@@ -115,12 +115,29 @@ public sealed class QualityRegressionTests
         {Seen.Add(request.RequestUri!.ToString());return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent(request.RequestUri.AbsolutePath.EndsWith("gateway")?(BadGateway?"{\"url\":\"wss://evil.example/\"}":"{\"url\":\"wss://gateway.discord.gg\"}"):"ok")});}
     }
     [Fact]
+    public void CachedZapretResultsDropOnlyObsoletePlaceholders()
+    {
+        var settings = new AppSettings();
+        settings.ZapretResults.Add(new("strategy.bat", settings.Scenario, DateTimeOffset.UtcNow, "HTTPS",
+            "Gateway discovery: нет ответа\r\nVoice UDP: автоматически не проверяется", false, 0, 0,
+            "HTTPS 403\nYouTube playback: не проверялось. Discord Voice UDP: автоматически не проверяется.\nWebSocket"));
+        var result = new StrategyResult { File = "strategy.bat" };
+        result.RestoreHistory(settings);
+        Assert.False(result.Passed);
+        Assert.Equal("Gateway discovery: нет ответа", result.Discord);
+        Assert.Equal("HTTPS 403\nWebSocket", result.Details);
+        Assert.Contains("Voice UDP", settings.ZapretResults[0].Discord);
+    }
+
+    [Fact]
     public async Task ServiceProbesSeparateHttpsGatewayAndUntestedVoice()
     {
         using var handler=new ProbeHandler();using var client=new HttpClient(handler);bool ws=false;
         var result=await ZapretProbes.RunAsync(client,ZapretProbes.Defaults,CancellationToken.None,(uri,_)=>{Assert.Equal("gateway.discord.gg",uri.Host);ws=true;return Task.CompletedTask;});
         Assert.True(ws);Assert.Equal(5,result.Count);Assert.All(result,r=>Assert.True(r.Success));Assert.Equal(4,handler.Seen.Count);
-        Assert.Contains("Voice UDP: автоматически не проверяется",ZapretProbes.Summary(result,"Discord"));
+        var summary = ZapretProbes.Summary(result, "Discord");
+        Assert.DoesNotContain("UDP", summary);
+        Assert.Contains("Gateway discovery", summary);
         handler.BadGateway=true;ws=false;result=await ZapretProbes.RunAsync(client,ZapretProbes.Defaults,CancellationToken.None,(_,_)=>{ws=true;return Task.CompletedTask;});
         Assert.False(ws);Assert.Contains(result,r=>r.Name=="Gateway discovery"&&!r.Success);
     }

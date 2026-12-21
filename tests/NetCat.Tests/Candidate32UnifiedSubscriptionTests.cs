@@ -116,7 +116,7 @@ public sealed class Candidate32UnifiedSubscriptionTests
         var (_, sub) = Settings(); int calls = 0; var messages = new List<string>(); var now = DateTimeOffset.UtcNow;
         var scheduler = new SubscriptionScheduler(() => new[] { sub }, (_, _) => { calls++; throw new IOException(sub.Url); }, () => true, (_, msg) => messages.Add(msg)) { Now = () => now };
         await scheduler.TickAsync(default); await scheduler.TickAsync(default); Assert.Equal(1, calls); Assert.DoesNotContain("private-token", Assert.Single(messages));
-        now += TimeSpan.FromMinutes(5); await scheduler.TickAsync(default); Assert.Equal(2, calls);
+        now += TimeSpan.FromMinutes(15); await scheduler.TickAsync(default); Assert.Equal(2, calls);
     }
     [Fact] public async Task SchedulerSkipsManualOnlyAndRecentSubscriptions()
     {
@@ -169,7 +169,7 @@ public sealed class Candidate32UnifiedSubscriptionTests
     {
         const string url = "https://subscription.example/private-token";
         var client = new SubscriptionClient { Resolve = (_, _) => Task.FromResult(new[] { System.Net.IPAddress.Parse("8.8.8.8") }), CreateHandler = (_, _) => new Handler(_ => throw new HttpRequestException(url)) };
-        var error = await Assert.ThrowsAsync<HttpRequestException>(() => client.ReadAsync(url, false, default));
+        var error = await Assert.ThrowsAnyAsync<HttpRequestException>(() => client.ReadAsync(url, false, default));
         Assert.DoesNotContain("private-token", error.ToString()); Assert.DoesNotContain("subscription.example", error.ToString());
     }
     [Fact] public async Task SchedulerShutdownCancelsInFlightDownload()

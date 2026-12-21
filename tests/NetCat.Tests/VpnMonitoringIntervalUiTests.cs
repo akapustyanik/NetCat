@@ -95,6 +95,6 @@ public sealed partial class Candidate32UiAuditTests
             Assert.False(System.Windows.Controls.Validation.GetHasError(input));
             await vm.SaveAsync(); Assert.Equal(1, new SettingsStore(root).Load().TestIntervalSeconds);
         }
-        finally { window.Close(); }
+        finally { window.CloseTestWindow(); }
     });
 }

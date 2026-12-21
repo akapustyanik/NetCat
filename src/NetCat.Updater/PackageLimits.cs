@@ -9,20 +9,25 @@ public static class PackageLimits
     public const long ExpandedBytes = 1024L * 1024 * 1024;
     public const int Entries = 20000;
 
-    public static async Task CopyAsync(Stream input, Stream output, long limit, CancellationToken ct)
+    public static async Task CopyAsync(Stream input, Stream output, long limit, CancellationToken ct, Action<DownloadProgress>? progress = null, long? expected = null)
     {
         if (limit < 0) throw new ArgumentOutOfRangeException(nameof(limit));
         var buffer = new byte[65536]; long total = 0;
+        var meter = progress == null ? null : new DownloadMeter(progress, expected);
+        meter?.Sample(0, true);
         int read;
         while ((read = await input.ReadAsync(buffer, ct).ConfigureAwait(false)) != 0)
         {
             if (read > limit - total) throw new InvalidDataException("Пакет превышает допустимый размер.");
             await output.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
             total += read;
+            meter?.Sample(total);
         }
+        if (expected is >= 0 && total != expected) throw new InvalidDataException("Неполная загрузка пакета.");
+        meter?.Sample(total, true);
     }
 
-    public static async Task DownloadAsync(HttpResponseMessage response, string path, CancellationToken ct)
+    public static async Task DownloadAsync(HttpResponseMessage response, string path, CancellationToken ct, Action<DownloadProgress>? progress = null)
     {
         response.EnsureSuccessStatusCode();
         if (response.Content.Headers.ContentLength > DownloadBytes) throw new InvalidDataException("Пакет превышает допустимый размер загрузки.");
@@ -30,7 +35,7 @@ public static class PackageLimits
         timeout.CancelAfter(TimeSpan.FromMinutes(10));
         await using var input = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
         await using var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-        await CopyAsync(input, output, DownloadBytes, timeout.Token).ConfigureAwait(false);
+        await CopyAsync(input, output, DownloadBytes, timeout.Token, progress, response.Content.Headers.ContentLength).ConfigureAwait(false);
     }
 
     public static async Task ExtractAsync(string archivePath, string destination, CancellationToken ct,

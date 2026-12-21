@@ -150,7 +150,10 @@ public sealed class Candidate18ReconnectTests
         await using var f = new Fixture(); await f.Start();
         using var process = Process.GetProcessById(f.Service.ProcessId); process.Kill(); await process.WaitForExitAsync();
         await Fixture.Until(() => { lock (f.Routes) return f.Routes.Count == 0; });
-        Assert.Null(f.Service.Link); Assert.False(File.Exists(Path.Combine(f.Root, "openvpn-route.json")));
+        // Route cleanup and journal removal are separate steps; under load the
+        // journal file can outlive the last route removal, so poll for it.
+        await Fixture.Until(() => !File.Exists(Path.Combine(f.Root, "openvpn-route.json")));
+        Assert.Null(f.Service.Link);
     }
     [Fact] public async Task PartialRouteInstallFailureRollsBackExactJournaledRoutes()
     {

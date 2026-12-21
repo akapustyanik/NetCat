@@ -59,6 +59,48 @@ public sealed class AppearancePreferenceTests : IDisposable
 public sealed partial class Candidate32UiAuditTests
 {
     [Fact]
+    public Task PanelBrightnessPreviewsWithoutSavingUntilTheValueChanges() => Sta.Run(async () =>
+    {
+        var settings = new AppSettings { BaseColor = "#283040", ProfileFormatVersion = 1 };
+        var store = new SettingsStore(root);
+        await store.SaveAsync(settings);
+        using var vm = new MainViewModel(store, store.Load());
+        var window = new MainWindow(vm);
+        try
+        {
+            Theme.Apply(vm.State);
+            ((TabControl)window.FindName("Pages")).SelectedIndex = 5;
+            window.Show();
+            window.UpdateLayout();
+
+            var slider = Assert.IsType<AppearanceSlider>(window.FindName("PanelBrightnessSlider"));
+            var initial = Application.Current.Resources["PanelBrush"];
+            var scale = Application.Current.Resources["InterfaceScaleTransform"];
+            var preview = typeof(AppearanceSlider).GetMethod("ShowValue", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            var committedBeforePreview = vm.State.PanelBrightness;
+            preview.Invoke(slider, [13.3, 13d]);
+
+            Assert.NotSame(initial, Application.Current.Resources["PanelBrush"]);
+            Assert.Same(scale, Application.Current.Resources["InterfaceScaleTransform"]);
+            // Превью меняет только палитру: закоммиченное значение (в памяти и на диске) не меняется.
+            // Сверяем с тем, что было закоммичено до превью — не зависим от конкретного дефолта.
+            Assert.Equal(committedBeforePreview, vm.State.PanelBrightness);
+            Assert.Equal(committedBeforePreview, store.Load().PanelBrightness);
+
+            // Losing the pointer capture restores the committed palette.
+            preview.Invoke(slider, [slider.Value, slider.Value]);
+            var expected = ThemePalette.Create(vm.State).Panel;
+            var restored = Assert.IsType<System.Windows.Media.SolidColorBrush>(Application.Current.Resources["PanelBrush"]);
+            Assert.Equal(System.Windows.Media.Color.FromRgb(expected.R, expected.G, expected.B), restored.Color);
+
+            slider.SetCurrentValue(Slider.ValueProperty, 13d);
+            await vm.PendingAppearanceSave;
+            Assert.Equal(13d, store.Load().PanelBrightness);
+        }
+        finally { window.CloseTestWindow(); Theme.Apply(new AppSettings()); }
+    });
+
+    [Fact]
     public Task AllAppearanceControlsAutosaveWithoutCommittingNetworkDrafts() => Sta.Run(async () =>
     {
         var store = new SettingsStore(root);
@@ -99,7 +141,7 @@ public sealed partial class Candidate32UiAuditTests
             Assert.Equal(AppearanceValues.From(new AppSettings()), AppearanceValues.From(store.Load()));
             Assert.Equal(8, store.Load().TestTimeoutSeconds);
         }
-        finally { window.Close(); Theme.Apply(new AppSettings()); }
+        finally { window.CloseTestWindow(); Theme.Apply(new AppSettings()); }
     });
 
     [Fact]

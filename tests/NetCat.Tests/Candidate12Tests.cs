@@ -24,6 +24,7 @@ public sealed class Candidate12Tests : IDisposable
         public bool IsRunning { get; set; }
         public bool VpnRunning => IsRunning && DependenciesHealthy;
         public bool DependenciesHealthy { get; set; } = true;
+        public bool AwaitingTransport { get; set; }
         public event Action? DependencyLost;
         public void LoseXray() { DependenciesHealthy = false; DependencyLost?.Invoke(); }
         public bool TunActive { get; set; }
@@ -42,7 +43,7 @@ public sealed class Candidate12Tests : IDisposable
         {
             if (BeforeStart != null) await BeforeStart();
             Starts++; SessionRevision++; Applied = JsonSettings.Clone(s);
-            IsRunning = true; DependenciesHealthy = true; TunActive = s.Tun; ActiveProfileId = s.MainProfileId; ActivePhysical = physical;
+            IsRunning = true; DependenciesHealthy = !AwaitingTransport; TunActive = s.Tun; ActiveProfileId = s.MainProfileId; ActivePhysical = physical;
         }
         public Task EnsureStoppedAsync(CancellationToken ct)
         { Stops++; if (ExitBeforeStopFailure) IsRunning = false; if (FailStop) throw new IOException("stop router"); IsRunning = false; TunActive = false; return Task.CompletedTask; }

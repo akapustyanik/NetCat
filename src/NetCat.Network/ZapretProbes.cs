@@ -101,8 +101,7 @@ public static class ZapretProbes
     {
         var rows=outcomes.Where(p=>p.Service==service).ToArray();
         if(rows.Length==0)return "Через VPN";
-        var text=string.Join("\n",rows.Select(p=>p.Name+": "+(p.Success?$"доступен · {p.Milliseconds} мс":"нет ответа")));
-        if(service=="Discord")text+="\nVoice UDP: автоматически не проверяется";
+        var text=string.Join("\n",rows.Select(p=>p.Name+": "+(p.Success?$"доступен · {p.Milliseconds} мс":ZapretStrategyValidation.IsUnusableProxyEvidence(p)?"проверка недоступна: прокси не установил соединение":"нет ответа")));
         return text;
     }
 }

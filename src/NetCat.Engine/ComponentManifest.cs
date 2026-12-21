@@ -24,7 +24,7 @@ public static class ComponentTrust
         var verifier=new Ed25519Signer();verifier.Init(false,new Ed25519PublicKeyParameters(pk,0));verifier.BlockUpdate(bytes,0,bytes.Length);
         if(!verifier.VerifySignature(signature))throw new InvalidDataException("Подпись пакета компонента не прошла проверку.");
         var m=JsonSerializer.Deserialize<ComponentManifest>(bytes)??throw new InvalidDataException("Нет манифеста компонента.");
-        var provider=key switch {"sing-box"=>"SagerNet/sing-box","xray"=>"XTLS/Xray-core","zapret"=>"Flowseal/zapret-discord-youtube","tg-ws-proxy"=>"Flowseal/tg-ws-proxy",_=>throw new InvalidDataException("Неподдерживаемый подписанный компонент.")};
+        var provider=key switch {"tor"=>"torproject/tor","sing-box"=>"SagerNet/sing-box","xray"=>"XTLS/Xray-core","zapret"=>"Flowseal/zapret-discord-youtube","tg-ws-proxy"=>"Flowseal/tg-ws-proxy",_=>throw new InvalidDataException("Неподдерживаемый подписанный компонент.")};
         if(m.Schema!=1||m.Key!=key||m.Provider!=provider||m.RuntimeApi!=1||m.Architecture!="win-x64"||
            !Regex.IsMatch(m.Version??"",@"^v?\d+(?:\.\d+){1,3}(?:-[A-Za-z0-9.]+)?$")||
            m.Asset!=$"{key}-{m.Version}-win-x64.zip"||!Hash(m.ArchiveSha256)||m.Files==null||m.Files.Count==0||m.Files.Count>1024)
@@ -34,7 +34,9 @@ public static class ComponentTrust
             if(!SafeRelative(file.Key)||!names.Add(file.Key)||!Hash(file.Value)||IsMetadata(file.Key))
                 throw new InvalidDataException("Недопустимый состав компонента.");
         var mainExe = key switch { "zapret" => "bin/winws.exe", "tg-ws-proxy" => "TgWsProxy_windows.exe", _ => key + ".exe" };
-        if(!names.Contains(mainExe) && !names.Contains(key+".exe"))throw new InvalidDataException("В пакете нет исполняемого файла компонента.");
+        if(!names.Contains(mainExe) && !(key=="zapret" && names.Contains("bin/winws2.exe")) && !names.Contains(key+".exe"))throw new InvalidDataException("В пакете нет исполняемого файла компонента.");
+        if(key=="tor"&&!new[]{"tor.exe","data/geoip","data/geoip6","pluggable_transports/lyrebird.exe","pluggable_transports/pt_config.json","tor-official.json"}.All(names.Contains))
+            throw new InvalidDataException("Автономный Tor неполон либо не содержит подписанного подтверждения официального источника.");
         return m;
     }
     private static bool Hash(string? value)=>Regex.IsMatch(value??"","^[a-fA-F0-9]{64}$");

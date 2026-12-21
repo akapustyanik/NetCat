@@ -16,11 +16,17 @@ public static class UpdateAuthentication
     public static void Job(UpdateJob job,UpdatePeer parent,string stage,byte[] helperHash)
     {
         HelperHash(parent.Hash,helperHash);
+        JobIdentity(job, parent, stage);
+    }
+
+    internal static void JobIdentity(UpdateJob job, UpdatePeer parent, string stage)
+    {
         var root=Path.GetDirectoryName(Path.GetFullPath(parent.Executable))!;
         if(!parent.Elevated || job.ParentId!=parent.Pid || job.ParentStart!=parent.Started || job.Smoke ||
             !Path.GetFullPath(job.Root).TrimEnd(Path.DirectorySeparatorChar).Equals(root,StringComparison.OrdinalIgnoreCase) ||
             !Path.GetFullPath(job.Stage).TrimEnd(Path.DirectorySeparatorChar).Equals(stage,StringComparison.OrdinalIgnoreCase) ||
             !System.Text.RegularExpressions.Regex.IsMatch(job.ArchiveHash,"^[a-fA-F0-9]{64}$") ||
+            job.UpdaterSha256 is { } workerHash && !System.Text.RegularExpressions.Regex.IsMatch(workerHash,@"\A[a-fA-F0-9]{64}\z") ||
             job.Pinned==null || job.Pinned.Any(p=>!ModuleUpdater.Keys.Contains(p)) ||
             job.ResumeToken.Length > 0 && !NetCat.Core.ApplicationUpdateResumeStore.IsValidToken(job.ResumeToken)) throw new InvalidDataException("Задание не принадлежит отправителю.");
     }

@@ -106,7 +106,7 @@ public sealed partial class Candidate32UiAuditTests
             vm.ApplyModuleChecks(checks);
             window.Show(); window.UpdateLayout();
             await window.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-            var banner = (Border)window.FindName("UpdateNotificationBanner");
+            var banner = (Grid)window.FindName("UpdateNotificationBanner");
             Assert.Equal(supported, vm.AvailableUpdateCount);
             Assert.Equal(supported > 0, vm.HasUpdates);
             Assert.Equal(supported > 0 ? Visibility.Visible : Visibility.Collapsed, banner.Visibility);
@@ -115,7 +115,7 @@ public sealed partial class Candidate32UiAuditTests
             if (unapproved) Assert.Contains("ещё не одобрено", vm.Modules.Single(m => m.Key == "sing-box").Status);
             if (supported == 0) Assert.DoesNotContain("Доступны обновления:", vm.UpdateStatus);
         }
-        finally { window.Close(); }
+        finally { window.CloseTestWindow(); }
     });
 
     [Fact]
@@ -139,7 +139,7 @@ public sealed partial class Candidate32UiAuditTests
             vm.ApplyModuleChecks([available with { Installed = available.Release!.Version }, ModuleUpdateAvailabilityTests.Unapproved()]);
             await window.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
             Assert.False(vm.HasUpdates);
-            Assert.Equal(Visibility.Collapsed, ((Border)window.FindName("UpdateNotificationBanner")).Visibility);
+            Assert.Equal(Visibility.Collapsed, ((Grid)window.FindName("UpdateNotificationBanner")).Visibility);
             vm.ApplyModuleChecks([available]);
             vm.ApplyModuleChecks([available with { Error = "unavailable", VersionStatus = VersionStatus.CheckFailed, Installability = InstallabilityStatus.Unsupported }]);
             Assert.False(vm.HasUpdates);
@@ -148,6 +148,6 @@ public sealed partial class Candidate32UiAuditTests
             Assert.Contains(nameof(MainViewModel.AvailableUpdateCount), changed);
             Assert.Contains(nameof(MainViewModel.UpdateNotification), changed);
         }
-        finally { window.Close(); }
+        finally { window.CloseTestWindow(); }
     });
 }

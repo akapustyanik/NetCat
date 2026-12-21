@@ -6,7 +6,7 @@ using Microsoft.Win32.SafeHandles;
 
 namespace NetCat.Engine;
 
-public enum WinDivertCleanupResult { NotInstalled, ForeignInstallation, InUse, Removed, Unavailable }
+public enum WinDivertCleanupResult { NotInstalled, ForeignInstallation, InUse, Removed, Unavailable, CompatibleRegistrationPreserved }
 public sealed record WinDivertRegistration(string ImagePath, uint Type);
 public interface IWinDivertCleanupPlatform
 {
@@ -19,7 +19,26 @@ public interface IWinDivertCleanupPlatform
 // An explicit removal can also call it before deleting a closed installation.
 public static class WinDivertDriverCleanup
 {
-    public static WinDivertCleanupResult TryCleanup(string modules, Action<string>? diagnostic = null)
+    // Verified WinDivert.dll from official Flowseal archives (SHA-256 of bin\WinDivert.dll).
+    private static readonly string[] KnownLibraryHashes =
+    [
+        "C1E060EE19444A259B2162F8AF0F3FE8C4428A1C6F694DCE20DE194AC8D7D9A2", // zapret 1.9.7, 1.10.3
+        "16ABD6A029E65557C6A309BEA7B13BF81FFF4E193567582E1CDDBF6719F323E0", // zapret 2.0.0
+    ];
+    // Both reviewed Flowseal packages use this exact WinDivert 2.2 x64 driver.
+    private const string KnownDriverHash = "8DA085332782708D8767BCACE5327A6EC7283C17CFB85E40B03CD2323A90DDC2";
+
+    internal static bool IsKnownLibraryHash(string hash) =>
+        KnownLibraryHashes.Contains(hash, StringComparer.OrdinalIgnoreCase);
+
+    public static WinDivertCleanupResult TryCleanup(string modules, Action<string>? diagnostic = null) =>
+        WithInstallLock(platform => Cleanup(modules, platform), diagnostic);
+
+    internal static WinDivertCleanupResult TryPrepareUpdate(string modules, string candidate, Action<string>? diagnostic) =>
+        WithInstallLock(platform => PrepareUpdate(modules, candidate, platform), diagnostic);
+
+    private static WinDivertCleanupResult WithInstallLock(Func<IWinDivertCleanupPlatform, WinDivertCleanupResult> action,
+        Action<string>? diagnostic)
     {
         try
         {
@@ -28,7 +47,7 @@ public static class WinDivertDriverCleanup
             try { acquired = mutex.WaitOne(TimeSpan.FromMilliseconds(250)); }
             catch (AbandonedMutexException) { acquired = true; }
             if (!acquired) return WinDivertCleanupResult.Unavailable;
-            try { return Cleanup(modules, new NativePlatform()); }
+            try { return action(new NativePlatform()); }
             finally { mutex.ReleaseMutex(); }
         }
         catch (Exception error)
@@ -38,31 +57,70 @@ public static class WinDivertDriverCleanup
         }
     }
 
-    public static WinDivertCleanupResult Cleanup(string modules, IWinDivertCleanupPlatform platform)
+    public static WinDivertCleanupResult Cleanup(string modules, IWinDivertCleanupPlatform platform) =>
+        Cleanup(modules, platform, candidate: null);
+
+    internal static WinDivertCleanupResult PrepareUpdate(string modules, string candidate, IWinDivertCleanupPlatform platform) =>
+        Cleanup(modules, platform, candidate);
+
+    private static WinDivertCleanupResult Cleanup(string modules, IWinDivertCleanupPlatform platform, string? candidate)
     {
         var registration = platform.ReadRegistration();
         if (registration == null) return WinDivertCleanupResult.NotInstalled;
         var expected = Path.GetFullPath(Path.Combine(modules, "zapret", "bin", "WinDivert64.sys"));
-        if (registration.Type != 1 || !IsSameDriver(registration.ImagePath, expected))
+        if (registration.Type != 1) return WinDivertCleanupResult.ForeignInstallation;
+        if (!IsSameDriver(registration.ImagePath, expected))
+        {
+            if (candidate != null && CanPreserveRegistration(modules, candidate, registration.ImagePath) &&
+                platform.ReadRegistration() == registration)
+                return WinDivertCleanupResult.CompatibleRegistrationPreserved;
             return WinDivertCleanupResult.ForeignInstallation;
+        }
         if (platform.ActiveClients(Path.Combine(Path.GetDirectoryName(expected)!, "WinDivert.dll")).Count != 0)
             return WinDivertCleanupResult.InUse;
         return platform.StopAndDelete(expected) ? WinDivertCleanupResult.Removed : WinDivertCleanupResult.Unavailable;
     }
 
-    private static bool IsSameDriver(string imagePath, string expected)
+    private static bool CanPreserveRegistration(string modules, string candidate, string imagePath)
+    {
+        var path = DriverPath(imagePath);
+        if (path is not { Length: > 3 } || !char.IsAsciiLetter(path[0]) || path[1] != ':' || path[2] != '\\' ||
+            !Path.GetFileName(path).Equals("WinDivert64.sys", StringComparison.OrdinalIgnoreCase) ||
+            new DriveInfo(path[..3]).DriveType != DriveType.Fixed)
+            return false;
+
+        // Only a registration outside the trees that the update moves can survive the swap.
+        var active = Path.GetFullPath(Path.Combine(modules, "zapret"));
+        if (path.StartsWith(active + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith(active + ".previous" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith(Path.GetFullPath(candidate) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var bundled = Path.Combine(candidate, "bin", "WinDivert64.sys");
+        ModuleIntegrity.CheckPath(path);
+        ModuleIntegrity.CheckPath(bundled);
+        if (!File.Exists(path) || !File.Exists(bundled)) return false;
+        using var registeredFile = File.OpenRead(path);
+        using var candidateFile = File.OpenRead(bundled);
+        return Convert.ToHexString(SHA256.HashData(registeredFile)) == KnownDriverHash &&
+            Convert.ToHexString(SHA256.HashData(candidateFile)) == KnownDriverHash;
+    }
+
+    private static bool IsSameDriver(string imagePath, string expected) =>
+        string.Equals(DriverPath(imagePath), expected, StringComparison.OrdinalIgnoreCase);
+
+    private static string? DriverPath(string imagePath)
     {
         var path = imagePath.Trim().Trim('"');
         if (path.StartsWith(@"\??\", StringComparison.Ordinal)) path = path[4..];
         if (path.StartsWith(@"\\?\", StringComparison.Ordinal)) path = path[4..];
-        return Path.IsPathFullyQualified(path) &&
-            string.Equals(Path.GetFullPath(path), expected, StringComparison.OrdinalIgnoreCase);
+        return Path.IsPathFullyQualified(path) ? Path.GetFullPath(path) : null;
     }
 
     private sealed class NativePlatform : IWinDivertCleanupPlatform
     {
-        // A cleanup operation never loads arbitrary code from a mutable installation.
-        private const string LibraryHash = "C1E060EE19444A259B2162F8AF0F3FE8C4428A1C6F694DCE20DE194AC8D7D9A2";
+        // A cleanup operation never loads arbitrary code from a mutable installation;
+        // the verified hashes live in WinDivertDriverCleanup.KnownLibraryHashes.
         public WinDivertRegistration? ReadRegistration()
         {
             using var key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\WinDivert");
@@ -74,7 +132,7 @@ public static class WinDivertDriverCleanup
             using var directory = OpenDirectory(Path.GetDirectoryName(library)!, 0, 3, 0, 3, 0x02000000, 0);
             if (directory.IsInvalid) throw new Win32Exception();
             using var file = new FileStream(library, FileMode.Open, FileAccess.Read, FileShare.Read);
-            if (Convert.ToHexString(SHA256.HashData(file)) != LibraryHash) throw new InvalidDataException("Unknown WinDivert cleanup library.");
+            if (!IsKnownLibraryHash(Convert.ToHexString(SHA256.HashData(file)))) throw new InvalidDataException("Unknown WinDivert cleanup library.");
             var dll = LoadLibraryEx(library, 0, 0x100 | 0x800);
             if (dll == 0) throw new Win32Exception();
             try

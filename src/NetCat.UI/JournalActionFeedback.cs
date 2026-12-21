@@ -75,7 +75,7 @@ public sealed class UnelevatedExplorerShellLauncher : IUnelevatedShellLauncher
             message = "Открыто через обычную оболочку Windows.";
             return ShellHandoffResult.OpenedUnelevatedShell;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or COMException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or COMException or System.ComponentModel.Win32Exception)
         {
             if (JournalActionFeedback.TryCopy(path, copyToClipboard))
             {

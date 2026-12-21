@@ -71,10 +71,7 @@ public sealed partial class Candidate32TrafficAndDisplayTests
     public async Task WebChecksNeverFallBackToDirectWhenSocksIsUnavailable()
     {
         await using var fixture = new TrafficFixture();
-        var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
+        var port = OpenVpnService.FreePort();
         var result = await ProfileTrafficProbe.MeasureAsync(port, CancellationToken.None, StrictWebTargets(fixture, 204));
         Assert.False(result.Success);
         Assert.Equal(2, result.WebChecks!.Count);
@@ -118,7 +115,7 @@ public sealed partial class Candidate32UiAuditTests
             var buttons = ProbeUxChildren<Button>(content).Select(b => b.Content as string).ToArray();
             Assert.DoesNotContain("Проверить трафик текущего TUN", buttons);
             Assert.DoesNotContain("Применить маршруты", buttons);
-            Assert.Contains(ProbeUxChildren<TextBlock>(content), t => t.Text.StartsWith("HTTP / SOCKS5"));
+            Assert.Contains(ProbeUxChildren<TextBlock>(content), t => t.Text.StartsWith("HTTP-пинг"));
             pages.SelectedIndex = 1;
             ArrangeProbeUx(window, 820);
             buttons = ProbeUxChildren<Button>(content).Select(b => b.Content as string).ToArray();
@@ -131,7 +128,7 @@ public sealed partial class Candidate32UiAuditTests
             Assert.False(vm.Router.VpnRunning);
             return Task.CompletedTask;
         }
-        finally { window.Close(); }
+        finally { window.CloseTestWindow(); }
     });
 
     [Fact]
@@ -147,7 +144,7 @@ public sealed partial class Candidate32UiAuditTests
             Assert.Equal(0, vm.Router.StartCount);
             return Task.CompletedTask;
         }
-        finally { window.Close(); }
+        finally { window.CloseTestWindow(); }
     });
 
     [Fact]
@@ -165,7 +162,7 @@ public sealed partial class Candidate32UiAuditTests
             Assert.Equal(0, vm.Router.StartCount);
             return Task.CompletedTask;
         }
-        finally { window.Close(); }
+        finally { window.CloseTestWindow(); }
     });
 
     [Theory]
@@ -194,6 +191,6 @@ public sealed partial class Candidate32UiAuditTests
             Assert.Equal(0, vm.Router.StartCount);
             return Task.CompletedTask;
         }
-        finally { window.Close(); }
+        finally { window.CloseTestWindow(); }
     });
 }

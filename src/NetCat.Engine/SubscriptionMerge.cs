@@ -3,7 +3,16 @@ namespace NetCat.Engine;
 public sealed class SubscriptionSecurityApprovalRequiredException(int count) : IOException($"Подписка отключает проверку TLS-сертификатов в {count} профилях. Обновление не применено; требуется явное подтверждение в настройках подписки.");
 public sealed record SubscriptionMergeResult(AppSettings Settings, int Added, int Updated, int Removed, int Retained, int Rejected, int Excluded = 0)
 {
-    public string Summary(int received) => $"Получено: {received}; добавлено: {Added}; обновлено: {Updated}; удалено: {Removed}; сохранено выбранных: {Retained}; отклонено: {Rejected}; исключено пользователем: {Excluded}.";
+    public bool AllExcluded => Excluded > 0 && Added == 0 && Updated == 0;
+    public string Summary(int received)
+    {
+        var baseSummary = $"Получено: {received}; добавлено: {Added}; обновлено: {Updated}; удалено: {Removed}; сохранено выбранных: {Retained}; отклонено: {Rejected}; исключено пользователем: {Excluded}.";
+        if (received > 0 && Excluded == received)
+        {
+            baseSummary += " Все профили скрыты правилом исключения (были удалены ранее). Восстановите скрытые профили в окне «Подписки».";
+        }
+        return baseSummary;
+    }
 }
 public static class SubscriptionMerge
 {
@@ -66,6 +75,7 @@ public static class SubscriptionMerge
 
     private static bool EquivalentConnection(Profile first, Profile second)
     {
+        if (!FrontProxySettings.Same(first.FrontProxy, second.FrontProxy)) return false;
         if (!string.Equals(first.Host, second.Host, StringComparison.OrdinalIgnoreCase) || first.Port != second.Port ||
             !string.Equals(first.Protocol, second.Protocol, StringComparison.OrdinalIgnoreCase) || first.Core != second.Core ||
             first.Username != second.Username || first.Password != second.Password ||
@@ -111,6 +121,25 @@ public static class SubscriptionMerge
         SettingsValidation.RepairSelections(settings);
     }
 
+    public static int CountExcluded(AppSettings settings, Guid subscriptionId)
+    {
+        var sub = settings.Subscriptions.FirstOrDefault(s => s.Id == subscriptionId);
+        if (sub == null) return 0;
+        return settings.Subscriptions
+            .Where(s => s.Id == sub.Id || Source(s) == Source(sub))
+            .SelectMany(s => s.ExcludedProfileKeys)
+            .Distinct(StringComparer.Ordinal)
+            .Count();
+    }
+
+    public static void ClearExclusions(AppSettings settings, Guid subscriptionId)
+    {
+        var sub = settings.Subscriptions.FirstOrDefault(s => s.Id == subscriptionId);
+        if (sub == null) return;
+        foreach (var alias in settings.Subscriptions.Where(s => s.Id == sub.Id || Source(s) == Source(sub)))
+            alias.ExcludedProfileKeys.Clear();
+    }
+
     private static string ExclusionKey(string identity) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(identity)));
     public static void ExcludeProfile(AppSettings settings, Profile profile)
     {
@@ -124,10 +153,10 @@ public static class SubscriptionMerge
         foreach (var alias in settings.Subscriptions.Where(s => s.Id == subscription.Id || Source(s) == Source(subscription)))
             if (!alias.ExcludedProfileKeys.Contains(key, StringComparer.Ordinal)) alias.ExcludedProfileKeys.Add(key);
     }
-    public static AppSettings Prepare(AppSettings current, Guid subscriptionId, IEnumerable<Profile> profiles, bool approveSecurityChanges = false) =>
-        Apply(current, subscriptionId, new ImportResult(profiles.ToList(), []), approveSecurityChanges).Settings;
+    public static AppSettings Prepare(AppSettings current, Guid subscriptionId, IEnumerable<Profile> profiles, bool approveSecurityChanges = false, bool restoreExclusions = false) =>
+        Apply(current, subscriptionId, new ImportResult(profiles.ToList(), []), approveSecurityChanges, restoreExclusions).Settings;
 
-    public static SubscriptionMergeResult Apply(AppSettings current, Guid subscriptionId, ImportResult document, bool approveSecurityChanges = false)
+    public static SubscriptionMergeResult Apply(AppSettings current, Guid subscriptionId, ImportResult document, bool approveSecurityChanges = false, bool restoreExclusions = false)
     {
         if (document.Profiles.Count == 0 && !document.CompleteSnapshot) throw new InvalidDataException("Корректных профилей нет; прежняя подписка сохранена.");
         var next = JsonSettings.Clone(current);
@@ -135,6 +164,10 @@ public static class SubscriptionMerge
         var cleanup = NormalizeSources(next);
         var sub = next.Subscriptions.First(s => s.Id == requested.Id || Source(s) == Source(requested));
         subscriptionId = sub.Id;
+        if (restoreExclusions)
+        {
+            ClearExclusions(next, subscriptionId);
+        }
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var kept = new HashSet<Guid>(); int added = 0, updated = 0, removed = cleanup.Profiles, retained = 0, excluded = 0, rejected = document.Errors.Count;
         var exclusions = sub.ExcludedProfileKeys.ToHashSet(StringComparer.Ordinal);
@@ -149,6 +182,9 @@ public static class SubscriptionMerge
             var saved = matches.OrderByDescending(p => p.Id == current.MainProfileId || p.Id == current.OpenVpnProfileId).FirstOrDefault();
             if (ProfileSecurity.CertificateValidationDisabled(incoming) && (saved == null || !ProfileSecurity.CertificateValidationDisabled(saved)) && !approveSecurityChanges)
                 throw new SubscriptionSecurityApprovalRequiredException(1);
+            // A subscription cannot silently add/change an outer transport or
+            // discard the user's locally selected proxy on a normal refresh.
+            incoming.FrontProxy = saved == null ? new() : JsonSettings.Clone(saved.FrontProxy);
             incoming.SubscriptionId = subscriptionId; incoming.SubscriptionItemId = stable; incoming.SubscriptionSource = sub.Name; incoming.SubscriptionRemoved = false;
             if (saved == null) { next.Profiles.Add(incoming); added++; }
             else
@@ -179,11 +215,12 @@ public static class SubscriptionMerge
         sub.UpdatedAt = DateTimeOffset.UtcNow;
         return outcome;
     }
-    public static AppSettings Import(AppSettings current, Subscription subscription, IEnumerable<Profile> profiles)
+    public static AppSettings Import(AppSettings current, Subscription subscription, IEnumerable<Profile> profiles, bool restoreExclusions = false)
     {
         var next = JsonSettings.Clone(current);
         var existing = next.Subscriptions.FirstOrDefault(s => Uri.TryCreate(s.Url, UriKind.Absolute, out var old) && old.AbsoluteUri == new Uri(subscription.Url).AbsoluteUri);
         if (existing == null) { existing = JsonSettings.Clone(subscription); next.Subscriptions.Add(existing); }
-        return Prepare(next, existing.Id, profiles);
+        else if (restoreExclusions) { ClearExclusions(next, existing.Id); }
+        return Prepare(next, existing.Id, profiles, restoreExclusions: restoreExclusions);
     }
 }

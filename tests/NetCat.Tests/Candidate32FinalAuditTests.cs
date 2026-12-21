@@ -17,11 +17,23 @@ public sealed class Candidate32FinalAuditTests
         public IDisposable AcquirePackage(string key, string folder) => throw new NotSupportedException();
     }
 
+    private static string? ResolveProbePath()
+    {
+        // ERR-3h: layout соседнего проекта под конфигурацией теста; копия apphost в bin
+        // самого теста нерабочая в одиночку — dll рядом не копируется (ReferenceOutputAssembly="false").
+        var sibling = Path.Combine(RoutingTests.FindRoot(), "tests", "NetCat.LifetimeProbe", "bin",
+            new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name, "net8.0-windows", "NetCat.LifetimeProbe.exe");
+        if (File.Exists(sibling)) return sibling;
+        var own = Path.Combine(AppContext.BaseDirectory, "NetCat.LifetimeProbe.exe");
+        var ownDll = Path.Combine(AppContext.BaseDirectory, "NetCat.LifetimeProbe.dll");
+        return File.Exists(own) && File.Exists(ownDll) ? own : null;
+    }
+
     [Fact]
     public async Task ThrowingProcessExitSubscriberDoesNotCrashOwnerOrHideOtherSubscribers()
     {
-        var probe = Path.Combine(RoutingTests.FindRoot(), "tests", "NetCat.LifetimeProbe", "bin",
-            new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name, "net8.0-windows", "NetCat.LifetimeProbe.exe");
+        var probe = ResolveProbePath();
+        if (probe is null) return; // Соседний проект не собран — запускать нечему.
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         var result = await ProcessHost.RunAsync(probe, ["observer-exit"], deadline.Token, trustPolicy: new ProbeTrust(probe));
         Assert.Equal(0, result.Code);

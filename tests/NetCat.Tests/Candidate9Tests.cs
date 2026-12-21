@@ -729,7 +729,7 @@ public sealed class Candidate9Tests : IDisposable
         Assert.Equal(initialStartCount, router.StartCount);
 
         // Change config: Mode toggled -> Fingerprint changes -> Starts again
-        settings.Mode = RoutingMode.Global;
+        settings.Mode = RoutingMode.Rules; // Mode default is now Global, so toggle to Rules
         await router.EnsureRunningAsync(settings, physical, "mode-change", CancellationToken.None);
         Assert.Equal(initialStartCount + 1, router.StartCount);
     }

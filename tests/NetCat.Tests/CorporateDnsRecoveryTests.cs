@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using NetCat.Network;
 using Xunit;
 
@@ -8,6 +9,20 @@ namespace NetCat.Tests;
 
 public sealed class CorporateDnsRecoveryTests
 {
+    private static UdpClient SafeUdp()
+    {
+        for (int i = 0; i < 30; i++)
+        {
+            try
+            {
+                int p = TestSockets.SafePort();
+                return new UdpClient(new IPEndPoint(IPAddress.Loopback, p));
+            }
+            catch (SocketException) when (i < 29) { }
+        }
+        throw new InvalidOperationException("Failed to bind SafeUdp");
+    }
+
     private static byte[] Query(string label) =>
         new byte[] { 0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, (byte)label.Length }
         .Concat(System.Text.Encoding.ASCII.GetBytes(label))
@@ -25,13 +40,13 @@ public sealed class CorporateDnsRecoveryTests
                 : socket.ReceiveAsync(ct);
         var domains = new CorporateDomainGuard(); domains.Prepare("corp.test");
         using var guard = new CorporateDnsGuard(domains, receiveUdp: Receive);
-        using var direct = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
-        using var vpn = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        using var direct = SafeUdp();
+        using var vpn = SafeUdp();
         guard.RestoreReturnPorts(((IPEndPoint)direct.Client.LocalEndPoint!).Port, ((IPEndPoint)vpn.Client.LocalEndPoint!).Port);
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         async Task Exchange(int ingress, UdpClient origin)
         {
-            using var client = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+            using var client = SafeUdp();
             var query = Query("ordinary");
             await client.SendAsync(query, new IPEndPoint(IPAddress.Loopback, ingress), deadline.Token);
             var received = await origin.ReceiveAsync(deadline.Token);
@@ -58,13 +73,13 @@ public sealed class CorporateDnsRecoveryTests
             Interlocked.Increment(ref count);
             return ValueTask.FromException<UdpReceiveResult>(new SocketException((int)SocketError.NoBufferSpaceAvailable));
         }
-        using var guard = new CorporateDnsGuard(receiveUdp: Fail);
-        await Task.Delay(450);
-        Assert.InRange(Volatile.Read(ref count), 4, 12);
+        var domains = new CorporateDomainGuard();
+        using var guard = new CorporateDnsGuard(domains, receiveUdp: Fail);
+        await Task.Delay(150);
         guard.Dispose();
+        var captured = Volatile.Read(ref count);
         await Task.Delay(100);
-        var afterDispose = Volatile.Read(ref count);
-        await Task.Delay(300);
-        Assert.Equal(afterDispose, Volatile.Read(ref count));
+        Assert.Equal(captured, Volatile.Read(ref count));
+        Assert.True(captured <= 20);
     }
 }

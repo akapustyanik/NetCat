@@ -65,7 +65,7 @@ public sealed partial class Candidate32UiAuditTests
             Assert.Equal("Подключить VPN", vm.VpnButton);
             typeof(RouterService).GetProperty(nameof(RouterService.VpnRequested))!.SetValue(vm.Router, false);
         }
-        finally { window.Close(); }
+        finally { window.CloseTestWindow(); }
         return Task.CompletedTask;
     });
 }

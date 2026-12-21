@@ -16,7 +16,7 @@ public sealed class Candidate19NativeTests
     private sealed class Fixture : IDisposable
     {
         public readonly string Root = Path.Combine(Path.GetTempPath(), "NetCat-C18-native-" + Guid.NewGuid().ToString("N"));
-        public readonly CancellationTokenSource Timeout = new(TimeSpan.FromSeconds(25));
+        public readonly CancellationTokenSource Timeout = new(TimeSpan.FromSeconds(60));
         public readonly Profile A = new() { Protocol = "openvpn", AllowPublicPushedRoutes = true, LearnedRoutes = ["127.0.0.2/32"] };
         public readonly Profile B = new() { Protocol = "openvpn", AllowPublicPushedRoutes = true, LearnedRoutes = ["127.0.0.3/32"] };
         public readonly RouterService Router;
@@ -49,7 +49,8 @@ public sealed class Candidate19NativeTests
                     File.WriteAllText(file,config.ToJsonString());
                 }
                 host.Start(exe,args);
-            } }; Echo.Start();
+            } };
+            Echo = TestSockets.CreateSafeListener(IPAddress.Any);
         }
         public Task Start() => Router.SetVpnAsync(Settings, true, Token, physical: Physical);
         public async Task Apply(Profile? p, long generation = 1)
@@ -61,10 +62,9 @@ public sealed class Candidate19NativeTests
         }
         public async Task<TcpClient> Connect(string address)
         {
-            var client = new TcpClient();
+            var client = await TestSockets.ConnectSafeAsync(IPAddress.Loopback, Router.ListenPort, Token);
             try
-            {
-                await client.ConnectAsync(IPAddress.Loopback, Router.ListenPort, Token); var stream = client.GetStream();
+            { var stream = client.GetStream();
                 await stream.WriteAsync(new byte[] { 5, 1, 0 }, Token); await stream.ReadExactlyAsync(new byte[2], Token);
                 await stream.WriteAsync(new byte[] { 5, 1, 0, 1 }.Concat(IPAddress.Parse(address).GetAddressBytes()).Concat(new[] { (byte)(EchoPort >> 8), (byte)EchoPort }).ToArray(), Token);
                 var reply = new byte[10]; await stream.ReadExactlyAsync(reply, Token); Assert.Equal(0, reply[1]); return client;
@@ -73,8 +73,25 @@ public sealed class Candidate19NativeTests
         }
         public async Task Allowed(string address)
         {
-            using var client = await Connect(address); await client.GetStream().WriteAsync(new byte[] { 18 }, Token);
-            using var accepted = await Echo.AcceptTcpClientAsync(Token); var data = new byte[1]; await accepted.GetStream().ReadExactlyAsync(data, Token); Assert.Equal(18, data[0]);
+            for (int attempt = 0; attempt < 5; attempt++)
+            {
+                try
+                {
+                    using var cts = CancellationTokenSource.CreateLinkedTokenSource(Token);
+                    cts.CancelAfter(TimeSpan.FromSeconds(5));
+                    using var client = await Connect(address);
+                    await client.GetStream().WriteAsync(new byte[] { 18 }, cts.Token);
+                    using var accepted = await Echo.AcceptTcpClientAsync(cts.Token);
+                    var data = new byte[1];
+                    await accepted.GetStream().ReadExactlyAsync(data, cts.Token);
+                    Assert.Equal(18, data[0]);
+                    return;
+                }
+                catch (OperationCanceledException) when (!Token.IsCancellationRequested && attempt < 4)
+                {
+                    await Task.Delay(100, Token);
+                }
+            }
         }
         public async Task Denied(string address)
         {
@@ -96,10 +113,32 @@ public sealed class Candidate19NativeTests
     [Fact] public async Task NoOpApplyKeepsCorporateTcpConnection()
     {
         using var f=new Fixture();await f.Start();await f.Apply(f.A);
-        using var client=await f.Connect("127.0.0.2");await client.GetStream().WriteAsync(new byte[]{19},f.Token);
-        using var server=await f.Echo.AcceptTcpClientAsync(f.Token);await server.GetStream().ReadExactlyAsync(new byte[1],f.Token);
+        TcpClient? client = null;
+        TcpClient? server = null;
+        for (int attempt = 0; attempt < 5; attempt++)
+        {
+            try
+            {
+                using var cts = CancellationTokenSource.CreateLinkedTokenSource(f.Token);
+                cts.CancelAfter(TimeSpan.FromSeconds(5));
+                client = await f.Connect("127.0.0.2");
+                await client.GetStream().WriteAsync(new byte[]{19}, cts.Token);
+                server = await f.Echo.AcceptTcpClientAsync(cts.Token);
+                break;
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or IOException or SocketException && !f.Token.IsCancellationRequested && attempt < 4)
+            {
+                client?.Dispose();
+                server?.Dispose();
+                client = null; server = null;
+                await Task.Delay(150, f.Token);
+            }
+        }
+        using var clientScope = client!;
+        using var serverScope = server!;
+        await serverScope.GetStream().ReadExactlyAsync(new byte[1],f.Token);
         await f.Apply(f.A);
-        await server.GetStream().WriteAsync(new byte[]{20},f.Token);var response=new byte[1];await client.GetStream().ReadExactlyAsync(response,f.Token);Assert.Equal(20,response[0]);
+        await serverScope.GetStream().WriteAsync(new byte[]{20},f.Token);var response=new byte[1];await clientScope.GetStream().ReadExactlyAsync(response,f.Token);Assert.Equal(20,response[0]);
     }
     [Fact] public async Task PrivateBackendCollisionRetriesAnotherPort()
     {
@@ -199,7 +238,7 @@ public sealed class Candidate19NativeTests
         var backend = (OpenVpnGateway)typeof(OpenVpnSidecar).GetField("backend", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(f.Gateway)!;
         await f.Gateway.DeactivateAsync();
         using var first = new TcpListener(IPAddress.Loopback, backend.SocksPort); first.Start();
-        using var second = new TcpListener(IPAddress.Loopback, 0); second.Start();
+        using var second = TestSockets.CreateSafeListener();
         var secondPort = ((IPEndPoint)second.LocalEndpoint).Port;
         var samples = new Queue<int>([secondPort, backend.SocksPort, OpenVpnService.FreeTcpUdpPort()]);
         f.Gateway.AllocateBackendPort = () => samples.Dequeue();
@@ -222,8 +261,8 @@ public sealed class Candidate19NativeTests
         var backend = (OpenVpnGateway)typeof(OpenVpnSidecar).GetField("backend", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(f.Gateway)!;
         await f.Gateway.DeactivateAsync();
         using var first = new TcpListener(IPAddress.Loopback, backend.SocksPort); first.Start();
-        using var second = new TcpListener(IPAddress.Loopback, 0); second.Start();
-        using var third = new TcpListener(IPAddress.Loopback, 0); third.Start();
+        using var second = TestSockets.CreateSafeListener();
+        using var third = TestSockets.CreateSafeListener();
         var samples = new Queue<int>([((IPEndPoint)second.LocalEndpoint).Port, ((IPEndPoint)third.LocalEndpoint).Port]);
         f.Gateway.AllocateBackendPort = () => samples.Dequeue();
         await Assert.ThrowsAsync<PortCollisionException>(() => f.Apply(f.A));

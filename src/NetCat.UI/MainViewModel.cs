@@ -1,8 +1,12 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Windows;
+using System.Windows.Data;
+using System.Windows.Input;
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 using NetCat.Core;
 using NetCat.Engine;
 using NetCat.Network;
@@ -11,6 +15,10 @@ using NetCat.Updater;
 namespace NetCat.UI;
 public sealed class MainViewModel : ObservableObject, IDisposable, IDesiredRuntimeStateProvider
 {
+    private long propertyEvents;
+    protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs args)
+    {Interlocked.Increment(ref propertyEvents);base.OnPropertyChanged(args);}
+    internal string UiProjectionMetrics=>$"posted={Interlocked.Read(ref projection.Posted)} executed={Interlocked.Read(ref projection.Executed)} coalesced={Interlocked.Read(ref projection.Coalesced)} propertyEvents={Interlocked.Read(ref propertyEvents)} maxQueueMs={projection.MaximumQueueMilliseconds:0.0}";
     public AppSettings State { get; }
     public SettingsStore Store { get; }
     public RouterService Router { get; }
@@ -41,7 +49,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IDesiredRunti
     public event Action<string>? ApplicationUpdatePrepared;
     public bool CanAutomaticallyUpdate => State.AutoUpdateNetCat && !State.PinnedModules.Contains("netcat") &&
         !Busy && !TestsBusy && !CheckingUpdates && !Recovering && !IsStartupRestoring &&
-        PendingSelection.IsCompleted && PendingRoutes.IsCompleted && PendingOpenVpnSelection.IsCompleted &&
+        PendingSelection.IsCompleted && PendingRoutes.IsCompleted && PendingOpenVpnSelection.IsCompleted && PendingTorSelection.IsCompleted && !Router.Reconfiguring &&
         NetCat.Core.WindowsExecutableTrust.IsElevated && PublisherCertificateTrust.IsEnrolled() &&
         PublisherTrust.IsTrusted(Environment.ProcessPath!);
     public void AutomaticUpdateLaunchFailed() => applicationUpdate.LaunchFailed();
@@ -85,6 +93,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IDesiredRunti
 
     public void UserRequestedVpnChange(bool enabled)
     {
+        if(enabled&&DesiredState.TorEnabled&&State.Profiles.FirstOrDefault(p=>p.Id==State.MainProfileId) is {} selected)
+        {
+            try{FrontProxySettings.Validate(TorRoutingPolicy.VpnProfile(selected,true),State.SocksPort);}
+            catch(FormatException error){Status=error.Message;NotifyState();return;}
+        }
         UpdateDesiredState(d => d with { MainVpnEnabled = enabled, TunEnabled = State.Tun, SelectedVpnProfileId = State.MainProfileId });
         RuntimeCoordinator?.RequestReconcile(ReconcileReason.UserToggledVpn);
     }
@@ -109,6 +122,21 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IDesiredRunti
         UpdateDesiredState(d => d with { OpenVpnEnabled = enabled, SelectedOpenVpnProfileId = OpenVpnProfile?.Id ?? State.OpenVpnProfileId });
         if (!enabled) RuntimeCoordinator?.CancelOpenVpnOperation();
         RuntimeCoordinator?.RequestReconcile(ReconcileReason.UserToggledOpenVpn);
+    }
+    public Task PendingTorSelection {get;private set;}=Task.CompletedTask;
+    public void UserRequestedTorChange(bool enabled)
+    {
+        if(enabled&&DesiredState.MainVpnEnabled&&State.Profiles.FirstOrDefault(p=>p.Id==State.MainProfileId) is {} selected)
+        {
+            try{FrontProxySettings.Validate(TorRoutingPolicy.VpnProfile(selected,true),State.SocksPort);}
+            catch(FormatException error){Status=error.Message;WriteLog("TOR_INTENT rejected=unsupported-profile");NotifyTorState();return;}
+        }
+        UpdateDesiredState(d=>d with{TorEnabled=enabled});
+        // Desired intent is canonical, including while settings are committing.
+        // Every writer reads the newest intent instead of persisting a stale click.
+        PendingTorSelection=ConfigRepository.UpdateSettingsAsync(next=>{next.Tor.Enabled=GetCurrentDesiredState().TorEnabled;return next;});
+        RuntimeCoordinator.RequestReconcile(ReconcileReason.UserToggledTor);
+        NotifyState();NotifyTorState();
     }
 
     public void CancelCurrentOperation()
@@ -317,13 +345,92 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IDesiredRunti
         RuntimeCoordinator.TriggerRetry();
         return Task.CompletedTask;
     }
+    private string resourceCleanupSummary="";
+    public string ResourceCleanupSummary {get=>resourceCleanupSummary;private set=>SetProperty(ref resourceCleanupSummary,value);}
+    public bool CanCleanupResources=>!Busy&&!CheckingUpdates&&!Modules.Any(row=>row.UpdateActive);
+    public async Task CleanupTemporaryResourcesAsync(bool includeActive,IReadOnlyDictionary<Guid,long> confirmed,CancellationToken ct)
+    {
+        if(Modules.Any(row=>row.UpdateActive)||CheckingUpdates)throw new InvalidOperationException("Дождитесь завершения обновления. Его staging и rollback не очищаются.");
+        string summary="";
+        await RuntimeCoordinator.RunResourceMaintenanceAsync(async token=>
+        {
+            var manager=NetCatResourceManager.Current;var scopes=manager.Snapshot();
+            int[] Owners(IReadOnlyList<ResourceDescriptor> values)=>values.SelectMany(v=>v.NativePids??[]).Distinct().ToArray();
+            var expectedStartTimes=new Dictionary<int,DateTimeOffset>();
+            foreach(var s in scopes){if(s.NativePid>0&&s.NativeCreatedUtc.HasValue)expectedStartTimes[s.NativePid]=s.NativeCreatedUtc.Value;}
+            var before=SocketOwnerInventory.Capture(Owners(scopes),expectedStartTimes);
+            var folder=Path.Combine(Store.Root,"resource-diagnostics",DateTimeOffset.UtcNow.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N"));
+            PrivateFiles.ProtectDirectory(folder);
+            await File.WriteAllTextAsync(Path.Combine(folder,"before.json"),System.Text.Json.JsonSerializer.Serialize(before),token).ConfigureAwait(false);
+            var errors=new List<string>();
+            bool Approved(int pid)=>pid>0&&scopes.Any(s=>(s.NativePids??[]).Contains(pid)&&confirmed.TryGetValue(s.Id,out var expected)&&expected==s.Generation);
+            bool stoppedTelegram=includeActive&&Telegram.Running&&Approved(Telegram.OwnedProcessId);
+            if(includeActive)
+            {
+                // These services also hold leases/configuration files outside
+                // the native job. Use their normal stop paths before jobs.
+                if(stoppedTelegram)try{await Telegram.StopAsync().ConfigureAwait(false);}catch(Exception error){errors.Add("Telegram: "+error.GetType().Name);}
+                Func<Task> stopZapret = Zapret.StopAsync;
+                if(Approved(Zapret.ProcessId))try{await stopZapret().ConfigureAwait(false);}catch(Exception error){errors.Add("Zapret: "+error.GetType().Name);}
+            }
+            var cleaned=await manager.CleanupAsync(includeActive,token,confirmed).ConfigureAwait(false);
+            var after=SocketOwnerInventory.Capture(Owners(manager.Snapshot()),expectedStartTimes);var probe=NetworkResourcePressure.Probe(4);
+            if(!probe.Available)RuntimeCoordinator.MarkResourcesUnavailable();
+            await File.WriteAllTextAsync(Path.Combine(folder,"after.json"),System.Text.Json.JsonSerializer.Serialize(new{After=after,Probe=probe,Cleanup=cleaned,Errors=errors}),CancellationToken.None).ConfigureAwait(false);
+            var beforeProcesses=before.OwnedProcesses.Where(p=>p.Pid!=Environment.ProcessId).Select(p=>(p.Pid,p.CreatedUtc)).ToHashSet();
+            var afterProcesses=after.OwnedProcesses.Select(p=>(p.Pid,p.CreatedUtc)).ToHashSet();
+            var releasedPorts=before.OwnedPorts.Except(after.OwnedPorts).ToArray();
+            int failed=cleaned.Items.Count(i=>i.Result=="cleanup-failed")+errors.Count;
+            string statusText=failed==0&&probe.Available?"Результат: успешно.":failed==0?"Результат: частично выполнено (ресурсы сокетов ограничены ОС).":"Результат: не выполнено (ошибки при очистке компонентов).";
+            summary=$"{statusText} Сокеты NetCat TCP: {before.OwnedTcp} (listen: {before.OwnedListeningTcp}, active: {before.OwnedActiveTcp}, time_wait: {before.OwnedTimeWaitTcp}) → {after.OwnedTcp} (listen: {after.OwnedListeningTcp}, active: {after.OwnedActiveTcp}, time_wait: {after.OwnedTimeWaitTcp}); UDP: {before.OwnedUdp} → {after.OwnedUdp}. "+
+                $"Handles: {before.OwnedProcesses.Sum(p=>p.Handles)} → {after.OwnedProcesses.Sum(p=>p.Handles)}. "+
+                $"Завершённых owned processes: {beforeProcesses.Except(afterProcesses).Count()}. Освобождённых портов NetCat: {releasedPorts.Length}. "+
+                $"TCP bind (x4): {(probe.TcpAvailable?"доступен":"отказ")}; UDP bind (x4): {(probe.UdpAvailable?"доступен":"отказ")}. "+
+                $"Не удалось очистить: {failed}. Сохранено активных/новых поколений: {cleaned.Items.Count(i=>i.Result is "active-preserved" or "unconfirmed-generation-preserved" or "skipped-new-generation")}. "+
+                (failed>0||!probe.Available?"Требуется дальнейшая диагностика. ":"")+
+                "TIME_WAIT сокеты освобождаются сетевым стеком Windows по истечении тайм-аута.";
+            if(stoppedTelegram)summary+=" Telegram остановлен; при необходимости подключите его снова.";
+            WriteLog("RESOURCE_CLEANUP "+summary);
+            bool restoreRequested=includeActive&&failed==0&&probe.Available;
+            return restoreRequested;
+        },ct);
+        ResourceCleanupSummary=summary;
+    }
 
+    public const string AutoPhysicalAdapterLabel = "Автоматически";
     public ObservableCollection<string> Adapters { get; } = [];
+    public ObservableCollection<string> PhysicalAdapterChoices { get; } = [AutoPhysicalAdapterLabel];
+    public string? SelectedPhysicalAdapter
+    {
+        get => string.IsNullOrEmpty(State.PhysicalInterface) ? AutoPhysicalAdapterLabel : State.PhysicalInterface;
+        set
+        {
+            if (refreshing || publishing || value == null) return;
+            var next = string.Equals(value, AutoPhysicalAdapterLabel, StringComparison.Ordinal) ? "" : value;
+            if (string.Equals(next, State.PhysicalInterface, StringComparison.Ordinal)) return;
+            State.PhysicalInterface = next;
+        }
+    }
+    private void RefreshAdapters()
+    {
+        var names = PhysicalNetwork.Adapters().Select(a => a.Name).ToArray();
+        if (Adapters.SequenceEqual(names, StringComparer.Ordinal)) return;
+        Adapters.Clear();
+        PhysicalAdapterChoices.Clear();
+        PhysicalAdapterChoices.Add(AutoPhysicalAdapterLabel);
+        foreach (var name in names)
+        {
+            Adapters.Add(name);
+            PhysicalAdapterChoices.Add(name);
+        }
+        OnPropertyChanged(nameof(SelectedPhysicalAdapter));
+    }
     public ObservableCollection<ModuleRow> Modules { get; } = [];
     public string[] ModeNames { get; } = ["По правилам", "Весь трафик"];
     public string[] ServiceNames { get; } = ["Через VPN", "Через Zapret"];
     public Profile? SelectedProfile { get; set; }
-    public RoutingRule? SelectedRule { get; set; }
+    private RoutingRule? selectedRule;
+    public RoutingRule? SelectedRule { get => selectedRule; set => SetProperty(ref selectedRule, value); }
     public StrategyResult? SelectedStrategy { get; set; }
     private bool refreshing, disposed;
     private bool publishing;
@@ -398,7 +505,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IDesiredRunti
             OnPropertyChanged(nameof(HasDomainConflict));
             OnPropertyChanged(nameof(DomainConflictWarning));
         }
-        foreach(var name in new[]{nameof(ModeIndex),nameof(YouTubeIndex),nameof(DiscordIndex),nameof(TelegramSocks),nameof(TelegramVpnDefault),nameof(TelegramRouteDescription),nameof(Scenario),nameof(TunDesired)}) OnPropertyChanged(name);
+        foreach(var name in new[]{nameof(ModeIndex),nameof(YouTubeIndex),nameof(DiscordIndex),nameof(SelectedPhysicalAdapter),nameof(TelegramSocks),nameof(TelegramVpnDefault),nameof(TelegramRouteDescription),nameof(Scenario),nameof(TunDesired),nameof(ZapretStatus)}) OnPropertyChanged(name);
         if (e.PropertyName != null && RoutingProperties.Contains(e.PropertyName))
         {
             if (e.PropertyName == nameof(AppSettings.Tun) && !SuppressReactiveApply)
@@ -456,6 +563,80 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IDesiredRunti
     public int ModeIndex { get => (int)State.Mode; set { if(value is < 0 or > 1 || value==(int)State.Mode || refreshing) return; State.Mode = value == 1 ? RoutingMode.Global : RoutingMode.Rules; } }
     public int YouTubeIndex { get => (int)State.YouTube; set { if (value is < 0 or > 1 || value == (int)State.YouTube || refreshing) return; State.YouTube = (ServiceRoute)value; } }
     public int DiscordIndex { get => (int)State.Discord; set { if (value is < 0 or > 1 || value == (int)State.Discord || refreshing) return; State.Discord = (ServiceRoute)value; } }
+    // Traffic prioritization: PriorityListEditor is the source of truth for list mutations;
+    // the bound collection mirrors it, and CollectionChanged syncs State + the existing apply path.
+    // Edits from the row controls replace the immutable record by id.
+    private PriorityListEditor priorityEditor = new();
+    public ObservableCollection<PriorityItem> PriorityItems { get; } = [];
+    public bool PriorityEnabled { get => State.PriorityEnabled; set { if (value == State.PriorityEnabled || refreshing) return; State.PriorityEnabled = value; ScheduleRoutesApply(); } }
+    internal static readonly int[] PriorityPresetMbit = [8, 16, 32]; // 720p / 1080p / 1440p
+    private string newPriorityValue = string.Empty;
+    public string NewPriorityValue { get => newPriorityValue; set => SetProperty(ref newPriorityValue, value); }
+    public ICommand RemovePriorityCommand { get; }
+    public void AddPriority(PriorityItemType type, string value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return;
+        var item = new PriorityItem(Guid.NewGuid(), type, value.Trim());
+        try { item = item with { Value = PriorityListEditor.MatchValue(item) }; }
+        catch (Exception ex) when (ex is FormatException or ArgumentException)
+        { Status = "Проверьте домен или имя приложения."; return; }
+        if (PriorityItems.Any(i => i.Type == item.Type && i.Value.Equals(item.Value, StringComparison.OrdinalIgnoreCase)))
+        { Status = "Такой приоритет уже есть в списке."; return; }
+        priorityEditor.Add(item);
+        PriorityItems.Add(item);
+    }
+    public void AddPriorityDomain()
+    {
+        var before = PriorityItems.Count;
+        AddPriority(PriorityItemType.Domain, NewPriorityValue);
+        if (PriorityItems.Count > before) NewPriorityValue = string.Empty;
+    }
+    public void RemovePriority(PriorityItem item)
+    {
+        int index = PriorityIndexOf(priorityEditor.Items, item);
+        if (index < 0) return;
+        priorityEditor.Remove(item);
+        PriorityItems.RemoveAt(index);
+    }
+    internal void MovePriority(int from, int to)
+    {
+        priorityEditor.Move(from, to);
+        PriorityItems.Move(from, to);
+    }
+
+    public void ApplyPriorityPreset(PriorityItem item, int presetIndex)
+    {
+        if (presetIndex < 0 || presetIndex >= PriorityPresetMbit.Length) return;
+        var mbit = PriorityPresetMbit[presetIndex];
+        if (priorityEditor.Items.FirstOrDefault(i => i.Id == item.Id) is not {} current || current.GuaranteeMbit == mbit) return;
+        priorityEditor.ApplyPreset(item, mbit);
+        ReplacePriorityItem(item);
+    }
+    // Ceiling field: empty ⇒ null (protected class); valid value ⇒ commit; invalid ⇒ do not commit.
+    public bool SetPriorityLimit(PriorityItem item, string? text)
+    {
+        double? limit = null;
+        if (!string.IsNullOrWhiteSpace(text))
+        {
+            if (!double.TryParse(text.Trim().Replace(',', '.'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var parsed) || !double.IsFinite(parsed) || parsed < 1)
+            { Status = "Потолок должен быть числом не меньше 1 Мбит/с."; return false; }
+            limit = parsed;
+        }
+        if (priorityEditor.Items.FirstOrDefault(i => i.Id == item.Id) is not {} current || current.LimitMbit == limit) return true;
+        priorityEditor.SetLimit(item, limit);
+        ReplacePriorityItem(item);
+        return true;
+    }
+    private void ReplacePriorityItem(PriorityItem item)
+    {
+        var index = PriorityIndexOf(priorityEditor.Items, item);
+        if (index >= 0) PriorityItems[index] = priorityEditor.Items[index];
+    }
+    private static int PriorityIndexOf(IReadOnlyList<PriorityItem> items, PriorityItem item)
+    {
+        for (var i = 0; i < items.Count; i++) if (items[i].Id == item.Id) return i;
+        return -1;
+    }
     public Task PendingRoutes { get; set; } = Task.CompletedTask;
     private void InvalidateScenarioTests()
     {
@@ -502,7 +683,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IDesiredRunti
     private string journalActionStatus = "";
     public string JournalActionStatus { get => journalActionStatus; set => SetProperty(ref journalActionStatus, value); }
     private bool busy;
-    public bool Busy { get => busy; set { SetProperty(ref busy, value); OnPropertyChanged(nameof(Idle)); OnPropertyChanged(nameof(CanCancelOperation)); } }
+    public bool Busy { get => busy; set { SetProperty(ref busy, value); OnPropertyChanged(nameof(Idle)); OnPropertyChanged(nameof(CanCancelOperation));OnPropertyChanged(nameof(CanCleanupResources)); } }
     public bool Idle => !Busy;
     private bool testsBusy, checkingUpdates;
     public bool TestsBusy { get => testsBusy; private set { SetProperty(ref testsBusy,value); OnPropertyChanged(nameof(TestsIdle)); } }
@@ -510,13 +691,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IDesiredRunti
     private string testStatus = "Тесты не запущены", updateStatus = "Проверка обновлений ещё не выполнялась";
     public string TestStatus { get => testStatus; set => SetProperty(ref testStatus,value); }
     public string UpdateStatus { get => updateStatus; set => SetProperty(ref updateStatus,value); }
-    public bool CheckingUpdates { get => checkingUpdates; set { SetProperty(ref checkingUpdates,value); OnPropertyChanged(nameof(CanCheckUpdates)); } }
+    public bool CheckingUpdates { get => checkingUpdates; set { SetProperty(ref checkingUpdates,value); OnPropertyChanged(nameof(CanCheckUpdates));OnPropertyChanged(nameof(CanCleanupResources)); } }
     public bool CanCheckUpdates => !CheckingUpdates;
     public int AvailableUpdateCount => Modules.Count(m => m.CanSelectUpdate);
     public bool HasUpdates => AvailableUpdateCount > 0;
-    public string UpdateNotification => $"Доступны обновления: {AvailableUpdateCount}. Выберите компоненты и нажмите «Скачать выбранные».";
-    public string ProfileDetails => Router.VpnRunning && Router.ActiveProfileId != State.MainProfileId ? "Проверяется новый профиль · сейчас работает " + State.Profiles.FirstOrDefault(p=>p.Id==Router.ActiveProfileId)?.Name : MainProfile == null ? "Импортируйте подписку или профиль" : $"{MainProfile.Protocol.ToUpperInvariant()} · {MainProfile.Core}";
-    public string LocalEndpoint => Router.Running ? $"HTTP / SOCKS5 · 127.0.0.1:{Router.ListenPort}" : $"HTTP / SOCKS5 · 127.0.0.1:{State.SocksPort}";
+    public string UpdateNotification => $"Доступны обновления: {AvailableUpdateCount}. Выберите компоненты и нажмите «Обновить выбранные».";
+    public string ProfileDetails => DesiredState.TorEnabled&&!DesiredState.MainVpnEnabled?"Сейчас используется Tor; выбранный профиль будет подключён при включении VPN":Router.VpnRunning && Router.ActiveProfileId != State.MainProfileId ? "Проверяется новый профиль · сейчас работает " + State.Profiles.FirstOrDefault(p=>p.Id==Router.ActiveProfileId)?.Name : MainProfile == null ? "Импортируйте подписку или профиль" : $"{MainProfile.Protocol.ToUpperInvariant()} · {MainProfile.Core}"+(Router.VpnRequested?" · "+Router.ActiveTransportLabel:"");
     public bool VpnConnected => Router.VpnRunning;
     public bool TelegramRunning => Telegram.Running;
     public bool TelegramReady => Telegram.Ready;
@@ -528,6 +708,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IDesiredRunti
     private readonly TunDiagnosticPolicy tunDiagnostics = new();
     public bool Recovering { get; set; }
     public string HealthDetails =>
+        DesiredState.TorEnabled&&!DesiredState.MainVpnEnabled?TorCardStatus+". Правила Direct / Proxy / Block сохраняются.":
         RuntimeCoordinator?.CurrentConvergenceState is { Phase: ConvergencePhase.Degraded } convergence ?
             $"Ожидают восстановления: {string.Join(", ", convergence.PendingComponents)}. {convergence.LastError}" :
         NetworkState == NetworkLifecycleState.NetworkUnavailable ? "Не удалось восстановить сеть. Нажмите «Повторить» на вкладке «Журнал»." :
@@ -536,18 +717,23 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IDesiredRunti
             (Router.Running && Router.TunActive && DesiredState.OpenVpnEnabled ? "OpenVPN использует локальный TUN; основной VPN отключён." : "Подключите VPN для проверки доступа.") :
         healthDetails + (tunDiagnostics.Detail(RuntimeCoordinator?.CurrentObservedState?.TunStatus ?? TunStructuralStatus.Unknown) is { Length: > 0 } detail ? " · " + detail : "");
 
-    public string VpnStatus
+    public string VpnStatus => Presentation.Text;
+    public ConnectionPhase ConnectionVisual => Presentation.Phase;
+
+    private (string Text, ConnectionPhase Phase) Presentation
     {
         get
         {
+            if(DesiredState.TorEnabled&&!DesiredState.MainVpnEnabled)
+                return (TorSnapshot.State==TorState.Error?"Tor недоступен · Proxy закрыт":Router.TunActive&&Router.DependenciesHealthy?"Tor активен · самостоятельная маршрутизация":"Tor подключается · настраиваю TUN…", ConnectionPhase.Off);
             var convergence = RuntimeCoordinator?.CurrentConvergenceState;
             var observed = RuntimeCoordinator?.CurrentObservedState;
-            var status = VpnStatusFor(convergence?.PhysicalNetworkState ?? PhysicalNetworkAvailability.Unknown,
+            var status = DescribeVpn(convergence?.PhysicalNetworkState ?? PhysicalNetworkAvailability.Unknown,
                 RuntimeCoordinator?.MainRouterLifecycle ?? MainRouterLifecycle.StoppedByDesired,
                 observed?.TunStatus, DesiredState.MainVpnEnabled || Router.VpnRequested,
                 DesiredState.TunEnabled, Router.VpnRunning, Router.Reconfiguring, VpnUpstreamDegraded);
-            return status == "VPN подключён" && activeTrafficTest?.Validate(Router.CaptureTrafficStamp()) is { Unavailable.Length: 0, Result.Success: false }
-                ? "VPN запущен · тест трафика не пройден" : status;
+            return status.Phase == ConnectionPhase.Connected && activeTrafficTest?.Validate(Router.CaptureTrafficStamp()) is { Unavailable.Length: 0, Result.Success: false }
+                ? ("VPN запущен · тест трафика не пройден", ConnectionPhase.Error) : status;
         }
     }
 
@@ -556,44 +742,43 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IDesiredRunti
     public string ActiveTrafficDetails => activeTrafficTest?.Validate(Router.CaptureTrafficStamp()).Details ?? "Проверка текущего TUN выполняет загрузку, отправку с проверкой эхо и UDP запросы без временного VPN.";
 
     public static string VpnStatusFor(PhysicalNetworkAvailability physical, MainRouterLifecycle lifecycle,
+        TunStructuralStatus? tun, bool desired, bool tunEnabled, bool vpnRunning, bool reconfiguring, bool upstreamDegraded) =>
+        DescribeVpn(physical, lifecycle, tun, desired, tunEnabled, vpnRunning, reconfiguring, upstreamDegraded).Text;
+
+    internal static (string Text, ConnectionPhase Phase) DescribeVpn(PhysicalNetworkAvailability physical, MainRouterLifecycle lifecycle,
         TunStructuralStatus? tun, bool desired, bool tunEnabled, bool vpnRunning, bool reconfiguring, bool upstreamDegraded)
     {
-            if (physical == PhysicalNetworkAvailability.Unknown)
-            {
-                return "Определяю состояние сети…";
-            }
-
-            if (physical == PhysicalNetworkAvailability.Unavailable)
-            {
-                return "Физическая сеть недоступна · ожидание подключения…";
-            }
-
-            if (!desired) return "VPN отключён";
-            if (lifecycle == MainRouterLifecycle.Starting || reconfiguring) return "VPN подключается · TUN запускается…";
-            if (tunEnabled && tun == TunStructuralStatus.StructuralFailure) return "TUN недоступен · восстанавливаю…";
-            if (!vpnRunning) return "Нет доступа · ядро остановлено";
-            if (upstreamDegraded) return "Основной VPN-сервер не отвечает · Direct и Zapret доступны";
-
-            if (tunEnabled)
-            {
-                return tun switch
-                {
-                    TunStructuralStatus.Healthy => "VPN подключён",
-                    TunStructuralStatus.Starting => "VPN подключается · TUN запускается…",
-                    TunStructuralStatus.TransientDegraded => "VPN подключён · проверяю TUN…",
-                    TunStructuralStatus.StructuralFailure => "TUN недоступен · восстанавливаю…",
-                    _ => "Проверяю состояние TUN…"
-                };
-            }
-
-            return "VPN подключён";
+        if (physical == PhysicalNetworkAvailability.Unknown)
+            return ("Определяю состояние сети…", desired ? ConnectionPhase.Connecting : ConnectionPhase.Off);
+        if (physical == PhysicalNetworkAvailability.Unavailable)
+            return ("Физическая сеть недоступна · ожидание подключения…", desired ? ConnectionPhase.Error : ConnectionPhase.Off);
+        if (!desired) return ("VPN отключён", ConnectionPhase.Off);
+        if (lifecycle == MainRouterLifecycle.Starting || reconfiguring)
+            return ("VPN подключается · TUN запускается…", ConnectionPhase.Connecting);
+        if (tunEnabled && tun == TunStructuralStatus.StructuralFailure)
+            return ("TUN недоступен · восстанавливаю…", ConnectionPhase.Error);
+        if (!vpnRunning) return ("Нет доступа · ядро остановлено", ConnectionPhase.Error);
+        if (upstreamDegraded) return ("VPN запущен · проверка доступа не пройдена", ConnectionPhase.Error);
+        if (!tunEnabled || tun == TunStructuralStatus.Healthy)
+            return ("VPN подключён", ConnectionPhase.Connected);
+        return tun switch
+        {
+            TunStructuralStatus.Starting => ("VPN подключается · TUN запускается…", ConnectionPhase.Connecting),
+            TunStructuralStatus.TransientDegraded => ("VPN подключён · проверяю TUN…", ConnectionPhase.Connecting),
+            _ => ("Проверяю состояние TUN…", ConnectionPhase.Connecting)
+        };
     }
+
     public void SetHealth(DelayResult profile, DelayResult? system)
     {
+        if(Router.UsesBuiltInTor&&DesiredState.MainVpnEnabled)Router.Tor.ReportVpnPayload(profile.Success);
+        VpnUpstreamDegraded = !profile.Success;
         tunDiagnostics.Observe(system, Router.TunActive, Router.SessionRevision);
-        if (tunDiagnostics.WeakFailures > 0)
+        if (system is { Success: false } && tunDiagnostics.WeakFailures > 0)
             WriteLog($"TUN_DIAGNOSTIC classification=weak count={tunDiagnostics.WeakFailures} error={ProcessHost.Redact(system?.Error ?? "probe unavailable")}");
         healthDetails = "Профиль: " + TestFeedback.Summary(profile);
+        if (HealthMonitor.LastFrontProxyCheck.State != FrontProxyHealth.NotUsed)
+            healthDetails += " · " + HealthMonitor.LastFrontProxyCheck.Detail;
         NotifyState();
     }
     public string VpnButton => DesiredState.MainVpnEnabled ? "Отключить VPN" : "Подключить VPN";
@@ -646,7 +831,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IDesiredRunti
             };
         }
     }
-    public string ZapretStatus => Zapret.Running ? "Запущен: " + Zapret.ActiveStrategy + " · " + (Zapret.FunctionalValidation ?? "обход не подтверждён") : "Zapret остановлен";
+    public string ZapretStatus => Zapret.Running
+        ? "Запущен: " + Zapret.ActiveStrategy
+        : (DesiredState.ZapretEnabled && State.YouTube != ServiceRoute.Zapret && State.Discord != ServiceRoute.Zapret
+            ? "Zapret в ожидании · YouTube и Discord через VPN"
+            : "Zapret остановлен");
     public string Scenario => $"YouTube → {RussianLabels.Of(State.YouTube)}; Discord → {RussianLabels.Of(State.Discord)}";
     public CancellationTokenSource WorkCancellation { get; private set; } = new();
     public CancellationTokenSource TestsCancellation { get; private set; } = new();
@@ -685,13 +874,15 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IDesiredRunti
         Bin = Path.Combine(AppContext.BaseDirectory, "modules");
         if (!Directory.Exists(Bin) && Directory.Exists(Path.Combine(AppContext.BaseDirectory, "bin"))) Bin = Path.Combine(AppContext.BaseDirectory, "bin");
         if (!Directory.Exists(Bin)) { var candidate = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "bin")); if (Directory.Exists(candidate)) Bin = candidate; }
-        Router = router ?? new(Bin, Path.Combine(store.Root, "runtime")); Zapret = zapret ?? new(Bin, Path.Combine(store.Root, "runtime", "zapret")); Updater = new(Bin,()=>Router.VpnRunning ? Router.LatencyPort : 0);
+        Router = router ?? new(Bin, Path.Combine(store.Root, "runtime")); Zapret = zapret ?? new(Bin, Path.Combine(store.Root, "runtime", "zapret")); Updater = new(Bin,()=>Router.Running ? Router.LatencyPort : 0);
         TrafficMonitor = new TrafficMonitorService(() => PhysicalNetwork.TryCapture(GetTrafficPhysicalInterface()));
 
         Telegram = new(Bin,Path.Combine(store.Root,"runtime","telegram")); Telegram.Log += WriteLog;
-        Router.Log += WriteLog; Zapret.Log += WriteLog; Updater.Log += WriteLog; Router.Changed += NotifyState;
+        Router.Log += WriteLog; Zapret.Log += WriteLog; Updater.Log += WriteLog; Updater.Progress += ReportUpdateProgress; Router.Changed += NotifyState; Router.Tor.Changed += _ => projection.PostCoalesced("tor",NotifyTorState);
         Rules.CollectionChanged += (_,_) => { if(!refreshing) { State.Rules=Rules.ToList(); ScheduleRoutesApply(); } };
-        Refresh(); foreach (var a in PhysicalNetwork.Adapters()) Adapters.Add(a.Name);
+        PriorityItems.CollectionChanged += (_,_) => { if(!refreshing) { State.PriorityItems=PriorityItems.ToList(); ScheduleRoutesApply(); } };
+        RemovePriorityCommand = new RelayCommand<PriorityItem>(item => { if (item != null) RemovePriority(item); });
+        Refresh(); RefreshAdapters();
         foreach(var key in ModuleUpdater.Keys)
             Modules.Add(
                 CreateModuleRow(
@@ -753,15 +944,16 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IDesiredRunti
         {
             if (profileResult != null)
             {
-                projection.Post(() => SetHealth(profileResult, systemResult));
+                var revision = Router.SessionRevision;
+                projection.Post(() => { if (revision == Router.SessionRevision) SetHealth(profileResult, systemResult); });
             }
         };
 
         applicationUpdate = new AutomaticApplicationUpdate(
             () => CanAutomaticallyUpdate, () => Modules.FirstOrDefault(m => m.Key == "netcat" && m.CanSelectUpdate)?.Check.Release,
             (release, ct) => PortableUpdate.PrepareAsync(release, AppContext.BaseDirectory,
-                State.PinnedModules.Concat(ModuleUpdater.Keys.Where(key => key != "netcat")).ToHashSet(StringComparer.OrdinalIgnoreCase), ct,
-                Router.VpnRunning ? Router.LatencyPort : 0),
+                State.PinnedModules, ct,
+                Router.Running ? Router.LatencyPort : 0, ReportUpdateProgress, applicationOnly: true),
             job => ApplicationUpdatePrepared?.Invoke(job),
             ex => { UpdateStatus = "Автообновление NetCat отложено: " + ex.Message; WriteLog(UpdateStatus); });
         maintenance = new ApplicationMaintenanceScheduler(
@@ -787,6 +979,96 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IDesiredRunti
         logPump = Task.Run(PumpLogsAsync);
 
     }
+    public TorSnapshot TorSnapshot => Router.Tor.Snapshot;
+    public string TorStatus => TorSnapshot.State switch
+    {
+        TorState.Off => "Выключен", TorState.Starting => "Запускается", TorState.Bootstrapping => "Подключается",
+        TorState.Ready => TorSnapshot.NetworkVerified?"Готов · HTTPS подтверждён":"Проверка передачи данных", TorState.Recovering => "Восстанавливается", TorState.Stopping => "Останавливается", _ => "Ошибка"
+    };
+    public string TorProcessDetails => $"Tor {TorSnapshot.Version} · " + (TorSnapshot.ProcessId > 0 ? $"процесс {TorSnapshot.ProcessId}" : "процесс остановлен") +
+        $" · принято {TorSnapshot.ReceivedBytes / 1048576d:0.0} МБ · отправлено {TorSnapshot.SentBytes / 1048576d:0.0} МБ";
+    public int TorBridgeModeIndex {get => (int)State.Tor.BridgeMode;set {if(!Enum.IsDefined((TorBridgeMode)value))return;State.Tor.BridgeMode=(TorBridgeMode)value;OnPropertyChanged();}}
+    private void NotifyTorState()
+    {
+        foreach(var property in new[]{nameof(VpnStatus),nameof(ConnectionVisual),nameof(TorSnapshot),nameof(TorStatus),nameof(TorProcessDetails),nameof(TorCardStatus),nameof(TorModeDescription),nameof(TorEnabled),nameof(TorDiagnosticDetails),nameof(TorExitIpText),nameof(TorExitCountryText),nameof(TorExitProofText)})OnPropertyChanged(property);
+    }
+    public bool TorEnabled=>DesiredState.TorEnabled;
+    private bool TorExitCurrent=>TorEnabled&&TorSnapshot.IsReady&&TorSnapshot.NetworkVerified&&TorSnapshot.ExitIp.Length>0&&TorSnapshot.ExitVerifiedUtc is {} when&&DateTimeOffset.UtcNow-when<TimeSpan.FromMinutes(3);
+    public string TorExitIpText=>"Tor Exit IP: "+(TorExitCurrent?TorSnapshot.ExitIp:"Не определён");
+    public string TorExitCountryText
+    {
+        get
+        {
+            string country="Не определена";
+            if(TorExitCurrent&&TorSnapshot.ExitCountry.Length==2)
+                try{country=new System.Globalization.RegionInfo(TorSnapshot.ExitCountry).DisplayName;}catch(ArgumentException){}
+            return "Страна: "+country;
+        }
+    }
+    public string TorExitProofText=>TorExitCurrent?$"Последний IP через собственный Tor SOCKS: {TorSnapshot.ExitVerifiedUtc!.Value.ToLocalTime():HH:mm:ss}. Tor Project: {(TorSnapshot.TorProjectConfirmed?"подтверждён":"не подтверждён")}. Разные цепи могут иметь разные выходы.":"Текущий выход Tor не подтверждён. IP VPN-сервера здесь не используется.";
+    public string TorModeDescription=>TorRoutingPolicy.Mode(DesiredState.MainVpnEnabled,DesiredState.TorEnabled) switch
+    {TorRoutingMode.TorOnly=>"Самостоятельная маршрутизация · TCP через Tor",TorRoutingMode.VpnOverTor=>"Tor — транспорт до VPN-сервера",_=>"Tor не используется"};
+    public string TorCardStatus=>!TorEnabled?"Tor выключен":TorSnapshot.State switch
+    {TorState.Ready=>!TorSnapshot.NetworkVerified?"Проверка передачи данных Tor…":Router.Running&&Router.UsesBuiltInTor?(DesiredState.MainVpnEnabled?(TorSnapshot.VpnVerified?"VPN через Tor · HTTPS подтверждён":"VPN использует Tor · передача ещё не подтверждена"):"Tor активен · самостоятельная маршрутизация"):"Tor передаёт данные · готовлю маршрутизацию",TorState.Bootstrapping=>$"Подключение к Tor: {TorSnapshot.Bootstrap}%",TorState.Recovering=>"Восстановление соединения…",TorState.Error=>"Не удалось подключиться к сети Tor",_=>TorSnapshot.Detail};
+    private string TorStageLabel=>TorSnapshot.Stage switch
+    {TorStartupStage.VerifyingComponents=>"Проверка компонентов",TorStartupStage.StartingProcess=>"Запуск tor.exe",TorStartupStage.StartingTransports=>"Запуск managed transports",TorStartupStage.FetchingBridges=>"Получение мостов",TorStartupStage.CheckingCircuits=>"Проверка цепей и передачи данных",TorStartupStage.Ready=>"Передача Tor подтверждена",TorStartupStage.Recovering=>"Восстановление",TorStartupStage.Error=>"Ошибка",TorStartupStage.Stopping=>"Остановка",TorStartupStage.Off=>"Выключен",_=>"Подключение к Tor"};
+    public string TorDiagnosticDetails=>$"Этап: {TorStageLabel} · Control: {(TorSnapshot.ControlReady?"доступен":"ожидание")} · SOCKS: {(TorSnapshot.SocksReady?"доступен":"ожидание")}\n"+
+        $"Цепи: {TorSnapshot.CircuitCount} · потоки: {TorSnapshot.StreamCount} · OR: {TorSnapshot.OrConnectionCount}\n"+
+        $"HTTPS Tor: {(TorSnapshot.NetworkVerified?"подтверждён":"не подтверждён")} · VPN: {(TorSnapshot.VpnVerified?"подтверждён":"не подтверждён")}\n"+
+        (TorSnapshot.StartedUtc is {} started?$"Прошло с запуска: {Math.Max(0,(DateTimeOffset.UtcNow-started).TotalSeconds):0} с. ":"")+
+        (TorSnapshot.LastActivityUtc is {} activity?$"Активность: {activity.ToLocalTime():HH:mm:ss}. ":"")+
+        (TorSnapshot.LastPayloadUtc is {} proof?$"Последний HTTPS-ответ: {proof.ToLocalTime():HH:mm:ss}. ":"")+
+        (TorSnapshot.LastVpnPayloadUtc is {} vpnProof?$"Последний VPN HTTPS: {vpnProof.ToLocalTime():HH:mm:ss}. ":"")+
+        (TorSnapshot.StageStartedUtc is {} stageStart?$"Текущая стадия: {Math.Max(0,(DateTimeOffset.UtcNow-stageStart).TotalSeconds):0} с. ":"")+
+        $"Переподключений Control: {TorSnapshot.ControlReconnects}. "+
+        (TorSnapshot.LastFailure.Length>0?"Последнее сообщение Tor: "+TorSnapshot.LastFailure:"");
+    private Task CommitTorPreferencesAsync(CancellationToken ct)
+    {
+        var options=JsonSettings.Clone(State.Tor);options.Enabled=DesiredState.TorEnabled;_=TorOptions.BridgeLines(options);
+        return UpdateSettingsAsync(next=>next.Tor=options,ct:ct);
+    }
+    public async Task SaveTorAsync(CancellationToken ct)
+    {
+        _=TorOptions.BridgeLines(State.Tor);
+        await CommitTorPreferencesAsync(ct);
+        if(DesiredState.TorEnabled)RuntimeCoordinator.RequestReconcile(ReconcileReason.UserChangedSettings);
+    }
+    public async Task StartTorAsync(bool restart,CancellationToken ct)
+    {
+        UserRequestedTorChange(true);await PendingTorSelection.WaitAsync(ct);await SaveTorAsync(ct);
+        await RuntimeCoordinator.ReconcileAsync(restart?ReconcileReason.ManualTorRestart:ReconcileReason.UserToggledTor,ct);
+    }
+    public async Task StopTorAsync(CancellationToken ct)
+    {UserRequestedTorChange(false);await PendingTorSelection.WaitAsync(ct);}
+    public async Task FetchTorBridgesAsync(CancellationToken ct)
+    {
+        var bridges=await TorBridgeDiscovery.FetchAsync(PhysicalNetwork.Capture(State.PhysicalInterface),ct);
+        State.Tor.Bridges=string.Join("\n",bridges);State.Tor.BridgeMode=TorBridgeMode.Custom;
+        await SaveTorAsync(ct);OnPropertyChanged(nameof(TorBridgeModeIndex));
+        TorVpnTestStatus=$"Получено obfs4-мостов от Tor Project: {bridges.Length}. Передача VPN проверяется отдельно.";
+    }
+    public async Task CheckBuiltinTorVpnAsync(CancellationToken ct)
+    {
+        var profile=MainProfile??throw new InvalidOperationException("Выберите TCP-профиль VPN.");
+        var copy=JsonSettings.Clone(profile);copy.FrontProxy.Mode=FrontProxyMode.BuiltInTor;
+        FrontProxySettings.Validate(copy,State.SocksPort);
+        await StartTorAsync(false,ct);
+        await Router.Tor.EnsureReadyAsync(JsonSettings.Clone(State.Tor),PhysicalNetwork.Capture(State.PhysicalInterface),ct);
+        var result=await Router.TestProfileAsync(copy,JsonSettings.Clone(State),ct);
+        TorVpnTestStatus=result.Success?"VPN через встроенный Tor передаёт HTTPS-данные.":"VPN через Tor не подтверждён: "+result.Error;
+    }
+    private string torVpnTestStatus="Tor готовность и реальная передача VPN проверяются отдельно.";
+    public string TorVpnTestStatus {get=>torVpnTestStatus;private set=>SetProperty(ref torVpnTestStatus,value);}
+    private readonly Dictionary<string, UpdateProgress> moduleProgress = new(StringComparer.OrdinalIgnoreCase);
+    public void ReportUpdateProgress(UpdateProgress value) => projection.Post(() =>
+    {
+        if(!ModuleUpdater.Keys.Contains(value.Key))return;
+        if (moduleProgress.TryGetValue(value.Key, out var previous) &&
+            (value.Operation < previous.Operation || value.Operation == previous.Operation && value.Sequence <= previous.Sequence)) return;
+        moduleProgress[value.Key] = value;
+        Modules.FirstOrDefault(row => row.Key == value.Key)?.ApplyProgress(value);
+        OnPropertyChanged(nameof(CanCleanupResources));
+    });
     public void Refresh() => projection.Post(RefreshCore);
 
     private Task RunBackgroundProfileTestsAsync(CancellationToken ct) => RunTestsAsync(async testToken =>
@@ -810,17 +1092,37 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IDesiredRunti
             SettingsMigration.Apply(State);
             // Selection IDs must survive collection reset; ComboBox resets SelectedItem while clearing.
             var mainId = State.MainProfileId; var ovpnId = State.OpenVpnProfileId;
-            Profiles.Clear(); VpnProfiles.Clear(); OpenVpnProfiles.Clear(); Rules.Clear();
+            // ListBox clears the two-way selection while its collection resets.
+            // A committed snapshot also replaces rule objects; restore by ID.
+            var selectedRuleId = SelectedRule?.Id;
+            Profiles.Clear(); VpnProfiles.Clear(); OpenVpnProfiles.Clear();
             foreach (var p in State.Profiles)
             {
                 if (OpenVpnConfiguration.MigrationDiagnostic(p) is {} diagnostic) { p.Result="Нужна совместимая конфигурация"; p.ResultDetails=diagnostic; }
                 Profiles.Add(p); if (p.IsOpenVpn) OpenVpnProfiles.Add(p); else VpnProfiles.Add(p);
             }
-            foreach (var r in State.Rules) Rules.Add(r);
+            // An unchanged list keeps its containers, selection and any active drag.
+            if (Json(Rules) != Json(State.Rules))
+            {
+                Rules.Clear();
+                foreach (var r in State.Rules) Rules.Add(r);
+            }
+            if (!PriorityItems.SequenceEqual(State.PriorityItems))
+            {
+                priorityEditor = new PriorityListEditor();
+                foreach (var i in State.PriorityItems) priorityEditor.Add(i);
+                PriorityItems.Clear();
+                foreach (var i in priorityEditor.Items) PriorityItems.Add(i);
+            }
+            SelectedRule = selectedRuleId is {} ruleId ? Rules.FirstOrDefault(r => r.Id == ruleId) : null;
             SettingsValidation.RepairSelections(State);
+            var selectedStrategyName = Path.GetFileName(SelectedStrategy?.File);
             var previous = Strategies.ToDictionary(s => s.File, StringComparer.OrdinalIgnoreCase);
             Strategies.Clear(); foreach (var s in Zapret.Strategies()) { var item=previous.GetValueOrDefault(s.File,s); if(!TestsBusy) item.RestoreHistory(State); Strategies.Add(item); }
-            SelectedStrategy = Strategies.FirstOrDefault(s => Path.GetFileName(s.File) == State.ZapretStrategy) ?? Strategies.FirstOrDefault();
+            var startupStrategy = Zapret.GetConfiguredStrategyPath(State);
+            SelectedStrategy = Strategies.FirstOrDefault(s => string.Equals(Path.GetFileName(s.File), selectedStrategyName, StringComparison.OrdinalIgnoreCase))
+                ?? Strategies.FirstOrDefault(s => s.File == startupStrategy);
+            RefreshAdapters();
         }
         catch (Exception ex)
         {
@@ -830,15 +1132,19 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IDesiredRunti
         {
             refreshing = false;
         }
+        OnPropertyChanged(nameof(TorBridgeModeIndex));
+        OnPropertyChanged(nameof(PriorityEnabled));
+        OnPropertyChanged(nameof(SelectedPhysicalAdapter));
         OnPropertyChanged(nameof(MainProfile)); OnPropertyChanged(nameof(OpenVpnProfile)); OnPropertyChanged(nameof(SelectedStrategy)); NotifyState();
     }
     public void NotifyState()
     {
-        if (!projection.CheckAccess()) { projection.Post(NotifyState); return; }
+        if (!projection.CheckAccess()) { projection.PostCoalesced("runtime",NotifyState); return; }
+        OnPropertyChanged(nameof(DesiredState));NotifyTorState();
         OnPropertyChanged(nameof(ActiveTrafficSummary)); OnPropertyChanged(nameof(ActiveTrafficDetails));
-        if (healthPort != Router.LatencyPort) { healthPort=Router.LatencyPort; healthDetails="Проверяю профиль и системный маршрут. Это займёт несколько секунд."; }
+        if (healthPort != Router.LatencyPort) { healthPort=Router.LatencyPort; VpnUpstreamDegraded=false; healthDetails="Проверяю профиль и системный маршрут. Это займёт несколько секунд."; }
         OnPropertyChanged(nameof(CanSelectOpenVpn)); OnPropertyChanged(nameof(OpenVpnProfile));
-        foreach (var property in new[] { nameof(HealthDetails), nameof(VpnStatus), nameof(VpnButton), nameof(OpenVpnStatus), nameof(OpenVpnButton), nameof(CanCancelOperation), nameof(CanCancelOpenVpn), nameof(ZapretStatus), nameof(Scenario), nameof(ProfileDetails), nameof(VpnConnected), nameof(LocalEndpoint), nameof(TelegramStatus), nameof(TelegramButton), nameof(TelegramRunning), nameof(TelegramReady), nameof(ZapretRunning) }) OnPropertyChanged(property);
+        foreach (var property in new[] { nameof(HealthDetails), nameof(VpnButton), nameof(OpenVpnStatus), nameof(OpenVpnButton), nameof(CanCancelOperation), nameof(CanCancelOpenVpn), nameof(ZapretStatus), nameof(Scenario), nameof(ProfileDetails), nameof(VpnConnected), nameof(TelegramStatus), nameof(TelegramButton), nameof(TelegramRunning), nameof(TelegramReady), nameof(ZapretRunning) }) OnPropertyChanged(property);
         foreach(var strategy in Strategies)
         {
             strategy.IsActive = Zapret.Running && Path.GetFileName(strategy.File) == Zapret.ActiveStrategy;
@@ -925,15 +1231,20 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IDesiredRunti
     public void ApplyModuleChecks(IReadOnlyList<ModuleCheck> checks)
     {
         Modules.Clear();
-        foreach (var check in checks) Modules.Add(CreateModuleRow(check));
+        foreach (var check in checks)
+        {
+            var row = CreateModuleRow(check);
+            if (moduleProgress.TryGetValue(check.Key, out var progress)) row.ApplyProgress(progress);
+            Modules.Add(row);
+        }
         var errors = checks.Count(c => c.Error.Length > 0);
         UpdateStatus = HasUpdates ? UpdateNotification : errors > 0 ? "Проверка выполнена частично" :
             checks.Any(c => c.Available) ? "Нет обновлений, доступных для установки" : "Все компоненты актуальны";
         if (errors > 0) UpdateStatus += $" · Не удалось проверить: {errors}";
     }
     private static string Json(object? value) => System.Text.Json.JsonSerializer.Serialize(value,JsonSettings.Options);
-    private static bool ProfileConnectionChanged(Profile? a,Profile? b) => a?.Id!=b?.Id || a?.Host!=b?.Host || a?.Port!=b?.Port || a?.Core!=b?.Core || a?.OutboundJson!=b?.OutboundJson || a?.OpenVpnConfig!=b?.OpenVpnConfig || a?.Username!=b?.Username || a?.Password!=b?.Password;
-    private bool RoutingChanged(AppSettings old,AppSettings next) => RoutingProperties.Any(name=>!Equals(typeof(AppSettings).GetProperty(name)!.GetValue(old),typeof(AppSettings).GetProperty(name)!.GetValue(next))) || Json(old.Rules)!=Json(next.Rules);
+    private static bool ProfileConnectionChanged(Profile? a,Profile? b) => a?.Id!=b?.Id || a?.Host!=b?.Host || a?.Port!=b?.Port || a?.Core!=b?.Core || a?.OutboundJson!=b?.OutboundJson || a?.OpenVpnConfig!=b?.OpenVpnConfig || a?.Username!=b?.Username || a?.Password!=b?.Password || !FrontProxySettings.Same(a?.FrontProxy,b?.FrontProxy);
+    private bool RoutingChanged(AppSettings old,AppSettings next) => RoutingProperties.Any(name=>!Equals(typeof(AppSettings).GetProperty(name)!.GetValue(old),typeof(AppSettings).GetProperty(name)!.GetValue(next))) || Json(old.Rules)!=Json(next.Rules) || old.PriorityEnabled != next.PriorityEnabled || !old.PriorityItems.SequenceEqual(next.PriorityItems);
     public async Task SetVpnEnabledAsync(bool enabled,CancellationToken ct,string? reason=null)
     {
         await CommitDraftAsync(ct);
@@ -965,8 +1276,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IDesiredRunti
         }
         NotifyState();
     }
-    public Task SaveAsync() => CommitDraftAsync(CancellationToken.None);
+    public async Task SaveAsync() { await PendingInterfaceScaleSave; await PendingAppearanceSave; await CommitDraftAsync(CancellationToken.None); }
     private Action? applicationUpdateShutdownCompleted;
+    // Exit-gate device: the update chain registers the proof callback here; whichever exit
+    // completes first — a reentrant ExitAsync (a drain is already in flight) or the drain
+    // itself — consumes it exactly once, so the chain's finally can no longer beat it.
+    internal void ConsumeShutdownProof() => Interlocked.Exchange(ref applicationUpdateShutdownCompleted, null)?.Invoke();
     public async Task LaunchApplicationUpdateAsync(string jobPath, Func<Task> exit, CancellationToken ct)
     {
         if (Busy || TestsBusy || CheckingUpdates || IsStartupRestoring || Recovering ||
@@ -1001,6 +1316,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IDesiredRunti
             throw new InvalidOperationException("Дождитесь завершения теста или отмените его перед установкой.");
         }
         bool telegramWasRunning=Telegram.Running;
+        bool torWasRunning=Router.Tor.Snapshot.ProcessId>0;
         await RuntimeCoordinator.RunModuleUpdateAsync(release.Key,async(restore,stop,token)=>
         {
             if(release.Key=="tg-ws-proxy"&&telegramWasRunning)await Telegram.StopAsync();
@@ -1014,12 +1330,33 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IDesiredRunti
                         catch{await Telegram.StopAsync();throw;}
                     }
                     await restore(healthToken);
+                    if(release.Key=="tor"&&torWasRunning&&GetCurrentDesiredState().TorEnabled)
+                    {
+                        await Router.Tor.StartAsync(JsonSettings.Clone(State.Tor),PhysicalNetwork.Capture(State.PhysicalInterface),healthToken);
+                        using var controlTimeout=CancellationTokenSource.CreateLinkedTokenSource(healthToken);controlTimeout.CancelAfter(TimeSpan.FromSeconds(25));
+                        while(Router.Tor.Snapshot.State is TorState.Starting or TorState.Off)await Task.Delay(100,controlTimeout.Token);
+                        if(Router.Tor.Snapshot.State is not (TorState.Bootstrapping or TorState.Ready))throw new IOException("Tor не подтвердил собственный Control Protocol после обновления.");
+                    }
                 },async()=>{if(release.Key=="tg-ws-proxy")await Telegram.StopAsync();await stop();});
             }
             finally
             {
+                // Recovery must not REPLACE the original install error (or surface as
+                // «Операция отменена»): log failures, like the rollback path does.
                 if(release.Key=="tg-ws-proxy"&&telegramWasRunning&&!Telegram.Running)
-                {using var recovery=new CancellationTokenSource(TimeSpan.FromSeconds(15));await Telegram.StartAsync(CommittedSnapshot,recovery.Token);}
+                {
+                    try{using var recovery=new CancellationTokenSource(TimeSpan.FromSeconds(15));await Telegram.StartAsync(CommittedSnapshot,recovery.Token);}
+                    catch(Exception ex){WriteLog($"UPDATE_INSTALL_RECOVERY module={release.Key} result=telegram-restart-failed error={ex.Message}");}
+                }
+                if(release.Key=="tor"&&torWasRunning&&GetCurrentDesiredState().TorEnabled&&Router.Tor.Snapshot.State==TorState.Off)
+                {
+                    try
+                    {
+                        using var recovery=new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                        await Router.Tor.StartAsync(JsonSettings.Clone(State.Tor),PhysicalNetwork.Capture(State.PhysicalInterface),recovery.Token);
+                    }
+                    catch(Exception ex){WriteLog($"UPDATE_INSTALL_RECOVERY module={release.Key} result=tor-restart-failed error={ex.Message}");}
+                }
                 NotifyState();
             }
         },ct);
@@ -1069,7 +1406,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IDesiredRunti
         var telegramWasRunning =
             Telegram.Running;
 
-        await RuntimeCoordinator.RunModuleUpdateAsync(
+        await Updater.RunRollbackWithProgressAsync(key, checking => RuntimeCoordinator.RunModuleUpdateAsync(
             key,
             async(restore,stop,token) =>
             {
@@ -1085,14 +1422,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IDesiredRunti
 
                 try
                 {
-                    Updater.Rollback(
-                        key);
+                    await Task.Run(() => Updater.Rollback(key), token);
 
                     swapped =
                         true;
 
                     WriteLog(
                         $"UPDATE_ROLLBACK module={key} result=swapped");
+                    checking();
 
                     if(key=="tg-ws-proxy" &&
                        telegramWasRunning)
@@ -1123,7 +1460,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IDesiredRunti
                 catch(Exception rollbackFailure)
                 {
                     if(!swapped)
+                    {
+                        WriteLog(
+                            $"UPDATE_ROLLBACK module={key} result=failed errorClass={rollbackFailure.GetType().Name}");
+
                         throw;
+                    }
 
                     WriteLog(
                         $"UPDATE_ROLLBACK module={key} result=health-failed reverting=true error={rollbackFailure.Message}");
@@ -1201,7 +1543,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IDesiredRunti
                     NotifyState();
                 }
             },
-            ct);
+            ct));
     }
     public async Task ApplyRoutesAsync(CancellationToken ct)
     {
@@ -1216,6 +1558,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IDesiredRunti
         desired.TestIntervalSeconds=Math.Max(1,desired.TestIntervalSeconds); desired.TestTimeoutSeconds=Math.Clamp(desired.TestTimeoutSeconds,2,60); desired.FailureThreshold=Math.Clamp(desired.FailureThreshold,2,10);
         var baseline=JsonSettings.Clone(committed);
         var changes=typeof(AppSettings).GetProperties().Where(p=>p.CanWrite && Json(p.GetValue(desired))!=Json(p.GetValue(baseline))).ToArray();
+        var physicalInterfaceChanged = changes.Any(p => p.Name == nameof(AppSettings.PhysicalInterface));
         return UpdateSettingsAsync(next=>
         {
             foreach(var property in changes)
@@ -1227,7 +1570,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IDesiredRunti
             }
         }, ct: ct, validateExtra: async (s, t) =>
         {
-            if (!string.IsNullOrEmpty(s.PhysicalInterface))
+            // Reject newly selected unavailable adapters without blocking unrelated edits when a previously saved adapter is disconnected.
+            if (physicalInterfaceChanged && !string.IsNullOrEmpty(s.PhysicalInterface))
             {
                 await Task.Run(() => PhysicalNetwork.CaptureExact(s.PhysicalInterface), t);
             }
@@ -1261,7 +1605,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IDesiredRunti
                 }
                 return current;
             }, ct);
-            if (RoutingChanged(old, next) || ProfileConnectionChanged(old.Profiles.FirstOrDefault(p => p.Id == old.MainProfileId), next.Profiles.FirstOrDefault(p => p.Id == next.MainProfileId)))
+            if (RoutingChanged(old, next) || DesiredState.TorEnabled && Json(old.Tor)!=Json(next.Tor) || ProfileConnectionChanged(old.Profiles.FirstOrDefault(p => p.Id == old.MainProfileId), next.Profiles.FirstOrDefault(p => p.Id == next.MainProfileId)))
                 RuntimeCoordinator.RequestReconcile(ReconcileReason.UserChangedSettings);
             projection.Post(() => Theme.Apply(State));
         }
@@ -1276,20 +1620,23 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IDesiredRunti
     {
         next.CopyFrom(SubscriptionMerge.Prepare(next,id,profiles,approveSecurityChanges));
     },ct:ct,expectedRevision:expectedRevision);
-    public async Task<string> RefreshSubscriptionAsync(Guid id, CancellationToken ct, bool approveSecurityChanges = false, ImportResult? approvedDocument = null, long? approvedRevision = null)
+    public async Task<string> RefreshSubscriptionAsync(Guid id, CancellationToken ct, bool approveSecurityChanges = false, ImportResult? approvedDocument = null, long? approvedRevision = null, bool restoreExclusions = false)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, maintenanceLifetime.Token);
         ct = linked.Token;
         await subscriptionRefreshGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            var revision = approvedRevision ?? ConfigRepository.Snapshot.Revision;
             var sub = ConfigRepository.CurrentSettings.Subscriptions.Single(s => s.Id == id);
             var document = approvedDocument ?? ProfileImporter.ParseForImport(await new SubscriptionClient().ReadAsync(sub.Url, sub.AllowInsecureTransport, ct).ConfigureAwait(false), sub.Name);
+            // NET-1b: capture the revision at the check/apply point. A background bump
+            // during the 25-second download (learned routes, failover, user edits) then
+            // cannot manufacture a false conflict — the check sees the revision applied with.
+            var revision = approvedRevision ?? ConfigRepository.Snapshot.Revision;
             string summary = "";
             await UpdateSettingsAsync(next =>
             {
-                var merged = SubscriptionMerge.Apply(next, id, document, approveSecurityChanges);
+                var merged = SubscriptionMerge.Apply(next, id, document, approveSecurityChanges, restoreExclusions);
                 next.CopyFrom(merged.Settings);
                 summary = merged.Summary(document.ReceivedCount > 0 ? document.ReceivedCount : document.Profiles.Count + document.Errors.Count);
             }, ct:ct, expectedRevision:revision).ConfigureAwait(false);
@@ -1342,11 +1689,15 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IDesiredRunti
         var ids = targets.Select(p => p.Id).ToHashSet();
         next.Profiles.RemoveAll(p => ids.Contains(p.Id)); SettingsValidation.RepairSelections(next);
     },ct:ct);
-    public Task ImportProfilesAsync(IEnumerable<Profile> profiles,Subscription? subscription=null) => UpdateSettingsAsync(next=>
+    public Task RestoreSubscriptionExclusionsAsync(Guid id, CancellationToken ct = default) => UpdateSettingsAsync(next =>
     {
-        var incoming=profiles.Select(JsonSettings.Clone).ToArray();
-        foreach(var profile in incoming.Where(p=>p.IsOpenVpn)) OpenVpnConfiguration.ValidateNewImport(profile.OpenVpnConfig);
-        if(subscription!=null) next.CopyFrom(SubscriptionMerge.Import(next, subscription, incoming));
+        SubscriptionMerge.ClearExclusions(next, id);
+    }, ct: ct);
+    public Task ImportProfilesAsync(IEnumerable<Profile> profiles, Subscription? subscription = null, bool restoreExclusions = false) => UpdateSettingsAsync(next =>
+    {
+        var incoming = profiles.Select(JsonSettings.Clone).ToArray();
+        foreach (var profile in incoming.Where(p => p.IsOpenVpn)) OpenVpnConfiguration.ValidateNewImport(profile.OpenVpnConfig);
+        if (subscription != null) next.CopyFrom(SubscriptionMerge.Import(next, subscription, incoming, restoreExclusions));
         else next.Profiles.AddRange(incoming);
         SettingsValidation.RepairSelections(next);
     });
@@ -1432,7 +1783,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IDesiredRunti
             UpdateDesiredState(d => d with { ZapretEnabled = true });
             await RuntimeCoordinator.ReconcileAsync(ReconcileReason.UserToggledZapret, ct);
             if (!Zapret.ConfirmValidatedStrategy(CommittedSnapshot,best.File))
-                throw new IOException("Выбранная стратегия не совпадает с запущенным Zapret. Обход не подтверждён.");
+                throw new IOException("Выбранная стратегия не совпадает с запущенным Zapret.");
+            SelectedStrategy = Strategies.FirstOrDefault(strategy => strategy.File == best.File);
             NotifyState();
         }
         WriteLog(best==null?"Рабочая стратегия для всех HTTPS-проверок не найдена.":"Лучший HTTPS результат: "+best.Name);
@@ -1467,14 +1819,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IDesiredRunti
             var appearance = appearanceChanged ? AppearanceValues.From(State) : Store.AppearancePreference.Load(AppearanceValues.From(value));
             appearance.Apply(value);
             appearance.Apply(committed);
-            var results = Profiles.ToDictionary(p => p.Id, p => (p.Host, p.Port, p.Protocol, p.Core, p.OutboundJson, p.Result, p.ResultDetails, p.TrafficResult, p.TrafficDetails));
+            var results = Profiles.ToDictionary(p => p.Id, p => (p.Host, p.Port, p.Protocol, p.Core, p.OutboundJson, FrontProxy:JsonSettings.Clone(p.FrontProxy), p.Result, p.ResultDetails, p.TrafficResult, p.TrafficDetails));
             publishing = true;
             try
             {
                 State.CopyFrom(value);
                 foreach (var p in State.Profiles)
                     if (results.TryGetValue(p.Id, out var prior) && p.Host == prior.Host && p.Port == prior.Port &&
-                        p.Protocol == prior.Protocol && p.Core == prior.Core && p.OutboundJson == prior.OutboundJson)
+                        p.Protocol == prior.Protocol && p.Core == prior.Core && p.OutboundJson == prior.OutboundJson && FrontProxySettings.Same(p.FrontProxy,prior.FrontProxy))
                     {
                         p.Result = prior.Result;
                         p.ResultDetails = prior.ResultDetails;
@@ -1487,7 +1839,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IDesiredRunti
             {
                 publishing = false;
             }
-            foreach (var name in new[] { nameof(ModeIndex), nameof(YouTubeIndex), nameof(DiscordIndex), nameof(TelegramSocks), nameof(TelegramVpnDefault), nameof(TelegramRouteDescription) })
+            foreach (var name in new[] { nameof(ModeIndex), nameof(YouTubeIndex), nameof(DiscordIndex), nameof(SelectedPhysicalAdapter), nameof(TelegramSocks), nameof(TelegramVpnDefault), nameof(TelegramRouteDescription), nameof(ZapretStatus) })
                 OnPropertyChanged(name);
         }
         catch (Exception ex)
@@ -1506,6 +1858,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IDesiredRunti
                 if(Router.OpenVpn.Running && Router.OpenVpn.ActiveProfileId==edited.Id) throw new InvalidOperationException("Остановите текущий OpenVPN перед изменением его параметров.");
                 var index=next.Profiles.FindIndex(p=>p.Id==edited.Id); if(index<0) throw new InvalidOperationException("Профиль уже удалён.");
                 next.Profiles[index]=JsonSettings.Clone(edited);
+                if(edited.FrontProxy.IsBuiltInTor)next.Tor.Enabled=true;
             },ct:ct,validateExtra:(s,t)=>Router.ValidateProfileConfigurationAsync(edited,s,t));
         }
         finally {Busy=false;}
@@ -1561,7 +1914,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IDesiredRunti
     {
         maintenance.Dispose();
         maintenanceLifetime.Cancel(); NetworkMonitor.Dispose();
-        if(disposed)return; FlushInterfaceScalePreference(); FlushAppearancePreference(); disposed=true; State.PropertyChanged-=StateChanged;
+        if(disposed)return; FlushInterfaceScalePreference(); FlushAppearancePreference(); disposed=true;projection.Dispose(); State.PropertyChanged-=StateChanged;
         Store.Diagnostic -= WriteLog;
         HealthMonitor.Dispose();
         systemTunnelHealth.Dispose();
@@ -1587,16 +1940,30 @@ public sealed class MainViewModel : ObservableObject, IDisposable, IDesiredRunti
             try { await RuntimeCoordinator.StopForShutdownAsync(); await Telegram.StopAsync(); }
             finally {settingsGate.Release();}
         }
-        Interlocked.Exchange(ref applicationUpdateShutdownCompleted, null)?.Invoke();
+        ConsumeShutdownProof();
     }
+    private readonly SemaphoreSlim stopComponentsGate = new(1);
     public async Task StopComponentsAsync()
     {
-        selectionChange.Cancel();
-        TestsCancellation.Cancel();
-        try { if (Telegram.Running) await Telegram.StopAsync(); } catch { }
-        UpdateDesiredState(d => d with { MainVpnEnabled = false, ZapretEnabled = false, OpenVpnEnabled = false });
-        await RuntimeCoordinator.ReconcileAsync(ReconcileReason.UserStopAll, CancellationToken.None);
-        NotifyState();
+        await stopComponentsGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            selectionChange.Cancel();
+            TestsCancellation.Cancel();
+            try { WorkCancellation.Cancel(); } catch (ObjectDisposedException) { }
+            try { if (Telegram.Running) await Telegram.StopAsync(); } catch { }
+            UpdateDesiredState(d => d with { MainVpnEnabled = false, TorEnabled = false, ZapretEnabled = false, OpenVpnEnabled = false });
+            RuntimeCoordinator.RequestReconcile(ReconcileReason.UserStopAll);
+            await RuntimeCoordinator.ReconcileAsync(ReconcileReason.UserStopAll, CancellationToken.None);
+            if (Router.Running || Router.OpenVpn.IsRunning || Router.Tor.Snapshot.State != TorState.Off || !Router.OpenVpnGatewayReady || Zapret.Running)
+                await RuntimeCoordinator.StopLeftoverRuntimeAsync();
+            NotifyState();
+            NotifyTorState();
+        }
+        finally
+        {
+            stopComponentsGate.Release();
+        }
     }
 }
 public sealed class ModuleRow : ObservableObject
@@ -1628,6 +1995,7 @@ public sealed class ModuleRow : ObservableObject
     public string DisplayName =>
         Key switch
         {
+            "tor" => "Tor",
             "geoip" => "GeoIP",
             "geosite" => "GeoSite",
             "netcat" => "NetCat",
@@ -1642,6 +2010,7 @@ public sealed class ModuleRow : ObservableObject
     public string Description =>
         Key switch
         {
+            "tor" => "Встроенный Tor · TCP-транспорт до VPN",
             "geoip" =>
                 "Геоданные · страны и сети · Loyalsoldier",
 
@@ -1708,7 +2077,29 @@ public sealed class ModuleRow : ObservableObject
             ? $"Откатить на {PreviousVersion}"
             : "Откат недоступен";
 
-    public string Status { get; }
+    private readonly string status;
+    private UpdateProgress? update;
+    public string Status => update?.Status ?? status;
+    public double UpdatePercent => update?.Percent ?? 0;
+    public bool UpdateIndeterminate => update?.Indeterminate ?? false;
+    public bool ShowProgress => update != null && update.Phase is not (UpdateProgressPhase.Failed or UpdateProgressPhase.Cancelled);
+    public bool UpdateActive=>update!=null&&update.Phase is not (UpdateProgressPhase.Completed or UpdateProgressPhase.Failed or UpdateProgressPhase.Cancelled);
+    public string DownloadSpeed => update is { Phase: UpdateProgressPhase.Downloading, BytesPerSecond: > 0 } p
+        ? p.BytesPerSecond >= 1024 * 1024 ? $"{p.BytesPerSecond / (1024 * 1024):0.0} МБ/с"
+        : p.BytesPerSecond >= 1024 ? $"{p.BytesPerSecond / 1024:0.0} КБ/с" : $"{p.BytesPerSecond:0} Б/с" : "";
+    public string UpdateDetails => update is { Phase: UpdateProgressPhase.Downloading } p
+        ? p.TotalBytes is > 0 ? $"{p.Bytes / 1048576d:0.0} / {p.TotalBytes / 1048576d:0.0} МБ"
+        : $"{p.Bytes / 1048576d:0.0} МБ · размер неизвестен" : Status;
+    public void ApplyProgress(UpdateProgress value)
+    {
+        if (value.Kind == ModuleUpdateKind.Standard && value.Version.Length > 0 &&
+            value.Version != (Check.Release?.Version ?? Installed)) return;
+        if (value.Key != Key || update != null && (value.Operation < update.Operation ||
+            value.Operation == update.Operation && value.Sequence <= update.Sequence)) return;
+        update = value;
+        foreach (var property in new[] { nameof(Status), nameof(UpdatePercent), nameof(UpdateIndeterminate),
+            nameof(ShowProgress), nameof(UpdateActive), nameof(DownloadSpeed), nameof(UpdateDetails) }) OnPropertyChanged(property);
+    }
 
     private bool selected;
 
@@ -1734,17 +2125,17 @@ public sealed class ModuleRow : ObservableObject
 
         if(pinned)
         {
-            Status =
+            status =
                 $"Версия {Installed} закреплена";
         }
         else if(!checkedAlready)
         {
-            Status =
+            status =
                 "Ожидает проверки";
         }
         else
         {
-            Status =
+            status =
                 check.Status;
         }
 

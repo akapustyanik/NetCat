@@ -31,12 +31,15 @@ public static partial class UpdateChannel
             throw new InvalidDataException("Недопустимое состояние восстановления обновления.");
         var job = (await ReadLaunchJobAsync(jobPath, CancellationToken.None)) with { ResumeToken = resumeToken };
         var stage = job.Stage;
-        var helper=Path.Combine(stage,"NetCat.Update.exe");
-        using var helperLease=new FileStream(helper,FileMode.Open,FileAccess.Read,FileShare.Read);
-        UpdateAuthentication.HelperHash(Hash(Environment.ProcessPath!),SHA256.HashData(helperLease));
+        var helper=PortableUpdate.SafePath(stage,SeparateUpdater.StagedName);
+        var worker = job.UpdaterSha256 is null ? null : (await ReleaseTrust.ReadSignedStageAsync(job, CancellationToken.None)).Updater;
+        using var helperLease = worker is null
+            ? new FileStream(helper, FileMode.Open, FileAccess.Read, FileShare.Read)
+            : SeparateUpdater.Acquire(Environment.ProcessPath!, helper, worker);
+        if (worker is null) UpdateAuthentication.HelperHash(Hash(Environment.ProcessPath!), SHA256.HashData(helperLease));
         var name="NetCat.Update."+Guid.NewGuid().ToString("N");
         using var pipe=new NamedPipeServerStream(name,PipeDirection.InOut,1,PipeTransmissionMode.Byte,PipeOptions.Asynchronous|PipeOptions.CurrentUserOnly);
-        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var deadline=new CancellationTokenSource(worker is null ? TimeSpan.FromSeconds(15) : TimeSpan.FromMinutes(6));
         var start=new ProcessStartInfo(helper) {UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden};
         start.ArgumentList.Add("--apply-update"); start.ArgumentList.Add(name);
         using var process=Process.Start(start) ?? throw new IOException("Не удалось запустить помощник.");
@@ -45,9 +48,12 @@ public static partial class UpdateChannel
         UpdateAuthentication.Receiver(process.Id,checked((int)receiver));
         using var writer=new StreamWriter(pipe,leaveOpen:true) {AutoFlush=true}; using var reader=new StreamReader(pipe,leaveOpen:true);
         await writer.WriteLineAsync(JsonSerializer.Serialize(job).AsMemory(),deadline.Token);
-        if(await reader.ReadLineAsync(deadline.Token)!="ready") throw new IOException("Помощник отклонил задание.");
+        var reply = await reader.ReadLineAsync(deadline.Token);
+        if (reply != "ready")
+            throw new IOException(reply is { Length: > 7 and <= 2000 } && reply.StartsWith("error: ", StringComparison.Ordinal)
+                ? reply[7..] : "Помощник отклонил задание.");
     }
-    public static async Task ReceiveAndApplyAsync(string pipeName)
+    public static async Task ReceiveAndApplyAsync(string pipeName, string? workerVersion = null)
     {
         // No JSON file supplied on the command line is ever opened by this entry point.
         UpdateAuthentication.PipeName(pipeName);
@@ -60,13 +66,20 @@ public static partial class UpdateChannel
         if(!OpenProcessToken(parent.Handle,8,out var token)) throw new InvalidDataException("Не определены права отправителя.");
         using(token) if(!GetTokenInformation(token,20,out int elevated,sizeof(int),out _) || elevated==0) throw new InvalidDataException("Отправитель не является привилегированной копией NetCat.");
         var original=parent.MainModule?.FileName ?? throw new InvalidDataException("Нет пути отправителя.");
-        UpdateAuthentication.HelperHash(Hash(original),Hash(Environment.ProcessPath!));
+        byte[]? parentHash = null;
+        if (workerVersion is null)
+        {
+            parentHash = Hash(original);
+            UpdateAuthentication.HelperHash(parentHash, Hash(Environment.ProcessPath!));
+        }
         using var reader=new StreamReader(pipe,leaveOpen:true); using var writer=new StreamWriter(pipe,leaveOpen:true) {AutoFlush=true};
         var line=await reader.ReadLineAsync(deadline.Token) ?? throw new InvalidDataException("Пустое задание.");
         if(line.Length>65536) throw new InvalidDataException("Слишком большое задание.");
         var job=JsonSerializer.Deserialize<UpdateJob>(line) ?? throw new InvalidDataException("Пустое задание.");
         var root=Path.GetDirectoryName(original)!;
-        UpdateAuthentication.Job(job,new(parent.Id,parent.StartTime.ToUniversalTime().Ticks,original,true,Hash(original)),stage,Hash(Environment.ProcessPath!));
+        UpdateAuthentication.JobIdentity(job, new(parent.Id,parent.StartTime.ToUniversalTime().Ticks,original,true,parentHash ?? []), stage);
+        if ((job.UpdaterSha256 is null) != (workerVersion is null) || (workerVersion is not null && job.RecoveryOnly))
+            throw new InvalidDataException("Задание предназначено для другого обновлятора.");
         if (job.RecoveryOnly)
         {
             var backup = ValidateRecoveryJob(job);
@@ -75,9 +88,42 @@ public static partial class UpdateChannel
             await ApplyRecoveryAsync(job with { Root=root, Stage=stage });
             return;
         }
-        await ReleaseTrust.VerifyStageAsync(job, deadline.Token);
-        PublisherTrust.RequireSamePublisher(original, PortableUpdate.SafePath(Path.Combine(stage,"payload"), "NetCat.exe"));
-        await writer.WriteLineAsync("ready".AsMemory(),deadline.Token);
-        await PortableUpdate.ApplyAuthenticatedJobAsync(job with {Root=root,Stage=stage});
+        var sourceVersion = workerVersion is null ? null : FileVersionInfo.GetVersionInfo(original).ProductVersion?.Split('+')[0];
+        if (workerVersion is not null && !ReleaseTrust.IsReleaseVersion(sourceVersion))
+            throw new InvalidDataException("Не определена версия установленного NetCat.");
+        if (workerVersion is null)
+        {
+            await ReleaseTrust.VerifyStageAsync(job, deadline.Token);
+            PublisherTrust.RequireSamePublisher(original, PortableUpdate.SafePath(Path.Combine(stage,"payload"), "NetCat.exe"));
+            await writer.WriteLineAsync("ready".AsMemory(),deadline.Token);
+        }
+        else
+        {
+            using var preparation = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+            try
+            {
+                using var stageLease = new FileStream(PortableUpdate.SafePath(stage, "active.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                var manifest = await ReleaseTrust.VerifyStageAsync(job, preparation.Token, sourceVersion, workerVersion);
+                if (manifest.Updater!.Version != workerVersion) throw new InvalidDataException("Версия обновлятора не соответствует заданию.");
+                using var workerLease = SeparateUpdater.Acquire(original, Environment.ProcessPath!, manifest.Updater);
+                using (var updateLease = new FileStream(PortableUpdate.SafePath(root, "metadata/update.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+                {
+                    DurableUpdate.RequireReadyForUpdate(root);
+                    SeparateUpdater.RequireMonotonicVersion(root, manifest.Updater);
+                }
+                var payload = PortableUpdate.SafePath(stage, "payload");
+                if (Directory.Exists(payload)) DurableUpdate.DeleteTree(stage, "payload");
+                await PortableUpdate.VerifyPreparedPayloadAsync(manifest, stage, root, job.Pinned.ToHashSet(), job.ApplicationOnly, original, preparation.Token);
+            }
+            catch (Exception error)
+            {
+                // The application can retry this prepared job. The next worker clears any partial extraction.
+                try { await writer.WriteLineAsync(("error: " + error.Message.Replace('\r', ' ').Replace('\n', ' ')).AsMemory(), preparation.Token); }
+                catch (Exception pipeError) when (pipeError is IOException or OperationCanceledException) { }
+                throw;
+            }
+            await writer.WriteLineAsync("ready".AsMemory(), preparation.Token);
+        }
+        await PortableUpdate.ApplyAuthenticatedJobAsync(job with {Root=root,Stage=stage}, sourceVersion, workerVersion);
     }
 }

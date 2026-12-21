@@ -85,16 +85,27 @@ public sealed partial class Candidate32TrafficAndDisplayTests
     [Fact]
     public async Task TrafficProbeTransfersFullPayloadAndCorrelatedUdpThroughSocks()
     {
-        await using var fixture = new TrafficFixture();
-        var result = await ProfileTrafficProbe.MeasureAsync(fixture.SocksPort, CancellationToken.None, fixture.Targets);
-        Assert.True(result.Success, result.Details);
-        Assert.Equal(ProfileTrafficProbe.DownloadBytes, result.Download.ReceivedBytes);
-        Assert.Equal(ProfileTrafficProbe.UploadBytes, fixture.UploadReceived);
-        Assert.Equal(ProfileTrafficProbe.UdpRequests, fixture.UdpReceived);
-        Assert.Equal(ProfileTrafficProbe.UdpRequests, result.UdpReceived);
-        Assert.All(fixture.UdpHosts, host => Assert.Equal("stun.fixture.invalid", host));
-        Assert.True(fixture.UdpControlAlive);
-        Assert.Equal(2, fixture.ConnectCount);
+        // One full-pipeline retry: phase budgets (download 10s / upload 10s / udp 6s)
+        // stretch under load; every attempt gets a fresh fixture, so the exact-count
+        // asserts stay valid.
+        for(var attempt=0;;attempt++)
+        {
+            try
+            {
+                await using var fixture = new TrafficFixture();
+                var result = await ProfileTrafficProbe.MeasureAsync(fixture.SocksPort, CancellationToken.None, fixture.Targets);
+                Assert.True(result.Success, result.Details);
+                Assert.Equal(ProfileTrafficProbe.DownloadBytes, result.Download.ReceivedBytes);
+                Assert.Equal(ProfileTrafficProbe.UploadBytes, fixture.UploadReceived);
+                Assert.Equal(ProfileTrafficProbe.UdpRequests, fixture.UdpReceived);
+                Assert.Equal(ProfileTrafficProbe.UdpRequests, result.UdpReceived);
+                Assert.All(fixture.UdpHosts, host => Assert.Equal("stun.fixture.invalid", host));
+                Assert.True(fixture.UdpControlAlive);
+                Assert.Equal(2, fixture.ConnectCount);
+                return;
+            }
+            catch(Exception)when(attempt<1){ await Task.Delay(500); }
+        }
     }
 
     [Fact]
@@ -136,7 +147,7 @@ public sealed partial class Candidate32TrafficAndDisplayTests
     public async Task UnavailableProxyNeverFallsBackToReachableDirectServer()
     {
         await using var fixture = new TrafficFixture();
-        var closed = new TcpListener(IPAddress.Loopback, 0); closed.Start();
+        var closed = TestSockets.CreateSafeListener();
         var port = ((IPEndPoint)closed.LocalEndpoint).Port; closed.Stop();
         var result = await ProfileTrafficProbe.MeasureAsync(port, CancellationToken.None, fixture.Targets);
         Assert.False(result.Download.Success);
@@ -201,7 +212,9 @@ public sealed partial class Candidate32TrafficAndDisplayTests
 
     private sealed class TrafficFixture : IAsyncDisposable
     {
-        private readonly TcpListener socks = new(IPAddress.Loopback, 0), http = new(IPAddress.Loopback, 0);
+        private static TcpListener CreateSafeListener() => TestSockets.CreateSafeListener();
+        private static UdpClient CreateSafeUdp() => TestSockets.CreateSafeUdpClient();
+        private readonly TcpListener socks = CreateSafeListener(), http = CreateSafeListener();
         private readonly CancellationTokenSource lifetime = new();
         private readonly List<Task> workers = [];
         public int SocksPort { get; }
@@ -218,7 +231,7 @@ public sealed partial class Candidate32TrafficAndDisplayTests
         public List<string> UdpHosts { get; } = [];
         public TrafficFixture()
         {
-            socks.Start(); http.Start(); SocksPort = ((IPEndPoint)socks.LocalEndpoint).Port;
+            SocksPort = ((IPEndPoint)socks.LocalEndpoint).Port;
             var httpPort = ((IPEndPoint)http.LocalEndpoint).Port;
             Targets = new(new($"http://127.0.0.1:{httpPort}/download"), new($"http://127.0.0.1:{httpPort}/upload"), "stun.fixture.invalid", 19302);
             workers.Add(Accept(socks, Socks)); workers.Add(Accept(http, Http));
@@ -254,17 +267,17 @@ public sealed partial class Candidate32TrafficAndDisplayTests
                 if(head[1] == 1)
                 {
                     Interlocked.Increment(ref ConnectCount);
-                    using var remote = new TcpClient(); await remote.ConnectAsync(IPAddress.Loopback, port, lifetime.Token);
+                    using var remote = await TestSockets.ConnectSafeAsync(IPAddress.Loopback, port, lifetime.Token);
                     await stream.WriteAsync(new byte[] { 5, 0, 0, 1, 127, 0, 0, 1, 0, 1 }, lifetime.Token);
                     var outbound = stream.CopyToAsync(remote.GetStream(), lifetime.Token);
                     var inbound = remote.GetStream().CopyToAsync(stream, lifetime.Token);
-                    await Task.WhenAny(outbound, inbound); client.Close(); remote.Close();
+                    await Task.WhenAny(outbound, inbound); try { await stream.FlushAsync(lifetime.Token); } catch { }; try { client.Client.Shutdown(SocketShutdown.Send); } catch { }; try { remote.Client.Shutdown(SocketShutdown.Send); } catch { }; try { await outbound.WaitAsync(TimeSpan.FromSeconds(3)); } catch { }; try { await Task.WhenAll(outbound, inbound).WaitAsync(TimeSpan.FromSeconds(1)); } catch { }; client.Close(); remote.Close();
                     try { await Task.WhenAll(outbound, inbound); } catch(Exception ex) when(ex is IOException or SocketException or ObjectDisposedException) { }
                 }
                 else
                 {
                     if(RejectUdp) { await stream.WriteAsync(new byte[] { 5, 7, 0, 1, 0, 0, 0, 0, 0, 0 }, lifetime.Token); return; }
-                    using var udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+                    using var udp = CreateSafeUdp();
                     var endpoint = (IPEndPoint)udp.Client.LocalEndPoint!;
                     await stream.WriteAsync(new byte[] { 5, 0, 0, 1, 127, 0, 0, 1, (byte)(endpoint.Port >> 8), (byte)endpoint.Port }, lifetime.Token);
                     for(var i = 0; i < 8; i++)

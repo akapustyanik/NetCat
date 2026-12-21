@@ -1,10 +1,27 @@
 using NetCat.Core;
 using NetCat.Engine;
+using NetCat.Network;
 using Xunit;
 
 namespace NetCat.Tests;
 public sealed class ZapretStrategyTests
 {
+    [Fact]
+    public void StartupUsesTheTestedScenarioFallbackOnlyWithoutAnExplicitStrategy()
+    {
+        string[] candidates = ["general (ALT).bat", "general (ALT4).bat"];
+        var settings = new AppSettings { YouTube = ServiceRoute.Zapret, Discord = ServiceRoute.Zapret };
+        settings.BestZapretByScenario[settings.Scenario] = candidates[1];
+        var passed = new ZapretTestRecord(candidates[1], settings.Scenario, DateTimeOffset.UtcNow, "", "", true, 1, 1, "");
+        settings.ZapretResults.Add(passed);
+        Assert.Equal(candidates[1], ZapretService.SelectStrategyPath(settings, candidates));
+        settings.ZapretStrategy = candidates[0];
+        Assert.Equal(candidates[0], ZapretService.SelectStrategyPath(settings, candidates));
+        settings.ZapretStrategy = "";
+        settings.ZapretResults.Add(passed with { Passed = false, At = passed.At.AddSeconds(1) });
+        Assert.Equal(candidates[0], ZapretService.SelectStrategyPath(settings, candidates));
+    }
+
     private static List<string[]> Groups(string[] args)
     {
         var result = new List<string[]>(); var group = new List<string>();

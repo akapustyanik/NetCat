@@ -49,6 +49,16 @@ public sealed class ApplicationUpdateHandoffTests : IDisposable
     }
 
     [Fact]
+    public async Task ShortReadLockDoesNotLoseTheOnlyResumeAttempt()
+    {
+        var store=new ApplicationUpdateResumeStore(root);var identity=PortableUpdate.ResumeIdentity(Job);
+        var token=store.Create(root,identity,"1.0.3","1.0.4",true);
+        using var reader=new FileStream(Path.Combine(root,"update-resume",token+".dpapi"),FileMode.Open,FileAccess.Read,FileShare.Read);
+        var attempt=Task.Run(()=>store.Consume(token,identity,root,"1.0.4"));
+        await Task.Delay(25);reader.Dispose();
+        Assert.NotNull(await attempt);Assert.Null(store.Consume(token,identity,root,"1.0.4"));
+    }
+    [Fact]
     public async Task ConcurrentRestartsCannotBothConsumeTheResumeTicket()
     {
         var store = new ApplicationUpdateResumeStore(root);
@@ -210,7 +220,7 @@ public sealed partial class Candidate32UiAuditTests
             Assert.Equal("Обновить выбранные", button.Content);
             Assert.Null(typeof(MainWindow).GetMethod("InstallDownloaded_Click", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance));
         }
-        finally { window.Close(); }
+        finally { window.CloseTestWindow(); }
         return Task.CompletedTask;
     });
 }

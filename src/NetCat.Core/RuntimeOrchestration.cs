@@ -58,12 +58,15 @@ public enum ReconcileReason
     UserToggledTun,
     UserToggledZapret,
     UserToggledOpenVpn,
+    UserToggledTor,
+    ManualTorRestart,
     UserStopAll,
     VpnFailover,
     UserSelectedVpnProfile,
     ZapretProcessExited,
     ExternalConditionResolved,
-    ZapretConfigurationChanged
+    ZapretConfigurationChanged,
+    StuckDialWatchdog
 }
 
 public enum TunStructuralStatus

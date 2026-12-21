@@ -40,6 +40,8 @@ public sealed partial class Candidate32UiAuditTests : IDisposable
                 {
                     if (Application.Current == null)
                     {
+                        // T10 gap fix: restore WPF's preload state before the cold path (see WpfAppStateRepair).
+                        WpfAppStateRepair.Repair();
                         _ = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
                         Application.Current!.Resources.MergedDictionaries.Add(new ResourceDictionary
                         { Source = new Uri("pack://application:,,,/NetCat;component/Theme.xaml", UriKind.Absolute) });
@@ -47,7 +49,9 @@ public sealed partial class Candidate32UiAuditTests : IDisposable
                     dispatcher.SetResult(System.Windows.Threading.Dispatcher.CurrentDispatcher);
                     System.Windows.Threading.Dispatcher.Run();
                 }
-                catch (Exception error) { dispatcher.TrySetException(error); }
+                // T10 gap fix: a half-constructed app would become Application.Current and hang
+                // every later test's warm-path Invoke; reset so the next test cold-starts fresh.
+                catch (Exception error) { WpfAppStateRepair.Repair(); dispatcher.TrySetException(error); }
             });
             thread.IsBackground = true;
             thread.SetApartmentState(ApartmentState.STA);
@@ -161,7 +165,7 @@ public sealed partial class Candidate32UiAuditTests : IDisposable
             }
             finally
             {
-                window.Close();
+                window.CloseTestWindow();
             }
         });
     }
@@ -182,7 +186,7 @@ public sealed partial class Candidate32UiAuditTests : IDisposable
                 Assert.Contains(vm.Logs, x => x.Contains("action=open-log result=ok method=unelevated-shell", StringComparison.Ordinal));
                 Assert.Contains(vm.Logs, x => x.Contains("action=open-folder result=ok method=unelevated-shell", StringComparison.Ordinal));
             }
-            finally { window.Close(); }
+            finally { window.CloseTestWindow(); }
         });
     }
 
@@ -204,7 +208,7 @@ public sealed partial class Candidate32UiAuditTests : IDisposable
                 Assert.Contains(vm.Logs, x => x.Contains("action=stop-all begin", StringComparison.Ordinal));
                 Assert.Contains(vm.Logs, x => x.Contains("action=stop-all result=", StringComparison.Ordinal));
             }
-            finally { window.Close(); }
+            finally { window.CloseTestWindow(); }
         });
     }
 

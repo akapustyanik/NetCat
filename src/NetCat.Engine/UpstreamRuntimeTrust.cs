@@ -81,7 +81,8 @@ public static class UpstreamRuntimeTrust
                    ".sys" or
                    ".bat" or
                    ".cmd" or
-                   ".ps1";
+                   ".ps1" or
+                   ".lua";
         }
 
         // tg-ws-proxy is Python source. Cover every downloaded file,

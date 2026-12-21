@@ -12,7 +12,7 @@ public sealed class ModuleBundleAcceptanceTests
         using var document = System.Text.Json.JsonDocument.Parse(
             File.ReadAllText(Path.Combine(RoutingTests.ModuleRoot, "modules.lock.json")));
         var records = document.RootElement.EnumerateArray().ToArray();
-        var expected = new[] { "sing-box", "xray", "zapret", "tg-ws-proxy", "wintun", "openvpn", "geoip", "geosite" };
+        var expected = new[] { "sing-box", "xray", "zapret", "tg-ws-proxy", "wintun", "openvpn", "geoip", "geosite", "tor" };
         Assert.Equal(expected.Length, records.Length);
         var keys = records.Select(record => record.GetProperty("key").GetString()).ToArray();
         Assert.Equal(expected.Order(), keys.Order());

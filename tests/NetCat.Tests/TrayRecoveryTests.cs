@@ -301,14 +301,27 @@ public sealed class TrayRecoveryTests
     {
         if (Application.Current == null)
         {
+            // T10 gap fix: restore WPF's preload state before the cold path (see WpfAppStateRepair).
+            WpfAppStateRepair.Repair();
             var ready = new TaskCompletionSource<Dispatcher>(TaskCreationOptions.RunContinuationsAsynchronously);
             var thread = new Thread(() =>
             {
-                var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-                app.Resources.MergedDictionaries.Add(new ResourceDictionary
-                { Source = new Uri("pack://application:,,,/NetCat;component/Theme.xaml") });
-                ready.SetResult(app.Dispatcher);
-                Dispatcher.Run();
+                try
+                {
+                    var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+                    app.Resources.MergedDictionaries.Add(new ResourceDictionary
+                    { Source = new Uri("pack://application:,,,/NetCat;component/Theme.xaml") });
+                    ready.SetResult(app.Dispatcher);
+                    Dispatcher.Run();
+                }
+                catch (Exception ex)
+                {
+                    // T10 gap fix: without this the failure would leave `ready` uncapped and hang
+                    // GetResult() below forever, and leave a dead app as Application.Current for
+                    // later tests.
+                    WpfAppStateRepair.Repair();
+                    ready.TrySetException(ex);
+                }
             }) { IsBackground = true };
             thread.SetApartmentState(ApartmentState.STA);
             thread.Start();

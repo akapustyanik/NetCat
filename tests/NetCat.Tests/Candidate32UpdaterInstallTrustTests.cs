@@ -172,7 +172,7 @@ public sealed class Candidate32UpdaterInstallTrustTests
             "new");
 
         using var updater=
-            new ModuleUpdater(Bin);
+            new ModuleUpdater(Bin, null, () => WinDivertCleanupResult.NotInstalled, _ => true);
 
         await updater.InstallPreparedAsync(
             newRelease,
@@ -204,6 +204,20 @@ public sealed class Candidate32UpdaterInstallTrustTests
                 Path.Combine(Bin,"zapret"));
     }
 
+    [Theory]
+    [InlineData(WinDivertCleanupResult.InUse)]
+    [InlineData(WinDivertCleanupResult.ForeignInstallation)]
+    [InlineData(WinDivertCleanupResult.Unavailable)]
+    public async Task DriverOwnershipFailureCannotMutateTheCurrentOrPreparedRuntime(WinDivertCleanupResult state)
+    {
+        var oldRelease=Release("1.0.0",'1');var next=Release("1.1.0",'A');
+        CreateCurrent(oldRelease,"old");var prepared=Prepare(next,"new");
+        using var updater=new ModuleUpdater(Bin,null,()=>state,_ => true);
+        await Assert.ThrowsAsync<IOException>(()=>updater.InstallPreparedAsync(next,new(),CancellationToken.None));
+        Assert.Equal("old",File.ReadAllText(Path.Combine(Bin,"zapret","marker.txt")));
+        Assert.True(Directory.Exists(prepared));Assert.False(Directory.Exists(Path.Combine(Bin,"zapret.previous")));
+    }
+
     [Fact]
     public async Task TamperedPreparedZapretDoesNotReplaceCurrent()
     {
@@ -229,7 +243,7 @@ public sealed class Candidate32UpdaterInstallTrustTests
             "tampered");
 
         using var updater=
-            new ModuleUpdater(Bin);
+            new ModuleUpdater(Bin, null, () => WinDivertCleanupResult.NotInstalled, _ => true);
 
         await Assert.ThrowsAsync<InvalidDataException>(
             () =>
@@ -266,7 +280,7 @@ public sealed class Candidate32UpdaterInstallTrustTests
         Prepare(v2,"v2");
 
         using var updater=
-            new ModuleUpdater(Bin);
+            new ModuleUpdater(Bin, null, () => WinDivertCleanupResult.NotInstalled, _ => true);
 
         await updater.InstallPreparedAsync(
             v2,
@@ -324,7 +338,7 @@ public sealed class Candidate32UpdaterInstallTrustTests
                 new string('C',64));
 
         using var updater=
-            new ModuleUpdater(Bin);
+            new ModuleUpdater(Bin, null, () => WinDivertCleanupResult.NotInstalled);
 
         var error=
             await Assert.ThrowsAsync<InvalidOperationException>(
@@ -354,7 +368,7 @@ public sealed class Candidate32UpdaterInstallTrustTests
                 new string('D',64));
 
         using var updater=
-            new ModuleUpdater(Bin);
+            new ModuleUpdater(Bin, null, () => WinDivertCleanupResult.NotInstalled);
 
         await Assert.ThrowsAsync<InvalidOperationException>(
             () =>

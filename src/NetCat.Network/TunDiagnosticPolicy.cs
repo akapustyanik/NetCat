@@ -13,7 +13,7 @@ public sealed class TunDiagnosticPolicy
     {
         if (revision != sessionRevision) { revision = sessionRevision; WeakFailures = 0; }
         if (!tunActive || result is { Success: true }) WeakFailures = 0;
-        else if (WeakFailures < int.MaxValue) WeakFailures++;
+        else if (result != null && !result.Inconclusive && WeakFailures < int.MaxValue) WeakFailures++;
     }
 
     public string Detail(TunStructuralStatus status) => status switch

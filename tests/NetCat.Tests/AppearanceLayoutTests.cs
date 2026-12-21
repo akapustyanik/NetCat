@@ -50,12 +50,14 @@ public sealed partial class Candidate32UiAuditTests
             content.Measure(new Size(820, 760));
             content.Arrange(new Rect(0, 0, 820, 760));
             content.UpdateLayout();
-            var slider = Assert.IsType<Slider>(window.FindName("PanelBrightnessSlider"));
+            var slider = Assert.IsType<AppearanceSlider>(window.FindName("PanelBrightnessSlider"));
             var toggle = Assert.IsType<System.Windows.Controls.Primitives.ToggleButton>(window.FindName("HighContrastSwitch"));
             Assert.True(slider.ActualWidth > 150);
             Assert.True(toggle.ActualWidth > 0);
             slider.Value = -12;
             toggle.IsChecked = true;
+            slider.GetBindingExpression(Slider.ValueProperty)?.UpdateSource();
+            toggle.GetBindingExpression(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty)?.UpdateSource();
             await vm.SaveAsync();
             Assert.Equal(-12, store.Load().PanelBrightness);
             Assert.True(store.Load().HighContrastText);
@@ -65,6 +67,8 @@ public sealed partial class Candidate32UiAuditTests
             if (output != null)
             {
                 Directory.CreateDirectory(output);
+                slider.BringIntoView(new Rect(0, -315, slider.ActualWidth, slider.ActualHeight + 420));
+                content.UpdateLayout();
                 foreach (var colour in new[] { "#535070", "#7B75B8", "#F4F6F8" })
                 {
                     vm.State.BaseColor = colour;
@@ -79,6 +83,6 @@ public sealed partial class Candidate32UiAuditTests
                 }
             }
         }
-        finally { Theme.Apply(new AppSettings()); window.Close(); }
+        finally { Theme.Apply(new AppSettings()); window.CloseTestWindow(); }
     });
 }

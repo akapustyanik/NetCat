@@ -7,10 +7,17 @@ public static class PrivateFiles
     {
         Directory.CreateDirectory(path);
         if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) throw new IOException("Недопустимая ссылка в папке приватных данных.");
-        var owner = administratorsOnly ? new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid,null) : WindowsIdentity.GetCurrent().User!;
-        var acl = new DirectorySecurity(); acl.SetAccessRuleProtection(true,false);
-        if(administratorsOnly) acl.SetOwner(owner);
-        foreach(var sid in new[]{owner,new SecurityIdentifier(WellKnownSidType.LocalSystemSid,null)})
+        var currentUser = WindowsIdentity.GetCurrent().User!;
+        bool isElevated = new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
+        var owner = (administratorsOnly && isElevated) ? new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null) : currentUser;
+        var acl = new DirectorySecurity(); acl.SetAccessRuleProtection(true, false);
+        if (administratorsOnly && isElevated)
+        {
+            try { acl.SetOwner(owner); } catch { }
+        }
+        var sids = new List<SecurityIdentifier> { currentUser, new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null) };
+        if (administratorsOnly && isElevated && !sids.Contains(owner)) sids.Add(owner);
+        foreach(var sid in sids)
             acl.AddAccessRule(new FileSystemAccessRule(sid,FileSystemRights.FullControl,InheritanceFlags.ContainerInherit|InheritanceFlags.ObjectInherit,PropagationFlags.None,AccessControlType.Allow));
         new DirectoryInfo(path).SetAccessControl(acl);
     }

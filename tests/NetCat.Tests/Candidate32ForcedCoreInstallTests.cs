@@ -258,6 +258,36 @@ public sealed class Candidate32ForcedCoreInstallTests
 
 
     [Theory]
+    [InlineData("v1.14.10")]
+    [InlineData("v1.15.0-beta.4")]
+    public async Task SingBoxSelectsTheStandardZipForTheExactTag(string tag)
+    {
+        var expected = Release("sing-box", tag, 'a');
+        var release = new
+        {
+            tag_name = tag,
+            assets = new[] { expected, expected with { Asset = expected.Asset.Replace(".zip", "-legacy-windows-7.zip") },
+                Release("sing-box", "v1.14.3", 'b') }
+                .Select(asset => new { name = asset.Asset, digest = "sha256:" + asset.Sha256, browser_download_url = asset.Url })
+        };
+        var body = JsonSerializer.Serialize(release);
+        using var updater = new ModuleUpdater(Bin, () => 0, _ => new HttpClient(new ReleaseAssetsHandler(body)));
+
+        var result = await updater.CheckVersionAsync("sing-box", tag, CancellationToken.None);
+
+        Assert.Equal(expected, result);
+        Assert.True(ModuleUpdater.RequiresForceUnreviewed(result));
+    }
+
+    private sealed class ReleaseAssetsHandler(string body) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(request.RequestUri!.Host == "api.github.com"
+                ? new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(body) }
+                : new HttpResponseMessage(System.Net.HttpStatusCode.NotFound));
+    }
+
+    [Theory]
     [InlineData("sing-box")]
     [InlineData("xray")]
     public void MissingDigestCannotBeForceTrusted(

@@ -1,4 +1,5 @@
 using NetCat.Engine;
+using NetCat.Updater;
 using Xunit;
 
 namespace NetCat.Tests;
@@ -53,5 +54,64 @@ public sealed class WinDivertCleanupTests
     {
         var platform = new Platform { Registration = new(Driver, 1), StopResult = false };
         Assert.Equal(WinDivertCleanupResult.Unavailable, WinDivertDriverCleanup.Cleanup(Modules, platform));
+    }
+
+    [Theory]
+    [InlineData("compatible", WinDivertCleanupResult.CompatibleRegistrationPreserved)]
+    [InlineData("changed", WinDivertCleanupResult.ForeignInstallation)]
+    [InlineData("candidate-changed", WinDivertCleanupResult.ForeignInstallation)]
+    [InlineData("previous", WinDivertCleanupResult.ForeignInstallation)]
+    [InlineData("missing", WinDivertCleanupResult.ForeignInstallation)]
+    public void UpdatePreservesOnlyTheReviewedDriverOutsideTheSwap(string scenario, WinDivertCleanupResult expected)
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var modules = Path.Combine(root.FullName, "modules");
+            var candidate = Path.Combine(modules, ".prepared", "zapret");
+            var registeredFolder = scenario == "previous" ? Path.Combine(modules, "zapret.previous") : Path.Combine(root.FullName, "old-copy");
+            var registered = SeedDriver(registeredFolder, scenario == "changed");
+            SeedDriver(candidate, scenario == "candidate-changed");
+            if (scenario == "missing") File.Delete(registered);
+            var platform = new Platform { Registration = new(@"\??\" + registered, 1), Clients = [123] };
+
+            Assert.Equal(WinDivertCleanupResult.ForeignInstallation, WinDivertDriverCleanup.Cleanup(modules, platform));
+            Assert.Equal(expected, WinDivertDriverCleanup.PrepareUpdate(modules, candidate, platform));
+            Assert.Equal(0, platform.Probes);
+            Assert.Equal(0, platform.Stops);
+        }
+        finally { root.Delete(true); }
+    }
+
+    private static string SeedDriver(string folder, bool change)
+    {
+        var bin = Directory.CreateDirectory(Path.Combine(folder, "bin"));
+        var driver = Path.Combine(bin.FullName, "WinDivert64.sys");
+        File.Copy(Path.Combine(RoutingTests.ModuleRoot, "zapret", "bin", "WinDivert64.sys"), driver);
+        if (change) File.AppendAllText(driver, "changed");
+        return driver;
+    }
+
+    [Theory]
+    [InlineData("C1E060EE19444A259B2162F8AF0F3FE8C4428A1C6F694DCE20DE194AC8D7D9A2")] // 1.9.7, 1.10.3
+    [InlineData("16ABD6A029E65557C6A309BEA7B13BF81FFF4E193567582E1CDDBF6719F323E0")] // 2.0.0
+    public void ReviewedLibraryIsKnown(string hash)
+    {
+        Assert.Equal(64, hash.Length);
+        Assert.True(WinDivertDriverCleanup.IsKnownLibraryHash(hash));
+    }
+
+    [Fact]
+    public void CandidateWithUnknownLibraryIsRejected()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var bin = root.CreateSubdirectory("bin");
+            File.WriteAllText(Path.Combine(bin.FullName, "WinDivert.dll"), "unknown");
+            Assert.Throws<InvalidDataException>(
+                () => ZapretUpdatePreflight.EnsureSupportedLibrary(root.FullName));
+        }
+        finally { root.Delete(true); }
     }
 }

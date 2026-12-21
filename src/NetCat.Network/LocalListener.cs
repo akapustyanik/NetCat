@@ -93,6 +93,41 @@ public static class LocalListener
     }
     public static int Owner(int port)
         => Owner(port, (nint table, ref int bytes) => GetExtendedTcpTable(table, ref bytes, false, 2, 3, 0));
+    public static int Owner(IPEndPoint endpoint)
+        => EndpointOwner(endpoint, (nint table, ref int bytes) => GetExtendedTcpTable(table, ref bytes, false,
+            endpoint.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6 ? 23 : 2, 3, 0));
+    internal static int EndpointOwner(IPEndPoint endpoint, TableQuery query)
+    {
+        bool ipv6 = endpoint.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6;
+        int bytes = 0; uint code = query(0, ref bytes);
+        if (code is not (0 or 122)) throw new Win32Exception((int)code);
+        for (int attempt = 0; attempt < 5; attempt++)
+        {
+            if (bytes < 4 || bytes > 64 * 1024 * 1024) throw new IOException("Invalid TCP listener table.");
+            int allocated = bytes, width = ipv6 ? 56 : 24;
+            var memory = Marshal.AllocHGlobal(allocated);
+            try
+            {
+                code = query(memory, ref bytes); if (code == 122) continue;
+                if (code != 0) throw new Win32Exception((int)code);
+                int count = Marshal.ReadInt32(memory);
+                if (count < 0 || count > (allocated - 4) / width) throw new IOException("Invalid TCP listener count.");
+                var owners = new HashSet<int>();
+                for (int i = 0; i < count; i++)
+                {
+                    var row = IntPtr.Add(memory, 4 + i * width); int port = ipv6 ? 20 : 8;
+                    if (Marshal.ReadByte(row, port) * 256 + Marshal.ReadByte(row, port + 1) != endpoint.Port) continue;
+                    var address = new byte[ipv6 ? 16 : 4]; Marshal.Copy(row + (ipv6 ? 0 : 4), address, 0, address.Length);
+                    var ip = new IPAddress(address);
+                    if (!ip.Equals(endpoint.Address) && !ip.Equals(ipv6 ? IPAddress.IPv6Any : IPAddress.Any)) continue;
+                    owners.Add(Marshal.ReadInt32(row, ipv6 ? 52 : 20));
+                }
+                return owners.Count == 1 ? owners.Single() : 0;
+            }
+            finally { Marshal.FreeHGlobal(memory); }
+        }
+        throw new IOException("TCP listener table changed repeatedly.");
+    }
     public delegate uint TableQuery(nint table, ref int bytes);
     public static int Owner(int port, TableQuery query)
     {

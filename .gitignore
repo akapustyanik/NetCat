@@ -71,5 +71,9 @@ venv/
 !/docs/releases/v1.0.0.md
 !/docs/releases/v1.0.1.md
 !/docs/releases/v1.0.2.md
-!/docs/releases/v1.0.3.md
 /scripts/Test-ZapretLifetime.ps1
+
+# Local private signing backup; never publish
+/NetCat-Key-Backup/
+
+.superpowers/

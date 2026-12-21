@@ -18,8 +18,11 @@ public static class ReviewedRuntimeTrust
         return JsonSerializer.Deserialize<Dictionary<string,Dictionary<string,string>>>(stream)!;
     }
     public static bool RequiresReviewedPackage(string key)=>key is "zapret" or "tg-runtime" or "tg-ws-proxy";
+    // .lua в списке намеренно: lua-скрипты — исполняемый код для winws2, путь receipt
+    // (UpstreamRuntimeTrust.Covered) их уже проверяет; здесь выравниваем pin-путь.
+    // Бандл (bin\zapret) .lua не содержит, поэтому 28-ключевая инвентаризация не меняется.
     private static bool Covered(string key,string relative)=>key!="zapret" ||
-        Path.GetExtension(relative).ToLowerInvariant() is ".exe" or ".dll" or ".sys" or ".bat" or ".cmd" or ".ps1";
+        Path.GetExtension(relative).ToLowerInvariant() is ".exe" or ".dll" or ".sys" or ".bat" or ".cmd" or ".ps1" or ".lua";
     private static bool Receipt(string path)=>path is "netcat-source.json" or "prepared.json";
     public static IDisposable Acquire(string key,string folder)
     {

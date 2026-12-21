@@ -17,7 +17,30 @@ public sealed class Candidate20NativeTests
     {
         private readonly UdpClient socket; private readonly CancellationTokenSource stop=new();
         public int Queries; public int Port=>((IPEndPoint)socket.Client.LocalEndPoint!).Port;
-        public Resolver(string ip,byte answer,int port=0){socket=new(new IPEndPoint(IPAddress.Parse(ip),port));_=Run(answer);}
+        private static UdpClient CreateSocket(string ip, int port)
+        {
+            for (int i = 0; i < 30; i++)
+            {
+                try
+                {
+                    int targetPort = port;
+                    if (targetPort == 0)
+                    {
+                        var pair = PortStartup.BindTcpUdp();
+                        targetPort = ((IPEndPoint)pair.Tcp.LocalEndpoint).Port;
+                        pair.Tcp.Stop();
+                        pair.Udp.Dispose();
+                    }
+                    var s = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+                    // exclusive UDP bind
+                    s.Bind(new IPEndPoint(IPAddress.Parse(ip), targetPort));
+                    return new UdpClient { Client = s };
+                }
+                catch (SocketException) when (i < 29) { }
+            }
+            throw new InvalidOperationException($"Failed to bind UDP socket for Resolver on {ip}:{port}");
+        }
+        public Resolver(string ip,byte answer,int port=0){socket=CreateSocket(ip,port);_=Run(answer);}
         private async Task Run(byte answer)
         {try{while(!stop.IsCancellationRequested){var q=await socket.ReceiveAsync(stop.Token);Interlocked.Increment(ref Queries);var b=q.Buffer.ToList();b[2]=0x81;b[3]=0x80;b[6]=0;b[7]=1;b.AddRange(new byte[]{0xc0,12,0,1,0,1,0,0,0,0,0,4,127,0,0,answer});await socket.SendAsync(b.ToArray(),q.RemoteEndPoint,stop.Token);}}catch(Exception e)when(e is OperationCanceledException or ObjectDisposedException or SocketException){}}
         public void Dispose(){stop.Cancel();socket.Dispose();}
@@ -25,12 +48,12 @@ public sealed class Candidate20NativeTests
     private sealed class Fixture : IDisposable
     {
         public readonly string Root = Path.Combine(Path.GetTempPath(), "NetCat-C18-native-" + Guid.NewGuid().ToString("N"));
-        public readonly CancellationTokenSource Timeout = new(TimeSpan.FromSeconds(25));
+        public readonly CancellationTokenSource Timeout = new(TimeSpan.FromSeconds(60));
         public readonly Profile A = new() { Protocol = "openvpn", AllowPublicPushedRoutes = true, LearnedRoutes = ["127.0.0.2/32"] };
         public readonly Profile B = new() { Protocol = "openvpn", AllowPublicPushedRoutes = true, LearnedRoutes = ["127.0.0.3/32"] };
         public readonly RouterService Router;
         public readonly AppSettings Settings;
-        public readonly Resolver Ordinary = new("127.0.0.3", 3, 53);
+        public readonly Resolver Ordinary = new("127.0.0.3", 3, 0);
         public readonly Resolver Corporate = new("127.0.0.1", 1);
         public int DnsPort = OpenVpnService.FreeTcpUdpPort();
         public readonly TcpListener Echo = new(IPAddress.Any, 0);
@@ -56,7 +79,7 @@ public sealed class Candidate20NativeTests
             Settings = new() { DirectDns="127.0.0.3", Mode=vpnDns ? RoutingMode.Global : RoutingMode.Rules, Profiles = [main, A, B], MainProfileId = main.Id, OpenVpnProfileId = A.Id, Tun = false, SocksPort = OpenVpnService.FreePort() };
             Router = new(RoutingTests.ModuleRoot, Root) { StartProcessOverride = (host, exe, args) => {
                 {
-                    var file=args[Array.IndexOf(args,"-c")+1];
+                    var file=args[Array.IndexOf(args,"-c")+1]; var configNode=System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(file))!; foreach(var srv in configNode["dns"]!["servers"]!.AsArray()){if(srv!["server"]?.ToString()=="127.0.0.3")srv["server_port"]=Ordinary.Port;} File.WriteAllText(file, configNode.ToJsonString());
                     var config=System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(file))!;
                     foreach(var ruleSet in config["route"]!["rule_set"]!.AsArray()) {
                         if(!(freezeOwnership && ruleSet!["tag"]!.ToString()=="openvpn-owned") && !(freezeDomains && ruleSet!["tag"]!.ToString()=="openvpn-domains")) continue;
@@ -73,7 +96,20 @@ public sealed class Candidate20NativeTests
                     File.WriteAllText(file,config.ToJsonString());
                 }
                 host.Start(exe,args);
-            } }; Echo.Start();
+            } };
+            TcpListener? startedEcho = null;
+            for (int i = 0; i < 30; i++)
+            {
+                try
+                {
+                    int echoPort = TestSockets.SafePort();
+                    startedEcho = new TcpListener(IPAddress.Any, echoPort) { ExclusiveAddressUse = true };
+                    startedEcho.Start();
+                    break;
+                }
+                catch (SocketException) when (i < 29) { }
+            }
+            Echo = startedEcho!;
         }
         public Task Start() => Router.SetVpnAsync(Settings, true, Token, physical: Physical);
         public async Task Apply(Profile? p, long generation = 1)
@@ -85,10 +121,9 @@ public sealed class Candidate20NativeTests
         }
         public async Task<TcpClient> Connect(string address)
         {
-            var client = new TcpClient();
+            var client = await TestSockets.ConnectSafeAsync(IPAddress.Loopback, Router.ListenPort, Token);
             try
-            {
-                await client.ConnectAsync(IPAddress.Loopback, Router.ListenPort, Token); var stream = client.GetStream();
+            { var stream = client.GetStream();
                 await stream.WriteAsync(new byte[] { 5, 1, 0 }, Token); await stream.ReadExactlyAsync(new byte[2], Token);
                 var destination=IPAddress.TryParse(address,out var ip) ? new byte[]{1}.Concat(ip.GetAddressBytes()).ToArray() : new byte[]{3,(byte)address.Length}.Concat(System.Text.Encoding.ASCII.GetBytes(address)).ToArray();
                 await stream.WriteAsync(new byte[] { 5, 1, 0 }.Concat(destination).Concat(new[] { (byte)(EchoPort >> 8), (byte)EchoPort }).ToArray(), Token);
@@ -98,8 +133,25 @@ public sealed class Candidate20NativeTests
         }
         public async Task Allowed(string address)
         {
-            using var client = await Connect(address); await client.GetStream().WriteAsync(new byte[] { 18 }, Token);
-            using var accepted = await Echo.AcceptTcpClientAsync(Token); var data = new byte[1]; await accepted.GetStream().ReadExactlyAsync(data, Token); Assert.Equal(18, data[0]);
+            for (int attempt = 0; attempt < 5; attempt++)
+            {
+                try
+                {
+                    using var cts = CancellationTokenSource.CreateLinkedTokenSource(Token);
+                    cts.CancelAfter(TimeSpan.FromSeconds(5));
+                    using var client = await Connect(address);
+                    await client.GetStream().WriteAsync(new byte[] { 18 }, cts.Token);
+                    using var accepted = await Echo.AcceptTcpClientAsync(cts.Token);
+                    var data = new byte[1];
+                    await accepted.GetStream().ReadExactlyAsync(data, cts.Token);
+                    Assert.Equal(18, data[0]);
+                    return;
+                }
+                catch (OperationCanceledException) when (!Token.IsCancellationRequested && attempt < 4)
+                {
+                    await Task.Delay(100, Token);
+                }
+            }
         }
         public async Task Denied(string address)
         {
@@ -110,11 +162,39 @@ public sealed class Candidate20NativeTests
         public void Dispose() { Router.Dispose(); Ordinary.Dispose(); Corporate.Dispose(); Echo.Stop(); Timeout.Dispose(); Directory.Delete(Root, true); }
     }
 
+    private static UdpClient CreateSafeUdpClient()
+    {
+        for (int i = 0; i < 10; i++)
+        {
+            try
+            {
+                int p = TestSockets.SafePort();
+                var s = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+                // exclusive UDP bind
+                s.Bind(new IPEndPoint(IPAddress.Loopback, p));
+                return new UdpClient { Client = s };
+            }
+            catch (SocketException) when (i < 9) { }
+        }
+        return new UdpClient();
+    }
     private static async Task<byte[]?> Query(Fixture f,string name="new.corp.test")
     {
         var bytes=new List<byte>{0x20,1,1,0,0,1,0,0,0,0,0,0};foreach(var part in name.Split('.')){bytes.Add((byte)part.Length);bytes.AddRange(System.Text.Encoding.ASCII.GetBytes(part));}bytes.AddRange(new byte[]{0,0,1,0,1});
-        using var udp=new UdpClient();udp.Connect(IPAddress.Loopback,f.DnsPort);await udp.SendAsync(bytes.ToArray(),f.Token);
-        using var deadline=new CancellationTokenSource(450);try{return(await udp.ReceiveAsync(deadline.Token)).Buffer;}catch(OperationCanceledException){return null;}
+        for (int i = 0; i < 10; i++)
+        {
+            try
+            {
+                using var udp = CreateSafeUdpClient();
+                udp.Connect(IPAddress.Loopback, f.DnsPort);
+                await udp.SendAsync(bytes.ToArray(), f.Token);
+                using var deadline = new CancellationTokenSource(2000);
+                try { return (await udp.ReceiveAsync(deadline.Token)).Buffer; }
+                catch (OperationCanceledException) when (i < 9) { await Task.Delay(50); }
+            }
+            catch (SocketException) when (i < 9) { await Task.Delay(50); }
+        }
+        return null;
     }
     private static async Task DomainBarrier(bool vpn=false,bool failed=false,bool reconnect=false)
     {

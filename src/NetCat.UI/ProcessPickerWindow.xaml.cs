@@ -17,10 +17,11 @@ public partial class ProcessPickerWindow : Window
     public IReadOnlyList<RunningApp> SelectedApps { get; private set; } = [];
     public Task Initialization { get; private set; } = Task.CompletedTask;
     public RouteTarget Target => (RouteTarget)(Route.SelectedValue ?? RouteTarget.Direct);
-    public ProcessPickerWindow(Window owner)
+    public ProcessPickerWindow(Window owner, bool chooseRoute = true)
     {
         InitializeComponent(); Owner = owner;
         Route.ItemsSource = new[] { new RouteChoice("Напрямую",RouteTarget.Direct), new RouteChoice("Через VPN",RouteTarget.Vpn), new RouteChoice("Через OpenVPN",RouteTarget.OpenVpn), new RouteChoice("Блокировать",RouteTarget.Block) }; Route.SelectedIndex = 0;
+        if (!chooseRoute) Route.Visibility = Visibility.Collapsed;
         WindowFrame.Apply(this); Loaded += (_,_) => Initialization=RefreshAsync();
     }
     private async Task RefreshAsync()

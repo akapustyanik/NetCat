@@ -24,16 +24,29 @@ public sealed class SystemTunnelHealth : IDisposable
     }
     public static async Task<NetworkStream> ConnectProbeAsync(IPAddress local,IPEndPoint target,CancellationToken ct)
     {
-        var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp) { ExclusiveAddressUse=true };
-        try
+        for (int attempt = 0; attempt < 20; attempt++)
         {
-            // The actual source socket owns its ephemeral port until disposed.
-            // Never reuse a pre-probed number or a prior TLS connection's tuple.
-            socket.Bind(new IPEndPoint(local,0));
-            await socket.ConnectAsync(target,ct);
-            return new NetworkStream(socket,ownsSocket:true);
+            var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            try
+            {
+                // The actual source socket owns its ephemeral port until disposed.
+                // Never reuse a pre-probed number or a prior TLS connection's tuple.
+                socket.Bind(new IPEndPoint(local, 0));
+                await socket.ConnectAsync(target, ct);
+                return new NetworkStream(socket, ownsSocket: true);
+            }
+            catch (SocketException ex) when ((ex.SocketErrorCode is SocketError.AccessDenied or SocketError.AddressAlreadyInUse) && attempt < 19)
+            {
+                socket.Dispose();
+                await Task.Delay(20, ct);
+            }
+            catch
+            {
+                socket.Dispose();
+                throw;
+            }
         }
-        catch {socket.Dispose();throw;}
+        throw new SocketException((int)SocketError.AccessDenied);
     }
     public async Task<DelayResult> CheckAsync(int sourcePort, CancellationToken ct)
     {
@@ -71,7 +84,7 @@ public sealed class SystemTunnelHealth : IDisposable
         {
             for(Exception? inner=ex; inner!=null; inner=inner.InnerException)
                 if(inner is SocketException socket && socket.SocketErrorCode is SocketError.AddressAlreadyInUse or SocketError.AccessDenied)
-                    return new(false,-1,"Локальный порт проверки занят или недоступен. Это не подтверждает потерю доступа.");
+                    return new(false,-1,"Локальный порт проверки занят или недоступен. Это не подтверждает потерю доступа.",true);
             return new(false,-1,ex.Message);
         }
     }

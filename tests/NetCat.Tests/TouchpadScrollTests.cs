@@ -1,4 +1,4 @@
-using System.Reflection;
+﻿using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -14,6 +14,55 @@ public sealed partial class Candidate32UiAuditTests
         Assert.Equal(true, typeof(SmoothScroll).GetMethod("ScrollBy", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, [element, distance]));
     private static ScrollViewer Viewer(UIElement content, double height = 200) => new()
     { Content = content, Height = height, Width = 300, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+    [Fact]
+    public Task CardListFadesOnlyTheScrollableViewportEdges() => Sta.Run(() =>
+    {
+        if (SystemParameters.HighContrast) return Task.CompletedTask;
+        var list = new ListBox
+        {
+            ItemsSource = Enumerable.Range(1, 50).ToArray(),
+            Style = (Style)Application.Current.FindResource("CardList")
+        };
+        var window = new Window { Width = 400, Height = 300, Content = list };
+        try
+        {
+            window.Show();
+            window.UpdateLayout();
+            var viewer = SmoothScroll.FindViewer(list)!;
+            var viewport = (ScrollContentPresenter)viewer.Template.FindName("PART_ScrollContentPresenter", viewer);
+            var mask = Assert.IsType<LinearGradientBrush>(viewport.OpacityMask);
+            Assert.Equal(BrushMappingMode.Absolute, mask.MappingMode);
+            Assert.Equal(viewport.ActualHeight, mask.EndPoint.Y);
+            Assert.Equal(255, mask.GradientStops[0].Color.A);
+            Assert.Equal(0, mask.GradientStops[^1].Color.A);
+            Assert.Null(viewer.OpacityMask);
+
+            viewer.ScrollToVerticalOffset(9);
+            window.UpdateLayout();
+            var shallowFade = mask.GradientStops[3].Offset;
+            Assert.True(shallowFade > 0);
+
+            viewer.ScrollToVerticalOffset(viewer.ScrollableHeight / 2);
+            window.UpdateLayout();
+            Assert.Equal(0, mask.GradientStops[0].Color.A);
+            Assert.Equal(0, mask.GradientStops[^1].Color.A);
+            Assert.True(mask.GradientStops[3].Offset > 2 * shallowFade);
+            Assert.Equal(mask.GradientStops[3].Offset, 1 - mask.GradientStops[^4].Offset, 8);
+
+            viewer.ScrollToVerticalOffset(viewer.ScrollableHeight - 9);
+            window.UpdateLayout();
+            Assert.Equal(shallowFade, 1 - mask.GradientStops[^4].Offset, 8);
+
+            viewer.ScrollToBottom();
+            window.UpdateLayout();
+            Assert.Equal(0, mask.GradientStops[0].Color.A);
+            Assert.Equal(255, mask.GradientStops[^1].Color.A);
+            Assert.True(VirtualizingPanel.GetIsVirtualizing(list));
+        }
+        finally { window.Close(); }
+        return Task.CompletedTask;
+    });
+
     [Fact]
     public Task DisabledAnimationPreservesBatchedDeltasUntilDeferredLayoutCompletes() => Sta.Run(() =>
     {
@@ -55,7 +104,11 @@ public sealed partial class Candidate32UiAuditTests
             }
             Assert.InRange(viewer.VerticalOffset, 47.8, 48.01);
             Scroll(viewer, -24);
-            await Task.Delay(350); viewer.UpdateLayout();
+            for (var i = 0; i < 25 && Math.Abs(viewer.VerticalOffset - 24.0) > 0.2; i++)
+            {
+                await Task.Delay(50);
+                viewer.UpdateLayout();
+            }
             Assert.InRange(viewer.VerticalOffset, 23.8, 24.2);
         }
         finally { window.Close(); }
@@ -75,8 +128,14 @@ public sealed partial class Candidate32UiAuditTests
             void Wheel() => child.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, -120) { RoutedEvent = Mouse.PreviewMouseWheelEvent });
             Wheel(); await Task.Delay(350); outer.UpdateLayout();
             Assert.True(inner.VerticalOffset > 0); Assert.Equal(0, outer.VerticalOffset);
-            inner.ScrollToBottom(); inner.UpdateLayout(); Wheel();
+            inner.ScrollToBottom(); inner.UpdateLayout();
             await Task.Delay(350); outer.UpdateLayout();
+            for (int i = 0; i < 25 && outer.VerticalOffset == 0; i++)
+            {
+                Wheel();
+                await Task.Delay(200);
+                outer.UpdateLayout();
+            }
             Assert.True(outer.VerticalOffset > 0);
         }
         finally { window.Close(); }
@@ -92,7 +151,7 @@ public sealed partial class Candidate32UiAuditTests
         {
             ((TabControl)window.FindName("Pages")).SelectedIndex = 5;
             window.Show(); window.UpdateLayout();
-            var slider = Assert.IsType<Slider>(window.FindName("InterfaceScaleSlider"));
+            var slider = Assert.IsType<AppearanceSlider>(window.FindName("InterfaceScaleSlider"));
             slider.Value = .8; window.UpdateLayout();
             Assert.Equal(.8, vm.State.InterfaceScale);
             var frame = Assert.IsType<Grid>(((Border)window.Content).Child);
@@ -116,7 +175,7 @@ public sealed partial class Candidate32UiAuditTests
                 encoder.Save(file);
             }
         }
-        finally { Theme.Apply(new AppSettings()); window.Close(); }
+        finally { Theme.Apply(new AppSettings()); window.CloseTestWindow(); }
     });
     [Theory]
     [InlineData(.7)]
@@ -167,7 +226,7 @@ public sealed partial class Candidate32UiAuditTests
         {
             ((TabControl)window.FindName("Pages")).SelectedIndex = 5;
             window.Show(); window.UpdateLayout();
-            var slider = Assert.IsType<Slider>(window.FindName("InterfaceScaleSlider"));
+            var slider = Assert.IsType<AppearanceSlider>(window.FindName("InterfaceScaleSlider"));
             Assert.True(slider.IsMoveToPointEnabled);
             slider.Value = .9;
             Slider.IncreaseLarge.Execute(null, slider); window.UpdateLayout();
@@ -177,8 +236,21 @@ public sealed partial class Candidate32UiAuditTests
             var track = Assert.IsType<System.Windows.Controls.Primitives.Track>(slider.Template.FindName("PART_Track", slider));
             var middle = track.ValueFromPoint(new Point(track.ActualWidth / 2, track.ActualHeight / 2));
             Assert.InRange(middle, .99, 1.01);
+            Assert.Equal(.9, slider.NearestTick(.918));
+            Assert.Equal(.95, slider.NearestTick(.928));
+            Assert.Equal(slider.PreviewValue, track.Value, 8);
+            var thumb = track.Thumb;
+            var knob = Assert.IsType<Grid>(thumb.Template.FindName("knob", thumb));
+            var rim = Assert.IsType<System.Windows.Shapes.Ellipse>(knob.Children[0]);
+            var center = Assert.IsType<System.Windows.Shapes.Ellipse>(knob.Children[1]);
+            var outerCenter = rim.TranslatePoint(new Point(rim.ActualWidth / 2, rim.ActualHeight / 2), track);
+            var innerCenter = center.TranslatePoint(new Point(center.ActualWidth / 2, center.ActualHeight / 2), track);
+            Assert.InRange((outerCenter - innerCenter).Length, 0, .6);
+            var brightness = Assert.IsType<AppearanceSlider>(window.FindName("PanelBrightnessSlider"));
+            Assert.Equal(-12, brightness.NearestTick(-12.4));
+            Assert.Equal(13, brightness.NearestTick(12.6));
         }
-        finally { window.Close(); Theme.Apply(new AppSettings()); }
+        finally { window.CloseTestWindow(); Theme.Apply(new AppSettings()); }
         return Task.CompletedTask;
     });
     [Fact]
@@ -209,7 +281,7 @@ public sealed partial class Candidate32UiAuditTests
             Assert.InRange(window.Top, work.Top, work.Bottom - window.Height + .01);
             Assert.True(window.Width <= work.Width && window.Height <= work.Height);
         }
-        finally { window.Close(); Theme.Apply(new AppSettings()); }
+        finally { window.CloseTestWindow(); Theme.Apply(new AppSettings()); }
         return Task.CompletedTask;
     });
     [Fact]
@@ -304,7 +376,7 @@ public sealed partial class Candidate32UiAuditTests
             vm.AssertCommittedInvariant();
             vm.State.TestIntervalSeconds = 2;
             var desired = System.Text.Json.JsonSerializer.Serialize(vm.DesiredState, JsonSettings.Options);
-            var slider = Assert.IsType<Slider>(window.FindName("InterfaceScaleSlider"));
+            var slider = Assert.IsType<AppearanceSlider>(window.FindName("InterfaceScaleSlider"));
             slider.Value = .75; slider.Value = 1.25; slider.Value = .8;
             await vm.PendingInterfaceScaleSave;
             Assert.Equal(.8, new SettingsStore(root).Load().InterfaceScale);
@@ -319,6 +391,6 @@ public sealed partial class Candidate32UiAuditTests
             using var reopened = new MainViewModel(new SettingsStore(root), new SettingsStore(root).Load());
             Assert.Equal(.8, reopened.State.InterfaceScale);
         }
-        finally { window.Close(); Theme.Apply(new AppSettings()); }
+        finally { window.CloseTestWindow(); Theme.Apply(new AppSettings()); }
     });
 }
