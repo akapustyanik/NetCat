@@ -12,11 +12,17 @@ public static class ZapretStrategyValidation
     {
         var services = requiredServices.Distinct().ToArray();
         if (services.Length == 0) return new(false, "no-selected-services", 0, 0);
+        if (enabled.Count > 0 && enabled.All(IsUnusableProxyEvidence))
+            return new(false, "probe-transport-unavailable", 0, 0);
         var groups = services.Count(service => enabled.Any(p => p.Service == service && p.Success && p.Name != "WebSocket · Hello"));
         int improved = enabled.Count(p => p.Success && baseline.Any(b => b.Service == p.Service && b.Name == p.Name && !b.Success));
         if (groups != services.Length) return new(false, "service-group-unavailable", improved, groups);
         return new(true, improved > 0 ? "physical-https-improved" : "available-bypass-unconfirmed", improved, groups);
     }
+
+    public static bool IsUnusableProxyEvidence(ProbeOutcome outcome) => !outcome.Success &&
+        outcome.FailureClass == "ProxyTunnelError" && outcome.DnsClass == "unknown" &&
+        outcome.TcpClass == "unknown" && outcome.TlsClass == "unknown" && !outcome.HttpStatus.HasValue;
 
     public static string Diagnostic(string strategyAlias, int interfaceIndex, ProbeOutcome? baseline, ProbeOutcome outcome)
     {

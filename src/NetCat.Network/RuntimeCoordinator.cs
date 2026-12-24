@@ -77,6 +77,18 @@ public sealed class RuntimeCoordinator : IDisposable
     public IOpenVpnRuntime OpenVpnRuntime { get; init; }
     public IPhysicalNetworkProvider PhysicalNetworkProvider { get; init; } = SystemPhysicalNetworkProvider.Instance;
     public ITunnelHealthInspector TunnelInspector { get; init; } = SystemTunnelHealthInspector.Instance;
+    // Per-observer tunnel health tracker (CONC-5a): reconcile, WaitTunReady and
+    // default ObserveTunnelAsync observations accumulate counters on this instance
+    // instead of the shared static TunnelInspection.Tracker.
+    public TunHealthTracker TunTracker { get; init; } = new();
+    // T25: gvisor-fallback по счётчику TUN-failed (N подряд → stack: gvisor);
+    // гистерезис и явное логирование переключения — внутри счётчика.
+    public TunStackFallback TunStackFallback { get; init; } = new();
+    // T26 C6: port-map зонд на каждой RECONCILE-генерации (N bind(:0),
+    // классификация по SocketErrorCode). Фаза — дешёвая телеметрия пикера
+    // Windows для «других ПК» (HANDOFF-5000 §6.6); Log привязывается лениво
+    // (паттерн ApplyTunStackOverride — Log координатора ставит хост).
+    public PortMapProbe PortProbe { get; init; } = new();
     public IClock Clock { get; init; } = SystemClock.Instance;
 
     public Func<AppSettings> GetSettings { get; init; } = () => new();
@@ -89,6 +101,14 @@ public sealed class RuntimeCoordinator : IDisposable
 
     public TimeSpan[] BackoffIntervals { get; set; } = RuntimePlanner.DefaultBackoffIntervals;
     public TimeSpan TunReadyTimeout { get; set; } = TimeSpan.FromSeconds(15);
+    // T25 быстрый ретрай: при неожиданном выходе ядра во время ожидания TUN —
+    // ограниченное число немедленных повторов (FastRetryLimit + jitter), затем
+    // существующий backoff (иначе restart-storm поверх OpenVpnRetryController
+    // + watchdog). Классификатор = exit code + длительность жизни процесса
+    // (<FastCrashWindow), НЕ парсинг текста sing-box'а.
+    public int FastRetryLimit { get; set; } = 3;
+    public Func<TimeSpan> FastRetryJitter { get; init; } = () => TimeSpan.FromMilliseconds(Random.Shared.Next(0, 500));
+    public TimeSpan FastCrashWindow { get; set; } = TimeSpan.FromSeconds(30);
     public StartupRestoreState CurrentRestoreState { get; private set; } = StartupRestoreState.Idle;
     public StartupRestoreState State => CurrentRestoreState;
     private volatile RuntimeConvergenceState convergenceState = new(false, false, [], null, ConvergencePhase.Starting);
@@ -328,8 +348,9 @@ public sealed class RuntimeCoordinator : IDisposable
 
     // All watchdog observations pass through the coordinator's lifecycle. An
     // observation from a previous start/stop epoch is discarded after await.
-    public async Task<RouterHealth?> ObserveTunnelAsync(string source, CancellationToken ct = default)
+    public async Task<RouterHealth?> ObserveTunnelAsync(string source, CancellationToken ct = default, TunHealthTracker? tracker = null)
     {
+        var healthTracker = tracker ?? TunTracker;
         var sequence = Interlocked.Increment(ref healthSequence);
         MainRouterLifecycle lifecycle;
         long revision;
@@ -342,7 +363,7 @@ public sealed class RuntimeCoordinator : IDisposable
             revision = lifecycleRevision;
         }
         var raw = await TunnelInspector.InspectAsync(RouterRuntime.IsRunning, RouterRuntime.ListenPort,
-            desired.EffectiveTunEnabled, lifecycle, ct).ConfigureAwait(false);
+            desired.EffectiveTunEnabled, lifecycle, ct, healthTracker).ConfigureAwait(false);
         lock (syncRoot)
         {
             if (revision != lifecycleRevision || desired != DesiredStateProvider.GetCurrentDesiredState())
@@ -541,6 +562,12 @@ public sealed class RuntimeCoordinator : IDisposable
         // Always reread fresh desired state
         var desired = DesiredStateProvider.GetCurrentDesiredState();
         var settings = GetSettings();
+        // T25: решение gvisor-fallback применяется до плана — fingerprint
+        // RouterService зависит от TunStackOverride.
+        ApplyTunStackOverride();
+        // T26 C6: порт-зонд — телеметрия фазы пикера на каждой генерации.
+        PortProbe.Log ??= line => Log?.Invoke(line);
+        PortProbe.Probe();
         if(ResourceExhausted&&reason==ReconcileReason.ManualRetry)
         {
             var probe=ProbeNetworkResources();
@@ -583,7 +610,7 @@ public sealed class RuntimeCoordinator : IDisposable
         // Real observation of TUN health
         var inspectedSequence = Interlocked.Increment(ref healthSequence);
         var tunHealth = TunHealthClassifier.ApplyLifecycle(
-            await TunnelInspector.InspectAsync(RouterRuntime.IsRunning, RouterRuntime.ListenPort, desired.EffectiveTunEnabled, mainRouterLifecycle, token).ConfigureAwait(false),
+            await TunnelInspector.InspectAsync(RouterRuntime.IsRunning, RouterRuntime.ListenPort, desired.EffectiveTunEnabled, mainRouterLifecycle, token, TunTracker).ConfigureAwait(false),
             mainRouterLifecycle);
         bool tunConfigured = RouterRuntime.TunActive;
         TunStructuralStatus tunStatus = tunHealth.StructuralStatus;
@@ -983,6 +1010,8 @@ public sealed class RuntimeCoordinator : IDisposable
                                     if (action.Type == PlanActionType.RestartMainRouterForStructuralTunFailure)
                                     {
                                         componentRetries.Remove(ComponentId.Tun);
+                                        // T25: TUN поднялся — счётчик сброса, gvisor-гистерезис держится.
+                                        TunStackFallback.RecordSuccess(Clock.UtcNow);
                                     }
                                 }
                                 if (!desired.EffectiveTunEnabled) SetRouterLifecycle(MainRouterLifecycle.Running, "router-ready-without-tun");
@@ -1070,24 +1099,42 @@ public sealed class RuntimeCoordinator : IDisposable
                         break;
 
                     case PlanActionType.WaitTunReady:
+                    {
                         SetRestoreState(StartupRestoreState.Restoring);
                         SetRouterLifecycle(MainRouterLifecycle.Starting, "wait-tun-ready");
                         var sw = Stopwatch.StartNew();
+                        // T25 quick retry: the trigger is process exit (MAIN_CORE_EXIT
+                        // unexpected=true), NOT the tun-ready-timeout text, NOT the Go
+                        // string "forbidden" (locale/version dependent). Exit cancels
+                        // the tun-wait (~21 s cycle → ~8 s); the classifier is
+                        // exit code + lifetime (<FastCrashWindow), not text parsing.
+                        var tunWaitStartedAt = Clock.UtcNow;
+                        int? coreExitCode = null;
+                        using var tunWaitCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+                        void OnMainCoreExited(int code) { coreExitCode = code; tunWaitCts.Cancel(); }
+                        RouterRuntime.MainCoreExited += OnMainCoreExited;
                         try
                         {
-                            var health = TunHealthClassifier.ApplyLifecycle(await TunnelInspector.WaitForTunReadyAsync(
+                            var readiness = TunnelInspector.WaitForTunReadyAsync(
                                 () => RouterRuntime.IsRunning,
                                 () => RouterRuntime.ListenPort,
                                 desired.EffectiveTunEnabled,
                                 mainRouterLifecycle,
                                 TunReadyTimeout,
-                                token).ConfigureAwait(false), mainRouterLifecycle);
+                                tunWaitCts.Token,
+                                TunTracker).ConfigureAwait(false);
+                            // Exit could have arrived before the first poll (crash right
+                            // after Starting) — a dead process won't bring TUN up by the deadline.
+                            if (!RouterRuntime.IsRunning) tunWaitCts.Cancel();
+                            var health = TunHealthClassifier.ApplyLifecycle(await readiness, mainRouterLifecycle);
 
                             if (health.StructuralStatus == TunStructuralStatus.Healthy)
                             {
                                 SetRouterLifecycle(MainRouterLifecycle.Running, "tun-ready");
                                 PublishTunHealth(health);
                                 lock (syncRoot) componentRetries.Remove(ComponentId.Tun);
+                                // T25: success resets the counter, but does NOT release gvisor hysteresis.
+                                TunStackFallback.RecordSuccess(Clock.UtcNow);
                                 Log?.Invoke($"ACTION WaitTunReady result=ready duration={sw.Elapsed.TotalSeconds:F1}s");
                             }
                             else
@@ -1099,6 +1146,18 @@ public sealed class RuntimeCoordinator : IDisposable
                                 Log?.Invoke($"ACTION WaitTunReady result=failed duration={sw.Elapsed.TotalSeconds:F1}s");
                             }
                         }
+                        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+                        {
+                            // The process exited during the wait — we are NOT waiting for
+                            // tun-ready-timeout. Quick retry is bounded (FastRetryLimit +
+                            // jitter), then the existing backoff kicks in.
+                            var exitLifetime = Clock.UtcNow - tunWaitStartedAt;
+                            var fastRetry = coreExitCode is { } exitCode && exitCode != 0 && exitLifetime < FastCrashWindow;
+                            SetRouterLifecycle(MainRouterLifecycle.FailedUnexpectedly, "tun-ready-process-exit");
+                            failedActions.Add(PlanActionType.WaitTunReady);
+                            RecordFailure(ComponentId.Tun, coreExitCode is { } loggedCode ? $"process-exit code={loggedCode}" : "process-exit code=unknown", gen, fastRetryEligible: fastRetry);
+                            Log?.Invoke($"ACTION WaitTunReady result=process-exit code={coreExitCode} lifetime={exitLifetime.TotalSeconds:F1}s fastRetry={fastRetry}");
+                        }
                         catch (Exception ex)
                         {
                             SetRouterLifecycle(MainRouterLifecycle.FailedUnexpectedly, "tun-ready-error");
@@ -1106,7 +1165,9 @@ public sealed class RuntimeCoordinator : IDisposable
                             RecordFailure(ComponentId.Tun, ProcessHost.Redact(ex.Message), gen);
                             Log?.Invoke($"ACTION WaitTunReady result=failed error={ex.Message}");
                         }
+                        finally { RouterRuntime.MainCoreExited -= OnMainCoreExited; }
                         break;
+                    }
 
                     case PlanActionType.StopMainRouter:
                         SetRouterLifecycle(MainRouterLifecycle.Stopping, "action-stop");
@@ -1124,6 +1185,9 @@ public sealed class RuntimeCoordinator : IDisposable
                                 componentRetries.Remove(ComponentId.Tun);
                                 dependencyRecovery = false; dependencyRecoveredAt = null;
                             }
+                            // T25: граница перезапуска — гистерезис gvisor снят
+                            // (следующая попытка стартует с дефолта mixed).
+                            TunStackFallback.Reset(Clock.UtcNow);
                             SetRouterLifecycle(MainRouterLifecycle.StoppedByDesired, "stopped");
                             Log?.Invoke("ACTION StopMainRouter result=ok");
                         }
@@ -1417,7 +1481,7 @@ public sealed class RuntimeCoordinator : IDisposable
         return link != null && (!link.ProfileId.HasValue || link.ProfileId == (desired.SelectedOpenVpnProfileId ?? GetSettings().OpenVpnProfileId)) ? link.LearnedRoutes : null;
     }
 
-    private void RecordFailure(ComponentId component, string errorClass, long gen)
+    private void RecordFailure(ComponentId component, string errorClass, long gen, bool fastRetryEligible = false)
     {
         lock (syncRoot)
         {
@@ -1429,11 +1493,18 @@ public sealed class RuntimeCoordinator : IDisposable
             else if(component==ComponentId.OpenVpnRoutes && (state.Generation==gen || state.NextRetryAt>Clock.UtcNow))return;
             state.Failures++;
             state.LastErrorClass = errorClass;
+            // T25: счётчик «TUN не поднялся» — общий для всех отказов TUN;
+            // порог → переключение стека на gvisor (явно в логе счётчика).
+            if (component == ComponentId.Tun) TunStackFallback.RecordFailure(Clock.UtcNow);
             if(component is ComponentId.MainRouter or ComponentId.Tun&&TorConnectionDiagnostics.ResourcePressure(errorClass))
             {resourceExhausted=true;Log?.Invoke("RESOURCE_STATE state=ResourceExhausted automaticMainRestarts=false");}
             state.Generation = gen;
             if (component == ComponentId.OpenVpnRoutes) state.RouteOwnerId = OpenVpnRuntime.Link?.RouteOwnerId;
-            var delay = RuntimePlanner.GetBackoff(state.Failures, BackoffIntervals);
+            // T25: быстрый ретрай для отказов TUN, trigger'нутых process exit,
+            // пока не исчерпан лимит; затем — существующий backoff.
+            var delay = component is ComponentId.MainRouter or ComponentId.Tun && fastRetryEligible && state.Failures <= FastRetryLimit
+                ? FastRetryJitter()
+                : RuntimePlanner.GetBackoff(state.Failures, BackoffIntervals);
             state.NextRetryAt = Clock.UtcNow + delay;
             if(component==ComponentId.OpenVpnRoutes)
                 Log?.Invoke($"OPENVPN_ROUTE_RETRY reconcileRevision={gen} retryOwner={RuntimeIdentityDiagnostic.Alias(state.RouteOwnerId)} retryInMs={delay.TotalMilliseconds:0} {RuntimeIdentityDiagnostic.Owner(OpenVpnRuntime.Link)}");
@@ -1447,6 +1518,19 @@ public sealed class RuntimeCoordinator : IDisposable
         RecordFailure(component,NetworkResourcePressure.IsFailure(error)?"Winsock 10055: "+error.GetType().Name:ProcessHost.Redact(error.Message),gen);
     }
 
+    // T25: transmission of the stack decision to the runtime (null = the "mixed"
+    // default). Switch logging is owned by TunStackFallback (reason: counter
+    // or hysteresis window expiry).
+    private void ApplyTunStackOverride()
+    {
+        // Late binding: the coordinator's Log is set by the host after construction;
+        // the lambda reads the slot at the time of the call.
+        TunStackFallback.Log ??= line => Log?.Invoke(line);
+        var stack = TunStackFallback.UseGvisor(Clock.UtcNow) ? "gvisor" : null;
+        if (RouterRuntime.TunStackOverride == stack) return;
+        RouterRuntime.TunStackOverride = stack;
+    }
+
     private DateTimeOffset? NextAutomaticRetryAt()
     {
         lock (syncRoot)
@@ -1454,12 +1538,13 @@ public sealed class RuntimeCoordinator : IDisposable
             var openVpnEnabled = DesiredStateProvider.GetCurrentDesiredState().OpenVpnEnabled;
             // Link failure records remain for UI diagnostics and OFF cleanup.
             // While ON, the typed controller alone owns retry/exhaustion. Its
-            // suspended state has no deadline; an old generic deadline must
-            // neither spin the loop nor shorten a different component's wait.
+            // suspended states have no deadline; the exhaustion recheck
+            // (NET-4a) is the only deadline a waiting state carries. Neither
+            // must spin the loop nor shorten a different component's wait.
             var deadlines = componentRetries
                 .Where(entry => entry.Value.Failures > 0 && !(openVpnEnabled && entry.Key == ComponentId.OpenVpnLink)&&!(resourceExhausted&&entry.Key is ComponentId.MainRouter or ComponentId.Tun))
                 .Select(entry => (DateTimeOffset?)entry.Value.NextRetryAt);
-            if (openVpnEnabled && OpenVpnRetryController.State == OpenVpnRetryState.RetryScheduled)
+            if (openVpnEnabled && OpenVpnRetryController.State is OpenVpnRetryState.RetryScheduled or OpenVpnRetryState.WaitingForRelevantChange)
                 deadlines = deadlines.Append(OpenVpnRetryController.NextAttemptAt);
             return deadlines.Where(deadline => deadline.HasValue).Min();
         }
@@ -1574,10 +1659,16 @@ public sealed class RuntimeCoordinator : IDisposable
                 if(physical==null||!PhysicalNetworkProvider.IsUsable(physical))throw new IOException("Physical network unavailable during update validation.");
                 SetRouterLifecycle(MainRouterLifecycle.Starting,"module-update");
                 await RouterRuntime.EnsureRunningAsync(target,physical,desired.MainVpnEnabled,"module-update",token).ConfigureAwait(false);
-                if(!RouterHealthy||!RouterRuntime.DependenciesHealthy)throw new IOException("Router update startup failed.");
-                var health=await TunnelInspector.WaitForTunReadyAsync(()=>RouterRuntime.IsRunning,()=>RouterRuntime.ListenPort,desired.EffectiveTunEnabled,MainRouterLifecycle.Starting,TunReadyTimeout,token).ConfigureAwait(false);
-                if(health.StructuralFailure)throw new IOException("Router update datapath validation failed.");
-                SetRouterLifecycle(MainRouterLifecycle.Running,"module-update");
+                bool awaitingTor = key is ("geoip" or "geosite") && RouterRuntime.AwaitingTransport;
+                if (!RouterHealthy && !awaitingTor)
+                    throw new IOException("Router update startup failed.");
+                var health = await TunnelInspector.WaitForTunReadyAsync(() => RouterRuntime.IsRunning,
+                    () => RouterRuntime.ListenPort, desired.EffectiveTunEnabled, MainRouterLifecycle.Starting,
+                    TunReadyTimeout, token).ConfigureAwait(false);
+                if (health.StructuralFailure || awaitingTor && health.StructuralStatus != TunStructuralStatus.Healthy)
+                    throw new IOException("Router update datapath validation failed.");
+                SetRouterLifecycle(MainRouterLifecycle.Running, "module-update");
+                if (awaitingTor) Log?.Invoke($"UPDATE_RESTART module={key} transport=awaiting-tor localDatapath=healthy");
             }
             if(key=="sing-box")await RouterRuntime.ApplyOpenVpnOverlayAsync(target,desired.OpenVpnEnabled?OpenVpnRuntime.Link:null,token).ConfigureAwait(false);
             Log?.Invoke($"UPDATE_RESTART module={key} result=ready");

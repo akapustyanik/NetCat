@@ -9,7 +9,7 @@ namespace NetCat.Updater;
 // Hashes identify the directories owned by this transaction before rollback.
 public sealed record ComponentInstallJournal(int Schema,string Key,Dictionary<string,string>? Previous,Dictionary<string,string> Next)
 {
-    private static readonly string[] Keys=["sing-box","xray","zapret","tg-ws-proxy","geoip","geosite"];
+    private static readonly string[] Keys=["tor","sing-box","xray","zapret","tg-ws-proxy","geoip","geosite","wintun"];
     private static string PathFor(string bin,string key)
     {
         if(!Keys.Contains(key))throw new InvalidDataException("Unknown component journal.");
@@ -58,18 +58,33 @@ public sealed record ComponentInstallJournal(int Schema,string Key,Dictionary<st
         var target=Path.Combine(bin,key);var backup=target+".previous";ModuleIntegrity.CheckPath(target);ModuleIntegrity.CheckPath(backup);
         if(record.Previous!=null)
         {
-            if(Directory.Exists(backup))
+            // UPD-1d: recovery's goal state is Previous. When it is already in place —
+            // no matter what happened to the backup (e.g. a user Rollback swapped
+            // target and backup before recovery ran) — the transaction is resolved and
+            // the journal is deleted instead of blocking the key forever.
+            if(Directory.Exists(target)&&Matches(target,record.Previous)) { /* resolved */ }
+            else if(Directory.Exists(backup))
             {
                 if(!Matches(backup,record.Previous))throw new IOException("Backup компонента изменён; автоматический откат остановлен.");
                 if(Directory.Exists(target)){if(!Matches(target,record.Next))throw new IOException("Текущий компонент изменён; автоматический откат остановлен.");Directory.Delete(target,true);}
                 Directory.Move(backup,target);
             }
-            else if(!Matches(target,record.Previous))throw new IOException("Нет подтверждённого backup компонента.");
+            // Backup lost: an intact Next install resolves the transaction too (:67 variant).
+            else if(!Matches(target,record.Next))throw new IOException("Нет подтверждённого backup компонента.");
         }
         else if(Directory.Exists(target))
         {if(!Matches(target,record.Next))throw new IOException("Неизвестный компонент на месте новой установки.");Directory.Delete(target,true);}
         refreshOwnership?.Invoke(key);
         File.Delete(path);
     }
-    public static void RecoverAll(string bin,Action<string>? refreshOwnership=null){foreach(var key in Keys)Recover(bin,key,refreshOwnership);}
+    public static IReadOnlyList<string> RecoverAll(string bin,Action<string>? refreshOwnership=null)
+    {
+        var failures=new List<string>();
+        foreach(var key in Keys)
+        {
+            try{Recover(bin,key,refreshOwnership);}
+            catch(Exception ex){failures.Add($"{key}: {ex.GetType().Name}: {ex.Message}");}
+        }
+        return failures;
+    }
 }

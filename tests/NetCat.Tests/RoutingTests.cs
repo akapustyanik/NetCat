@@ -8,6 +8,10 @@ using Xunit;
 namespace NetCat.Tests;
 public sealed class RoutingTests
 {
+    // Select a verified immutable module bundle for native integration runs.
+    // Production paths and all test assertions remain unchanged.
+    public static string ModuleRoot => Environment.GetEnvironmentVariable("NETCAT_TEST_MODULE_ROOT")
+        is { Length: > 0 } path ? Path.GetFullPath(path) : Path.Combine(FindRoot(), "bin");
     private static readonly NetworkSnapshot Physical = new("Wi-Fi", 5, "192.168.20.10", "192.168.20.1", ["corp.example"]);
     private static Profile Vless() => ProfileImporter.ParseLink("vless://00000000-0000-4000-8000-000000000001@vpn.example.com:443?security=tls&sni=vpn.example.com#Test");
     [Theory]
@@ -52,7 +56,8 @@ public sealed class RoutingTests
     [Fact]
     public void OpenVpnDomainsFailClosedWhenDisconnected()
     {
-        var config = SingBoxConfig.Build(new AppSettings { OpenVpnDomains = "office.example" }, Physical, Vless(), null, true);
+        // An explicit user rule must not silently switch transports on OFF.
+        var config = SingBoxConfig.Build(new AppSettings { OpenVpnDomains = "office.example", Rules = [new() { Kind = RuleKind.Domain, Value = "office.example", Target = RouteTarget.OpenVpn }] }, Physical, Vless(), null, true);
         var route = config["route"]!["rules"]!.AsArray().First(n => n?["domain_suffix"]?.ToJsonString().Contains("office.example") == true)!;
         Assert.Equal("reject", route["action"]!.ToString());
         var dns = config["dns"]!["rules"]!.AsArray().First(n => n?["domain_suffix"]?.ToJsonString().Contains("office.example") == true)!;
@@ -280,7 +285,7 @@ public sealed class RoutingTests
     [Fact]
     public async Task OfficialSingBoxAcceptsAllGeneratedScenarios()
     {
-        var root = FindRoot(); var exe = Path.Combine(root, "bin/sing-box/sing-box.exe"); Assert.True(File.Exists(exe), "Fetch official modules before integration tests.");
+        var root = FindRoot(); var exe = Path.Combine(ModuleRoot, "sing-box/sing-box.exe"); Assert.True(File.Exists(exe), "Fetch official modules before integration tests.");
         var folder = TestArtifacts("validation"); Directory.CreateDirectory(folder);
         foreach (var yt in Enum.GetValues<ServiceRoute>()) foreach (var dc in Enum.GetValues<ServiceRoute>()) foreach (var openvpn in new[] { false, true })
         {
@@ -293,7 +298,7 @@ public sealed class RoutingTests
     [Fact]
     public void FlowsealStrategiesAreRestrictedToScenarioWithoutExecutingBatch()
     {
-        var root = FindRoot(); var zapret = Path.Combine(root, "bin", "zapret"); var file = Path.Combine(zapret, "general (ALT).bat");
+        var root = FindRoot(); var zapret = Path.Combine(RoutingTests.ModuleRoot, "zapret"); var file = Path.Combine(zapret, "general (ALT).bat");
         var youtube = ZapretArguments.Build(file, zapret, "scenario-hosts.txt", true, false);
         Assert.DoesNotContain(youtube, a => a.Contains("--filter-l7=discord")); Assert.Contains(youtube, a => a.StartsWith("--ipset="));
         Assert.Contains(youtube, a => a == "--hostlist=scenario-hosts.txt"); Assert.DoesNotContain(youtube, a => a.Contains("list-general.txt"));
@@ -303,7 +308,7 @@ public sealed class RoutingTests
     [Fact]
     public void AllFlowsealStrategiesReferenceExistingFiles()
     {
-        var root=Path.Combine(FindRoot(),"bin","zapret");
+        var root=Path.Combine(ModuleRoot,"zapret");
         foreach(var file in Directory.GetFiles(root,"general*.bat")) foreach(var scenario in new[]{(true,false),(false,true),(true,true)})
         {
             var args=ZapretArguments.Build(file,root,"scenario-hosts.txt",scenario.Item1,scenario.Item2);

@@ -13,7 +13,7 @@ public static class OpenVpnDestinationDns
 {
     public static void Bind(Socket socket,OpenVpnLink link)
     {
-        socket.Bind(new IPEndPoint(IPAddress.Parse(link.Address),0));
+        PortAllocator.BindOutbound(socket, IPAddress.Parse(link.Address));
         socket.SetSocketOption(SocketOptionLevel.IP,(SocketOptionName)31,IPAddress.HostToNetworkOrder(link.Index));
     }
     public static async Task<byte[]> ExchangeAsync(OpenVpnLink link,byte[] query,bool tcp,CancellationToken ct)

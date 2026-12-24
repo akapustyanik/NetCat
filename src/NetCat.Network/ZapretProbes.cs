@@ -34,8 +34,17 @@ public static class ZapretProbes
     public static async Task<List<ProbeOutcome>> RunAsync(HttpClient client,IEnumerable<ServiceProbe> probes,CancellationToken ct,
         Func<Uri,CancellationToken,Task>? webSocket=null)
     {
+        // Independent HTTPS targets share only the read-only proxy client. Run them
+        // together; a strategy still owns winws exclusively until all probes finish.
+        var tasks=probes.Select(probe=>RunOneAsync(probe,client,ct,webSocket)).ToArray();
+        var groups=await Task.WhenAll(tasks);
+        return groups.SelectMany(group=>group).ToList();
+    }
+
+    private static async Task<List<ProbeOutcome>> RunOneAsync(ServiceProbe probe,HttpClient client,CancellationToken ct,
+        Func<Uri,CancellationToken,Task>? webSocket)
+    {
         var outcomes=new List<ProbeOutcome>();
-        foreach(var probe in probes)
         {
             ct.ThrowIfCancellationRequested();var watch=Stopwatch.StartNew();Uri? gateway=null; int? status=null;
             using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);deadline.CancelAfter(client.Timeout==Timeout.InfiniteTimeSpan?TimeSpan.FromSeconds(20):client.Timeout);
@@ -58,7 +67,7 @@ public static class ZapretProbes
                 var category=ex is OperationCanceledException?"timeout":ex is HttpRequestException h?h.HttpRequestError.ToString():"invalid-response";
                 outcomes.Add(new(probe.Service,probe.Name,false,(int)watch.ElapsedMilliseconds,ProcessHost.Redact(ex.Message)){
                     HttpStatus=status,FailureClass=category,DnsClass=status.HasValue?"resolved-via-proxy":"unknown",
-                    TcpClass=status.HasValue?"connected":"unknown",TlsClass=status.HasValue&&new Uri(probe.Url).Scheme=="https"?"verified":"unknown"});continue;
+                    TcpClass=status.HasValue?"connected":"unknown",TlsClass=status.HasValue&&new Uri(probe.Url).Scheme=="https"?"verified":"unknown"});return outcomes;
             }
             if(gateway!=null && webSocket!=null)
             {
@@ -92,8 +101,7 @@ public static class ZapretProbes
     {
         var rows=outcomes.Where(p=>p.Service==service).ToArray();
         if(rows.Length==0)return "Через VPN";
-        var text=string.Join("\n",rows.Select(p=>p.Name+": "+(p.Success?$"доступен · {p.Milliseconds} мс":"нет ответа")));
-        if(service=="Discord")text+="\nVoice UDP: автоматически не проверяется";
+        var text=string.Join("\n",rows.Select(p=>p.Name+": "+(p.Success?$"доступен · {p.Milliseconds} мс":ZapretStrategyValidation.IsUnusableProxyEvidence(p)?"проверка недоступна: прокси не установил соединение":"нет ответа")));
         return text;
     }
 }

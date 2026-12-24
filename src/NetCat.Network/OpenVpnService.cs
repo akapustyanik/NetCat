@@ -12,9 +12,15 @@ namespace NetCat.Network;
 public sealed record OpenVpnPreflightResult(bool Success, bool LegacyUsed, string? Warning, string? Error);
 public sealed class OpenVpnLegacyCryptoException(string message) : InvalidOperationException(message);
 
-public sealed class OpenVpnService(string executable, string runtime) : IDisposable, IOpenVpnRuntime
+public sealed class OpenVpnService : IDisposable, IOpenVpnRuntime
 {
+    private readonly string executable, runtime;
     private readonly ProcessHost host = new();
+    public OpenVpnService(string executable, string runtime)
+    {
+        this.executable = executable; this.runtime = runtime;
+        host.LogObserverErrors("OpenVPN", line => Log?.Invoke(line));
+    }
     private OpenVpnDestinationLeases? destinationLeases;
     public OpenVpnDestinationLeases DestinationLeases
     {
@@ -477,9 +483,9 @@ public sealed class OpenVpnService(string executable, string runtime) : IDisposa
             processLifetime?.Cancel();
         }
         reconnectWatchdog?.Dispose(); reconnectWatchdog=null;
-        clearPendingCandidate?.Invoke();clearPendingCandidate=null;
         monitor?.Invalidate(); monitor?.Dispose(); monitor = null;
         if (parser != null) { host.Line -= parser; parser = null; }
+        clearPendingCandidate?.Invoke();clearPendingCandidate=null;
         host.Exited -= OnProcessExited; readyLink.TrySetCanceled();
         try
         {
@@ -569,11 +575,31 @@ public sealed class OpenVpnService(string executable, string runtime) : IDisposa
         return TryGetContiguousCidr(mask, out var cidr) ? cidr : 0;
     }
 
-    public static int FreePort() { var listener = new TcpListener(IPAddress.Loopback, 0); listener.Start(); var port = ((IPEndPoint)listener.LocalEndpoint).Port; listener.Stop(); return port; }
+    public static int FreePort()
+    {
+        for (int i = 0; i < 50; i++)
+        {
+            TcpListener? listener = null;
+            try
+            {
+                int candidate = PortAllocator.NextCandidate();
+                listener = new TcpListener(IPAddress.Loopback, candidate) { ExclusiveAddressUse = true };
+                listener.Start();
+                var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+                listener.Stop();
+                return port;
+            }
+            catch (SocketException e) when (e.SocketErrorCode is SocketError.AccessDenied or SocketError.AddressAlreadyInUse)
+            {
+                listener?.Stop();
+            }
+        }
+        return FreeTcpUdpPort();
+    }
 
     public static int FreeTcpUdpPort()
     {
-        var pair = PortStartup.BindTcpUdp();
+        var pair = PortAllocator.BindTcpUdpStaged();
         try { return ((IPEndPoint)pair.Tcp.LocalEndpoint).Port; }
         finally { pair.Tcp.Stop(); pair.Udp.Dispose(); }
     }

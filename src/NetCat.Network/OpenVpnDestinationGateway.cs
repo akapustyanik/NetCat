@@ -16,12 +16,13 @@ public sealed class OpenVpnDestinationGateway : IDisposable
 {
     private readonly OpenVpnDestinationLeases leases;
     private readonly Func<int> peerProcess;
-    private readonly TcpListener listener=new(IPAddress.Loopback,0);
+    private readonly TcpListener listener = PortStartup.BindTcp();
     private readonly CancellationTokenSource lifetime=new();
     private readonly SemaphoreSlim capacity=new(512);
     private readonly object activationGate=new();
     private readonly System.Collections.Concurrent.ConcurrentDictionary<long,Task> requests=new();
     private readonly Task acceptTask;
+    private readonly Func<TcpListener,CancellationToken,ValueTask<TcpClient>> acceptTcp;
     private long requestId;
     private int disposed;
     private CancellationTokenSource? activation;
@@ -31,19 +32,39 @@ public sealed class OpenVpnDestinationGateway : IDisposable
     public Func<string,OpenVpnLink,Func<bool>,CancellationToken,Task<IReadOnlyList<OpenVpnResolvedAddress>>> Resolve {get;init;}
         =(name,link,current,ct)=>OpenVpnDestinationDns.ResolveAsync(name,link,current,ct);
 
-    public OpenVpnDestinationGateway(OpenVpnDestinationLeases leases,Func<int> peerProcess)
+    public OpenVpnDestinationGateway(OpenVpnDestinationLeases leases,Func<int> peerProcess,
+        Func<TcpListener,CancellationToken,ValueTask<TcpClient>>? acceptTcp=null)
     {
         this.leases=leases;this.peerProcess=peerProcess;
-        listener.Server.ExclusiveAddressUse=true;listener.Start();
+        this.acceptTcp=acceptTcp??((server,ct)=>server.AcceptTcpClientAsync(ct));
+        try
+        {
         Endpoint=new(((IPEndPoint)listener.LocalEndpoint).Port,Convert.ToHexString(RandomNumberGenerator.GetBytes(32)),Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
         VerifyOwnership();acceptTask=AcceptAsync();
+        }
+        catch { listener.Stop(); lifetime.Dispose(); capacity.Dispose(); throw; }
     }
     public void VerifyOwnership()
     {if(LocalListener.Owner(Endpoint.Port)!=Environment.ProcessId)throw new IOException("OpenVPN egress listener ownership mismatch.");}
     public void Activate()
-    {lock(activationGate){activation?.Cancel();activation=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);}}
+    {
+        lock(activationGate)
+        {
+            ObjectDisposedException.ThrowIf(disposed != 0, this);
+            RetireActivation();
+            activation=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        }
+    }
     public void Invalidate()
-    {lock(activationGate){activation?.Cancel();activation=null;}}
+    {lock(activationGate){RetireActivation();}}
+    private void RetireActivation()
+    {
+        var previous = activation;
+        activation = null;
+        if (previous == null) return;
+        try { previous.Cancel(); }
+        finally { previous.Dispose(); }
+    }
     private CancellationToken ActiveToken()
     {lock(activationGate)return activation?.Token??throw new IOException("OpenVPN egress inactive.");}
     private async Task AcceptAsync()
@@ -52,7 +73,7 @@ public sealed class OpenVpnDestinationGateway : IDisposable
         {
             while(true)
             {
-                var client=await listener.AcceptTcpClientAsync(lifetime.Token).ConfigureAwait(false);
+                var client=await TcpListenerRecovery.AcceptAsync(listener,lifetime.Token,acceptTcp).ConfigureAwait(false);
                 if(!capacity.Wait(0)){client.Dispose();continue;}
                 long id=Interlocked.Increment(ref requestId);
                 var task=HandleAsync(client);requests[id]=task;
@@ -153,7 +174,7 @@ public sealed class OpenVpnDestinationGateway : IDisposable
     {
         if(!IPAddress.TryParse(requested.Host,out var requestedIp) || !(IPAddress.IsLoopback(requestedIp)||requestedIp.Equals(IPAddress.Any)||requestedIp.Equals(IPAddress.IPv6Any)))throw new IOException("Invalid UDP association.");
         using var stop=CancellationTokenSource.CreateLinkedTokenSource(ct);var token=stop.Token;
-        using var relay=new UdpClient(AddressFamily.InterNetwork);relay.Client.ExclusiveAddressUse=true;relay.Client.Bind(new IPEndPoint(IPAddress.Loopback,0));
+        using var relay = PortStartup.BindLoopbackUdp();
         await client.GetStream().WriteAsync(Reply(((IPEndPoint)relay.Client.LocalEndPoint!).Port),token).ConfigureAwait(false);
         var sessions=new Dictionary<IPEndPoint,UdpSession>();using var sessionGate=new SemaphoreSlim(1);
         var answers=new Dictionary<string,(IReadOnlyList<OpenVpnResolvedAddress> Addresses,DateTimeOffset Expiry)>();
@@ -181,7 +202,7 @@ public sealed class OpenVpnDestinationGateway : IDisposable
             {
                 var packet=await relay.ReceiveAsync(token).ConfigureAwait(false);
                 if(!IPAddress.IsLoopback(packet.RemoteEndPoint.Address) || requested.Port!=0&&packet.RemoteEndPoint.Port!=requested.Port || peer!=null&&!peer.Equals(packet.RemoteEndPoint))continue;
-                if(LocalListener.UdpOwner(packet.RemoteEndPoint.Port)!=pid){Diagnostic?.Invoke("OPENVPN_EGRESS udp_peer_owner_mismatch");continue;}
+                if(LocalListener.UdpOwner(packet.RemoteEndPoint)!=pid){Diagnostic?.Invoke("OPENVPN_EGRESS udp_peer_owner_mismatch");continue;}
                 peer??=packet.RemoteEndPoint;
                 var data=packet.Buffer;if(data.Length<7 || data[0]!=0 || data[1]!=0 || data[2]!=0)continue;
                 using var input=new MemoryStream(data,4,data.Length-4,false);

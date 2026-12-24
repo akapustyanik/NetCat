@@ -9,19 +9,28 @@ public sealed class StrategyResult : System.ComponentModel.INotifyPropertyChange
     public string File { get; set; } = "";
     public string Name => Path.GetFileNameWithoutExtension(File);
     private string youtube = "Не проверен", discord = "Не проверен";
-    private bool active, primary, passed;
+    private bool active, primary, passed, fresh;
+    private string testDepth = "Не проверено";
     private string details = "Проверка ещё не выполнялась.";
     public string Details { get => details; set { details=value; Changed(nameof(Details)); } }
     public void RestoreHistory(AppSettings settings)
     {
         var history=settings.ZapretResults.Where(r=>r.File==Path.GetFileName(File)).OrderByDescending(r=>r.At).ToArray();
-        Details=history.Length==0 ? "Проверка ещё не выполнялась." : string.Join("\n\n",history.Select(r=>r.Details));
+        Details=history.Length==0 ? "Проверка ещё не выполнялась." : string.Join("\n\n",history.Select(r=>WithoutLegacyHints(r.Details)));
         var current=history.FirstOrDefault(r=>r.Scenario==settings.Scenario);
-        if(current==null) { YouTube=Discord="Не проверен для этого сценария"; Passed=false; return; }
-        YouTube=current.YouTube; Discord=current.Discord; Passed=current.Passed; Score=current.Score; Delay=current.Delay; Scenario=current.Scenario;
+        if(current==null) { YouTube=Discord="Не проверен для этого сценария"; Passed=false; Fresh=false; TestDepth="Не проверено"; return; }
+        YouTube=current.YouTube; Discord=WithoutLegacyHints(current.Discord);
+        Passed=current.Passed; Fresh=false; TestDepth="Ранее проверено · Cached"; Score=current.Score; Delay=current.Delay; Scenario=current.Scenario;
     }
+    // Older versions appended these fixed placeholders to stored results. Preserve the actual evidence.
+    private static string WithoutLegacyHints(string? value) => string.Join("\n", (value ?? "").ReplaceLineEndings("\n")
+        .Split('\n').Where(line => line is not ("Voice UDP: автоматически не проверяется"
+            or "YouTube playback: не проверялось. Discord Voice UDP: автоматически не проверяется.")));
+
     public bool IsPrimary { get => primary; set { primary = value; Changed(nameof(IsPrimary)); } }
-    public bool Passed { get => passed; set { passed = value; Changed(nameof(Passed)); } }
+    public bool Passed { get => passed; set { passed = value; Fresh=value; Changed(nameof(Passed)); } }
+    public bool Fresh { get => fresh; set { fresh=value; Changed(nameof(Fresh)); } }
+    public string TestDepth { get => testDepth; set { testDepth=value; Changed(nameof(TestDepth)); } }
     public string YouTube { get => youtube; set { youtube=value; Changed(nameof(YouTube)); } }
     public string Discord { get => discord; set { discord=value; Changed(nameof(Discord)); } }
     public bool IsActive { get => active; set { if(active==value)return; active=value; Changed(nameof(IsActive)); } }
@@ -51,6 +60,7 @@ public class ZapretService : IDisposable, IZapretRuntime
     private readonly IExecutableTrustPolicy? trustPolicy;
     private readonly string ownerInstanceId = Guid.NewGuid().ToString("N");
     private readonly SemaphoreSlim gate = new(1);
+    private readonly object lifecycleGate = new();
     private CancellationTokenSource? testCancellation;
     private CancellationTokenSource? startCancellation;
     private readonly CancellationTokenSource lifetime = new();
@@ -68,7 +78,7 @@ public class ZapretService : IDisposable, IZapretRuntime
     public ZapretService(string bin, string runtime,IExecutableTrustPolicy? trustPolicy=null)
     {
         this.trustPolicy=trustPolicy;
-        process=new ProcessHost(trustPolicy);
+        process=new ProcessHost(trustPolicy).LogObserverErrors("winws", line => Log?.Invoke(line));
         this.bin = bin;
         this.runtime = runtime;
         process.Exited += (pid, code) =>
@@ -164,6 +174,7 @@ public class ZapretService : IDisposable, IZapretRuntime
         try { currentSessionId = Process.GetCurrentProcess().SessionId; }
         catch { currentSessionId = -1; }
         var bundledWinws = Path.GetFullPath(Path.Combine(bin, "zapret", "bin", "winws.exe"));
+        var bundledWinws2 = Path.GetFullPath(Path.Combine(bin, "zapret", "bin", "winws2.exe"));
         var ownerRecord = ReadOwnerRecord();
 
         IEnumerable<ZapretProcessInfo> processes;
@@ -173,7 +184,9 @@ public class ZapretService : IDisposable, IZapretRuntime
         }
         else
         {
-            processes = Process.GetProcessesByName("winws").Select(p =>
+            processes = Process.GetProcessesByName("winws")
+                .Concat(Process.GetProcessesByName("winws2"))
+                .Select(p =>
             {
                 string? pPath = null;
                 try { pPath = p.MainModule?.FileName; } catch { }
@@ -202,13 +215,17 @@ public class ZapretService : IDisposable, IZapretRuntime
                     "Время запуска не может быть проверено; остановите процесс вручную.");
             }
 
-            bool isNetCatOwned = IsProcessOwned(other, ownerRecord, bundledWinws, currentSessionId);
+            var expectedBundled = !string.IsNullOrWhiteSpace(other.ExecutablePath) &&
+                other.ExecutablePath.EndsWith("winws2.exe", StringComparison.OrdinalIgnoreCase)
+                ? bundledWinws2
+                : bundledWinws;
+            bool isNetCatOwned = IsProcessOwned(other, ownerRecord, expectedBundled, currentSessionId);
 
             if (isNetCatOwned)
             {
                 try
                 {
-                    Log?.Invoke($"Завершение осиротевшего процесса NetCat winws.exe (PID {other.Id})...");
+                    Log?.Invoke($"Завершение осиротевшего процесса NetCat {Path.GetFileName(expectedBundled)} (PID {other.Id})...");
                     if (KillProcessOverride != null)
                     {
                         KillProcessOverride(other.Id);
@@ -219,7 +236,7 @@ public class ZapretService : IDisposable, IZapretRuntime
                         // Recheck against the same opened handle immediately before termination.
                         var fresh = new ZapretProcessInfo(proc.Id, proc.MainModule?.FileName, proc.SessionId,
                             proc.StartTime.ToUniversalTime(), proc.HasExited, ProcessIdentity.CommandFingerprint(proc));
-                        if (!IsProcessOwned(fresh, ownerRecord, bundledWinws, currentSessionId))
+                        if (!IsProcessOwned(fresh, ownerRecord, expectedBundled, currentSessionId))
                             throw new InvalidOperationException("Идентичность процесса изменилась; завершение отменено.");
                         proc.Kill();
                         if (!proc.WaitForExit(2000)) throw new IOException("Процесс Zapret не завершился.");
@@ -229,7 +246,7 @@ public class ZapretService : IDisposable, IZapretRuntime
                 }
                 catch (Exception ex)
                 {
-                    Log?.Invoke($"Не удалось завершить осиротевший winws.exe (PID {other.Id}): {ex.Message}");
+                    Log?.Invoke($"Не удалось завершить осиротевший {Path.GetFileName(expectedBundled)} (PID {other.Id}): {ex.Message}");
                 }
             }
 
@@ -326,7 +343,24 @@ public class ZapretService : IDisposable, IZapretRuntime
         FunctionalValidation = null;
         ct.ThrowIfCancellationRequested(); ObjectDisposedException.ThrowIf(disposed,this);
         if (!logsAttached) { process.Line += line => Log?.Invoke("winws: " + ProcessHost.Redact(line)); logsAttached = true; }
-        if (!s.YouTube.Equals(ServiceRoute.Zapret) && !s.Discord.Equals(ServiceRoute.Zapret)) { await process.StopAsync(); ReleaseLease(); ActiveStrategy = ActiveScenario = ""; return; }
+        if (!s.YouTube.Equals(ServiceRoute.Zapret) && !s.Discord.Equals(ServiceRoute.Zapret))
+        {
+            await process.StopAsync();
+            DeleteOwnerRecord();
+            ReleaseLease();
+            ActiveStrategy = ActiveScenario = "";
+            ObservedState = new ZapretObservedState(
+                IsRunning: false,
+                IsReady: false,
+                Owned: false,
+                ProcessId: 0,
+                ProcessStartTime: DateTimeOffset.MinValue,
+                BoundPhysicalInterfaceIndex: 0,
+                ConfigFingerprint: "",
+                LastExitReason: "NoZapretRoutes"
+            );
+            return;
+        }
         var root = Path.Combine(bin, "zapret");
         using var trustedStrategy = trustPolicy?.AcquirePackage("zapret",root) ?? ReviewedRuntimeTrust.Acquire("zapret", root);
         if (!Path.GetFullPath(file).StartsWith(Path.GetFullPath(root) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("Стратегия должна находиться в комплекте Flowseal.");
@@ -334,13 +368,17 @@ public class ZapretService : IDisposable, IZapretRuntime
         await File.WriteAllLinesAsync(hosts, (s.YouTube == ServiceRoute.Zapret ? ServiceDomains.YouTube : []).Concat(s.Discord == ServiceRoute.Zapret ? ServiceDomains.Discord : []), ct);
         var physical = PhysicalNetwork.Capture(s.PhysicalInterface);
         var args = ZapretArguments.Build(file, root, hosts, s.YouTube == ServiceRoute.Zapret, s.Discord == ServiceRoute.Zapret, physical.Index);
+        var exePath = ZapretArguments.ResolveExecutablePath(root, file);
         await process.StopAsync();
         ActiveStrategy=ActiveScenario="";
         try
         {
-            ct.ThrowIfCancellationRequested();
-            AcquireLease(); CheckOtherInstances();
-            process.Start(Path.Combine(root, "bin", "winws.exe"), args, Path.Combine(root, "bin"));
+            lock(lifecycleGate)
+            {
+                ct.ThrowIfCancellationRequested(); ObjectDisposedException.ThrowIf(disposed,this);
+                AcquireLease(); CheckOtherInstances();
+                process.Start(exePath, args, Path.Combine(root, "bin"));
+            }
             if (WaitForZapretReadyOverride != null)
             {
                 await WaitForZapretReadyOverride(TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
@@ -349,33 +387,49 @@ public class ZapretService : IDisposable, IZapretRuntime
             {
                 await WaitForZapretReadyAsync(TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
             }
-            if (!process.Running) throw new IOException("Zapret завершился при запуске: " + process.LastOutput);
+            lock(lifecycleGate)
+            {
+            ct.ThrowIfCancellationRequested(); ObjectDisposedException.ThrowIf(disposed,this);
+            var pid = process.Id;
+            if (!process.Running || pid == 0) throw new IOException("Zapret завершился при запуске: " + process.LastOutput);
             DateTimeOffset pStart = DateTimeOffset.MinValue;
             try
             {
-                using var p = Process.GetProcessById(process.Id);
+                using var p = Process.GetProcessById(pid);
                 pStart = p.StartTime.ToUniversalTime();
                 var identity = ProcessIdentity.CommandFingerprint(p);
-                if (identity != null) WriteOwnerRecord(process.Id, pStart, p.SessionId, Path.Combine(root, "bin", "winws.exe"), identity);
+                if (identity != null) WriteOwnerRecord(pid, pStart, p.SessionId, exePath, identity);
             }
             catch { }
+            // Ownership publication may invoke a callback; cancellation must still
+            // win before publishing an active strategy/observed state.
+            ct.ThrowIfCancellationRequested(); ObjectDisposedException.ThrowIf(disposed,this);
+            if (!process.Running || process.Id != pid) throw new IOException("Zapret завершился при запуске: " + process.LastOutput);
             ActiveScenario = s.Scenario; ActiveStrategy = Path.GetFileName(file);
+            var activeSettings=JsonSettings.Clone(s);
+            activeSettings.ZapretStrategy=ActiveStrategy;
             ObservedState = new ZapretObservedState(
                 IsRunning: true,
                 IsReady: true,
                 Owned: true,
-                ProcessId: process.Id,
+                ProcessId: pid,
                 ProcessStartTime: pStart,
                 BoundPhysicalInterfaceIndex: physical.Index,
-                ConfigFingerprint: DesiredFingerprint(s, physical),
+                ConfigFingerprint: DesiredFingerprint(activeSettings, physical),
                 LastExitReason: null
             );
+            }
             Log?.Invoke($"ZAPRET_PROCESS state=started pid={process.Id} ifIndex={physical.Index} fingerprint={ActiveStrategy}");
             Log?.Invoke($"Zapret: {ActiveStrategy}; {s.Scenario}; адаптер: {physical.Name} ({physical.Index})");
         }
-        catch { await process.StopAsync(); ReleaseLease(); ActiveStrategy=ActiveScenario=""; throw; }
+        catch
+        {
+            await process.StopAsync(); DeleteOwnerRecord(); ReleaseLease(); ActiveStrategy=ActiveScenario="";
+            ct.ThrowIfCancellationRequested(); ObjectDisposedException.ThrowIf(disposed,this);
+            throw;
+        }
     }
-    public async Task<StrategyResult?> TestAsync(AppSettings settings, IEnumerable<StrategyResult> candidates, IProgress<StrategyResult> progress, CancellationToken ct, Action<string>? statusCallback = null, TimeSpan? globalDeadline = null)
+    public async Task<StrategyResult?> TestAsync(AppSettings settings, IEnumerable<StrategyResult> candidates, IProgress<StrategyResult> progress, CancellationToken ct, Action<string>? statusCallback = null, TimeSpan? globalDeadline = null, bool stopAfterFirstAccepted = true)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         var testId = Guid.NewGuid().ToString("N")[..8];
@@ -391,7 +445,7 @@ public class ZapretService : IDisposable, IZapretRuntime
         Log?.Invoke($"ZAPRET_TEST_BEGIN testId={testId} candidates={candidateRows.Length} scenario={s.Scenario} budgetSeconds={budget.TotalSeconds:F0}");
         statusCallback?.Invoke("Подготовка к проверке Zapret…");
 
-        bool lockAcquired = false;
+        bool lockAcquired = false, hasConclusiveProbeResults = false;
         var old = ActiveStrategy; var wasRunning = Running; StrategyResult? best = null; StrategyResult? current = null;
         try
         {
@@ -411,6 +465,8 @@ public class ZapretService : IDisposable, IZapretRuntime
             Directory.CreateDirectory(runtime); var configPath = Path.Combine(runtime, "zapret-test.json");
             await File.WriteAllTextAsync(configPath, conf.ToJsonString(JsonSettings.Options), testToken);
             using var test = new ProcessHost(); test.Start(Path.Combine(bin, "sing-box", "sing-box.exe"), ["run", "-c", configPath]); await RouterService.WaitPortAsync(port, test, testToken);
+            if (!await RouterService.SocksAvailableAsync("127.0.0.1", port, testToken))
+                throw new IOException("Проверка Zapret недоступна: локальный тестовый SOCKS5 не отвечает. Работоспособность стратегий не определена.");
             using var client = CreateTestClient(port, s.TestTimeoutSeconds);
             var probes = ZapretProbes.Defaults.Where(p => p.Service == "YouTube" ? s.YouTube == ServiceRoute.Zapret : s.Discord == ServiceRoute.Zapret).ToArray();
             // Baseline uses exactly the same explicitly physical-bound proxy as
@@ -437,6 +493,7 @@ public class ZapretService : IDisposable, IZapretRuntime
                 statusCallback?.Invoke($"Стратегия {i + 1}/{candidateRows.Length}: {candidate.Name}…");
 
                 candidate.Score = 0; candidate.Delay = 0; candidate.Scenario = s.Scenario; candidate.Passed = false;
+                candidate.TestDepth = "HTTPS · Gateway · WebSocket";
                 candidate.YouTube = s.YouTube == ServiceRoute.Zapret ? "Проверяется…" : "Через VPN";
                 candidate.Discord = s.Discord == ServiceRoute.Zapret ? "Проверяется…" : "Через VPN";
                 var detail = new System.Text.StringBuilder($"{DateTime.Now:dd.MM HH:mm:ss} · YouTube → {RussianLabels.Of(s.YouTube)}, Discord → {RussianLabels.Of(s.Discord)}\n");
@@ -451,11 +508,11 @@ public class ZapretService : IDisposable, IZapretRuntime
                     if (!ZapretProbes.SamePhysicalPath(snapshot, PhysicalNetwork.TryCapture(s.PhysicalInterface)))
                     { best = null; throw new IOException("Физическое подключение изменилось во время проверки Zapret."); }
                     var validation = ZapretStrategyValidation.Evaluate(baseline, outcomes, probes.Select(p => p.Service));
+                    hasConclusiveProbeResults |= validation.Reason != "probe-transport-unavailable";
                     foreach (var outcome in outcomes) Log?.Invoke(ZapretStrategyValidation.Diagnostic(strategyAlias, snapshot.Index, baseline.FirstOrDefault(b => b.Service == outcome.Service && b.Name == outcome.Name), outcome));
                     Log?.Invoke($"ZAPRET_VALIDATION strategy={strategyAlias} accepted={validation.Accepted} reason={validation.Reason} improved={validation.ImprovedTargets} groups={validation.AvailableGroups}");
                     candidate.YouTube = ZapretProbes.Summary(outcomes, "YouTube"); candidate.Discord = ZapretProbes.Summary(outcomes, "Discord");
                     foreach (var outcome in outcomes) detail.AppendLine(outcome.Service + " · " + outcome.Name + ": " + outcome.Detail);
-                    detail.AppendLine("YouTube playback: не проверялось. Discord Voice UDP: автоматически не проверяется.");
                     candidate.Score = outcomes.Count(p => p.Success); candidate.Delay = outcomes.Where(p => p.Success).Sum(p => p.Milliseconds);
                     candidate.Passed = validation.Accepted;
                     detail.AppendLine("Результат: " + validation.Reason + ". Доступность HTTPS не подтверждает воспроизведение видео или голос.");
@@ -463,13 +520,13 @@ public class ZapretService : IDisposable, IZapretRuntime
 
                     if (candidate.Passed)
                     {
-                        best = candidate;
+                        if (best == null || !best.Passed || candidate.Score > best.Score ||
+                            candidate.Score == best.Score && candidate.Delay < best.Delay) best = candidate;
                         Log?.Invoke($"ZAPRET_TEST_ACCEPTED testId={testId} strategy={strategyAlias} elapsedMs={testWatch.ElapsedMilliseconds} reason={validation.Reason} improved={validation.ImprovedTargets} groups={validation.AvailableGroups}");
                         statusCallback?.Invoke($"Найдена рабочая стратегия: {candidate.Name}");
-                        // Early accept: stop testing remaining strategies immediately
-                        break;
                     }
-                    if (best == null || candidate.Score > best.Score || candidate.Score == best.Score && candidate.Delay < best.Delay) best = candidate;
+                    if (!candidate.Passed && (best == null || !best.Passed &&
+                        (candidate.Score > best.Score || candidate.Score == best.Score && candidate.Delay < best.Delay))) best = candidate;
                 }
                 catch (Exception e) when (e is not OperationCanceledException)
                 {
@@ -482,6 +539,9 @@ public class ZapretService : IDisposable, IZapretRuntime
                 settings.ZapretResults.Add(new(Path.GetFileName(candidate.File), s.Scenario, DateTimeOffset.Now, candidate.YouTube, candidate.Discord, candidate.Passed, candidate.Score, candidate.Delay, detail.ToString()));
                 candidate.Details = string.Join("\n\n", settings.ZapretResults.Where(r => r.File == Path.GetFileName(candidate.File)).OrderByDescending(r => r.At).Select(r => r.Details));
                 progress.Report(candidate);
+                // Persist the accepted row before leaving Auto Select. The old break
+                // skipped this history block and made a fresh PASS look inconsistent.
+                if (candidate.Passed && stopAfterFirstAccepted) break;
             }
             if (best?.Passed != true) best = null;
             if (best != null) settings.BestZapretByScenario[s.Scenario] = Path.GetFileName(best.File);
@@ -519,9 +579,14 @@ public class ZapretService : IDisposable, IZapretRuntime
                 {
                     Log?.Invoke($"ZAPRET_TEST_COMPLETE testId={testId} elapsedMs={testWatch.ElapsedMilliseconds} best={best.Name} state=accepted");
                 }
-                else
+                else if (hasConclusiveProbeResults)
                 {
                     Log?.Invoke($"ZAPRET_TEST_COMPLETE testId={testId} elapsedMs={testWatch.ElapsedMilliseconds} best=none state=no-strategy-passed");
+                }
+                else
+                {
+                    statusCallback?.Invoke("Проверка не дала сетевых подтверждений: проверьте тестовый прокси и DNS.");
+                    Log?.Invoke($"ZAPRET_TEST_COMPLETE testId={testId} elapsedMs={testWatch.ElapsedMilliseconds} best=none state=inconclusive reason=probe-transport-unavailable");
                 }
 
                 using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(4));
@@ -534,6 +599,14 @@ public class ZapretService : IDisposable, IZapretRuntime
                 else if (!disposed && revision == Interlocked.Read(ref intent) && !stopRequested && wasRunning && old.Length > 0)
                 {
                     await StartInternal(s, Path.Combine(bin, "zapret", old), cleanup.Token);
+                    if (!wasCanceled && hasConclusiveProbeResults)
+                    {
+                        var restored = candidateRows.FirstOrDefault(r => string.Equals(Path.GetFileName(r.File), old, StringComparison.OrdinalIgnoreCase));
+                        if (restored?.Passed == true)
+                            FunctionalValidation = "HTTPS доступен; видео и голос не проверены";
+                        else if (restored != null || best?.Passed != true)
+                            FunctionalValidation = "обход не подтверждён";
+                    }
                 }
                 else
                 {
@@ -545,7 +618,9 @@ public class ZapretService : IDisposable, IZapretRuntime
                 {
                     Log?.Invoke($"ZAPRET_TEST_CANCEL_END testId={testId} elapsedMs={testWatch.ElapsedMilliseconds}");
                 }
-                if (globalCts.IsCancellationRequested && !ct.IsCancellationRequested)
+                // NET-6b: budget expiry discards the result only when nothing was found —
+                // an accepted best must survive for the copy-back in MainViewModel.TestZapretAsync.
+                if (globalCts.IsCancellationRequested && !ct.IsCancellationRequested && best == null)
                 {
                     throw new TimeoutException($"Превышен общий лимит времени проверки Zapret ({budget.TotalSeconds:F0}с).");
                 }
@@ -560,10 +635,48 @@ public class ZapretService : IDisposable, IZapretRuntime
     public bool IsRunning => Running;
     public string? FunctionalValidation { get; private set; }
 
+    public bool ConfirmValidatedStrategy(AppSettings settings, string acceptedFile)
+    {
+        var physical=PhysicalNetwork.TryCapture(settings.PhysicalInterface);
+        bool matches=Running && physical!=null && ObservedState is { IsReady:true, Owned:true } observed &&
+            string.Equals(ActiveStrategy,Path.GetFileName(acceptedFile),StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(settings.ZapretStrategy,ActiveStrategy,StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(observed.ConfigFingerprint,DesiredFingerprint(settings,physical),StringComparison.Ordinal);
+        FunctionalValidation = matches ? "обход подтверждён · HTTPS; видео и голос не проверены" : "обход не подтверждён";
+        return matches;
+    }
+
+    private string? ResolveStrategyPath(string? strategyFile, AppSettings settings)
+    {
+        if (strategyFile != null) return strategyFile;
+        return SelectStrategyPath(settings, Strategies().Select(strategy => strategy.File));
+    }
+
+    public string? GetConfiguredStrategyPath(AppSettings settings) => ResolveStrategyPath(null, settings);
+
+    internal static string? SelectStrategyPath(AppSettings settings, IEnumerable<string> strategies)
+    {
+        var candidates = strategies.ToArray();
+        string? Find(string? name) => string.IsNullOrWhiteSpace(name) ? null : candidates.FirstOrDefault(file =>
+            string.Equals(Path.GetFileName(file), name, StringComparison.OrdinalIgnoreCase));
+
+        if (Find(settings.ZapretStrategy) is { } configured) return configured;
+
+        // A remembered winner is a fallback only if its latest test in this
+        // scenario still passed. An explicit Start button remains authoritative.
+        if (settings.BestZapretByScenario.TryGetValue(settings.Scenario, out var best) && Find(best) is { } tested &&
+            settings.ZapretResults.Where(result => result.Scenario == settings.Scenario &&
+                string.Equals(result.File, best, StringComparison.OrdinalIgnoreCase)).MaxBy(result => result.At)?.Passed == true)
+            return tested;
+
+        return candidates.FirstOrDefault();
+    }
+
     public string? ConfigurationFingerprint(AppSettings settings, NetworkSnapshot physical) => DesiredFingerprint(settings, physical);
     private string DesiredFingerprint(AppSettings settings, NetworkSnapshot physical)
     {
-        var file = settings.ZapretStrategy.Length > 0 ? Path.Combine(bin, "zapret", settings.ZapretStrategy) : Strategies().FirstOrDefault()?.File;
+        if (settings.YouTube != ServiceRoute.Zapret && settings.Discord != ServiceRoute.Zapret) return "";
+        var file = ResolveStrategyPath(null, settings);
         var strategy = file != null && System.IO.File.Exists(file) ? System.IO.File.ReadAllText(file) : "";
         var hosts = string.Join("\\n", (settings.YouTube == ServiceRoute.Zapret ? ServiceDomains.YouTube : [])
             .Concat(settings.Discord == ServiceRoute.Zapret ? ServiceDomains.Discord : []));
@@ -571,7 +684,7 @@ public class ZapretService : IDisposable, IZapretRuntime
             ? ZapretArguments.Build(file, Path.Combine(bin, "zapret"), Path.Combine(runtime, "zapret-hosts.txt"),
                 settings.YouTube == ServiceRoute.Zapret, settings.Discord == ServiceRoute.Zapret, physical.Index)
             : [];
-        var dependencies = args.Where(a => a.Contains('=')).Select(a => a[(a.IndexOf('=') + 1)..])
+        var dependencies = args.Where(a => a.Contains('=')).Select(a => a[(a.IndexOf('=') + 1)..].TrimStart('@'))
             .Where(path => !path.Equals(Path.Combine(runtime, "zapret-hosts.txt"), StringComparison.OrdinalIgnoreCase) && System.IO.File.Exists(path)).Order(StringComparer.OrdinalIgnoreCase)
             .Select(path => path + ":" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.IO.File.ReadAllBytes(path))));
         var material = $"{file}|{strategy}|{settings.Scenario}|{physical.Index}|{hosts}|{string.Join(" ", args)}|{string.Join("|", dependencies)}";
@@ -580,7 +693,7 @@ public class ZapretService : IDisposable, IZapretRuntime
 
     public async Task EnsureRunningAsync(AppSettings settings, string? strategyFile, CancellationToken ct)
     {
-        var file = strategyFile ?? (settings.ZapretStrategy.Length > 0 ? Path.Combine(bin, "zapret", settings.ZapretStrategy) : Strategies().FirstOrDefault()?.File);
+        var file = ResolveStrategyPath(strategyFile, settings);
         if (file == null) throw new InvalidOperationException("Нет доступных стратегий Zapret.");
         var physical = PhysicalNetwork.TryCapture(settings.PhysicalInterface);
         if (Running && physical != null && ObservedState is { IsReady: true, Owned: true } &&
@@ -625,5 +738,15 @@ public class ZapretService : IDisposable, IZapretRuntime
         }
     }
     protected virtual HttpClient CreateTestClient(int port,int timeout) => new(new SocketsHttpHandler { Proxy=new WebProxy($"socks5://127.0.0.1:{port}"),UseProxy=true,PooledConnectionLifetime=TimeSpan.Zero }) { Timeout=TimeSpan.FromSeconds(timeout) };
-    public void Dispose() { disposed=true; Interlocked.Increment(ref intent); stopRequested=true; Cancel(lifetime); Cancel(startCancellation); Cancel(testCancellation); process.Dispose(); DeleteOwnerRecord(); ReleaseLease(); ActiveStrategy=ActiveScenario=""; }
+    public void Dispose()
+    {
+        lock(lifecycleGate)
+        {
+            if(disposed)return;
+            disposed=true; Interlocked.Increment(ref intent); stopRequested=true;
+            Cancel(lifetime); Cancel(startCancellation); Cancel(testCancellation);
+            process.Dispose(); DeleteOwnerRecord(); ReleaseLease(); ActiveStrategy=ActiveScenario="";
+            ObservedState=new(false,false,false,0,DateTimeOffset.MinValue,0,"","Disposed");
+        }
+    }
 }

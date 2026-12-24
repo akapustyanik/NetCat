@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
+using System.Windows.Threading;
 using NetCat.Core;
 
 namespace NetCat.UI;
@@ -17,12 +18,35 @@ public sealed class TrayIconService : IDisposable
     private ContextMenu? menu;
     private bool suppressDoubleClickRelease;
     private readonly IntPtr ownedIcon;
+    private readonly uint taskbarCreated = RegisterWindowMessage("TaskbarCreated");
+    private readonly Action<string>? diagnostic;
+    private readonly Action<bool>? availabilityChanged;
+    private readonly Func<uint, bool> notifyIcon;
+    private readonly DispatcherTimer retryTimer;
+    private readonly TimeSpan[] retryDelays;
+    private int retryIndex;
+    private bool disposed;
+    public bool TrayInitialized { get; private set; }
+    public bool TrayVisible { get; private set; }
 
-    public TrayIconService(Action openWindow, Action exitApp, Func<IEnumerable<TrayCommand>> getCommands)
+    public TrayIconService(Action openWindow, Action exitApp, Func<IEnumerable<TrayCommand>> getCommands,
+        Action<string>? diagnostic = null, Action<bool>? availabilityChanged = null,
+        Func<uint, bool>? notifyIcon = null, TimeSpan[]? retryDelays = null)
     {
         this.openWindow = openWindow;
         this.exitApp = exitApp;
         this.getCommands = getCommands;
+        this.diagnostic = diagnostic;
+        this.availabilityChanged = availabilityChanged;
+        this.notifyIcon = notifyIcon ?? (message => Shell_NotifyIcon(message, ref data));
+        this.retryDelays = retryDelays?.ToArray() ??
+            [TimeSpan.FromMilliseconds(250), TimeSpan.FromMilliseconds(500),
+             TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4)];
+        if (this.retryDelays.Length > 8 || this.retryDelays.Any(delay => delay <= TimeSpan.Zero))
+            throw new ArgumentOutOfRangeException(nameof(retryDelays));
+        retryTimer = new DispatcherTimer(DispatcherPriority.Background);
+        retryTimer.Tick += RetryRegistration;
+        diagnostic?.Invoke("TRAY state=creating");
 
         var parameters = new HwndSourceParameters("NetCatTrayListener")
         {
@@ -33,6 +57,10 @@ public sealed class TrayIconService : IDisposable
         source = new HwndSource(parameters);
         source.AddHook(Hook);
         var handle = source.Handle;
+        // Autostart runs elevated; accept only this shell broadcast across UIPI.
+        // This is an unowned top-level HWND, so it survives lazy MainWindow creation.
+        if (taskbarCreated != 0 && !ChangeWindowMessageFilterEx(handle, taskbarCreated, 1, IntPtr.Zero))
+            diagnostic?.Invoke("TRAY taskbar-message-filter=failed");
 
         try
         {
@@ -62,11 +90,60 @@ public sealed class TrayIconService : IDisposable
             Info = "",
             InfoTitle = ""
         };
-        Shell_NotifyIcon(0, ref data);
+        try
+        {
+            TrayInitialized = true;
+            RegisterIcon();
+        }
+        catch
+        {
+            retryTimer.Stop();
+            retryTimer.Tick -= RetryRegistration;
+            source.RemoveHook(Hook);
+            source.Dispose();
+            if (ownedIcon != IntPtr.Zero) DestroyIcon(ownedIcon);
+            throw;
+        }
     }
+
+    private void RegisterIcon()
+    {
+        if (disposed) return;
+        source.Dispatcher.VerifyAccess();
+        retryTimer.Stop();
+        // MODIFY handles duplicate TaskbarCreated broadcasts without adding another icon.
+        // After Explorer has actually restarted it fails, and ADD restores the same HWND/ID.
+        var registered = notifyIcon(1) || notifyIcon(0);
+        var changed = TrayVisible != registered;
+        TrayVisible = registered;
+        diagnostic?.Invoke(registered ? "TRAY state=visible" :
+            $"TRAY state=unavailable reason=shell-notify-icon attempt={retryIndex + 1}");
+        if (changed) availabilityChanged?.Invoke(registered);
+        if (registered) { retryIndex = 0; return; }
+        if (retryIndex < retryDelays.Length)
+        {
+            retryTimer.Interval = retryDelays[retryIndex++];
+            retryTimer.Start();
+        }
+        else diagnostic?.Invoke("TRAY retries=exhausted awaiting=TaskbarCreated");
+    }
+
+    private void RetryRegistration(object? sender, EventArgs e) => RegisterIcon();
 
     private IntPtr Hook(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
+        if (taskbarCreated != 0 && (uint)message == taskbarCreated)
+        {
+            if (!disposed)
+            {
+                diagnostic?.Invoke("TRAY event=TaskbarCreated");
+                retryTimer.Stop();
+                retryIndex = 0;
+                RegisterIcon();
+            }
+            handled = true;
+            return IntPtr.Zero;
+        }
         if (message != 0x8001) return IntPtr.Zero;
         if ((int)lParam == 0x201) // WM_LBUTTONDOWN: a new click sequence
         {
@@ -116,8 +193,15 @@ public sealed class TrayIconService : IDisposable
 
     public void Dispose()
     {
+        if (disposed) return;
+        source.Dispatcher.VerifyAccess();
+        disposed = true;
+        retryTimer.Stop();
+        retryTimer.Tick -= RetryRegistration;
         if (menu != null) menu.IsOpen = false;
-        Shell_NotifyIcon(2, ref data);
+        notifyIcon(2);
+        TrayVisible = false;
+        diagnostic?.Invoke("TRAY state=disposed reason=shutdown");
         source.RemoveHook(Hook);
         source.Dispose();
         if (ownedIcon != IntPtr.Zero) DestroyIcon(ownedIcon);
@@ -139,4 +223,8 @@ public sealed class TrayIconService : IDisposable
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern bool Shell_NotifyIcon(uint message, ref NotifyIcon data);
     [DllImport("user32.dll")] private static extern IntPtr LoadIcon(IntPtr instance, IntPtr id);
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern uint RegisterWindowMessage(string name);
+    [DllImport("user32.dll", SetLastError = true)] private static extern bool ChangeWindowMessageFilterEx(IntPtr window, uint message, uint action, IntPtr changeInfo);
 }
+
+public sealed record TrayCommand(string Label, bool Checked, bool Enabled, Action Toggle);
