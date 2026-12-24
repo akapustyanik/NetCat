@@ -1,0 +1,7 @@
+﻿
+
+State  : Running
+Status : Работает нормально
+
+
+

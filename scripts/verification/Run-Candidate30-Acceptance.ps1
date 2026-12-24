@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 $repoRoot = 'd:\MyNetCat_v1.0'
 $evidenceDir = Join-Path $repoRoot 'artifacts\Candidate30-acceptance-evidence'
 if (-not (Test-Path $evidenceDir)) { New-Item -ItemType Directory -Force $evidenceDir | Out-Null }
@@ -28,12 +28,25 @@ foreach ($script in $testScripts) {
 
     try {
         & powershell.exe -ExecutionPolicy Bypass -File $scriptPath
+        # UPD-4b/ERR-11a: нативный exit-код потомка не бросается в родителя — без этой проверки
+        # Status = "SUCCESS" ставился бы любому коду, включая ненулевой (ложно-зелёная сводка).
+        $childExitCode = $LASTEXITCODE
         $duration = ([datetime]::UtcNow - $startTime).TotalSeconds
-        $summary += [ordered]@{
-            Script = $script
-            Status = "SUCCESS"
-            DurationSec = [math]::Round($duration, 1)
-            Error = $null
+        if ($childExitCode -ne 0) {
+            Write-Host "FAILED: $script - exit code $childExitCode" -ForegroundColor Red
+            $summary += [ordered]@{
+                Script = $script
+                Status = "FAILED"
+                DurationSec = [math]::Round($duration, 1)
+                Error = "powershell.exe exited with code $childExitCode"
+            }
+        } else {
+            $summary += [ordered]@{
+                Script = $script
+                Status = "SUCCESS"
+                DurationSec = [math]::Round($duration, 1)
+                Error = $null
+            }
         }
     } catch {
         $duration = ([datetime]::UtcNow - $startTime).TotalSeconds
@@ -54,3 +67,10 @@ $summary | Format-Table -Auto | Out-String | Write-Host
 
 $summaryJson = $summary | ConvertTo-Json -Depth 5
 Set-Content -LiteralPath (Join-Path $evidenceDir 'acceptance-run-summary.json') -Value $summaryJson -Encoding UTF8
+
+# UPD-4b: агрегатор сам пробрасывает ненулевой код возврата, если провалился хотя бы один sub-скрипт.
+$failedCount = @($summary | Where-Object { $_.Status -eq 'FAILED' }).Count
+if ($failedCount -gt 0) {
+    Write-Host "ACCEPTANCE RUN FAILED: $failedCount of $($testScripts.Count) script(s)." -ForegroundColor Red
+    exit 1
+}

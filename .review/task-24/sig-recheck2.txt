@@ -1,0 +1,19 @@
+﻿=== certutil -user -addstore Root ===
+Root "─ютхЁхээ√х ъюЁэхт√х ЎхэЄЁ√ ёхЁЄшЇшърЎшш"
+╧юфяшё№ ёююЄтхЄёЄтєхЄ юЄъЁ√Єюьє ъы■ўє
+CertUtil: -addstore ъюьрэфр ═┼ ┬█╧╬╦═┼═└: 0x80070032 (WIN32: 50 ERROR_NOT_SUPPORTED)
+CertUtil: ╥ръющ чряЁюё эх яюффхЁцштрхЄё .
+
+=== certutil -user -store Root (netcat) ===
+
+=== certutil -user -store TrustedPublisher (netcat) ===
+
+╧юёЄрт∙шъ: CN=NetCat Publisher
+╤єс·хъЄ: CN=NetCat Publisher
+
+
+
+=== sig after certutil ===
+Status=UnknownError
+Msg=Цепочка сертификатов обработана, но обработка прервана на корневом сертификате, у которого отсутствует отношение доверия с поставщиком доверия
+Signer=CN=NetCat Publisher 167454D556EADE28134733A1BB2599F2D4BF8978

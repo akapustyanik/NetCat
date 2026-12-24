@@ -36,7 +36,7 @@ internal sealed class OpenVpnGatewayLease : IDisposable
     }
     private static (TcpListener, UdpClient) Bind()
     {
-        return PortStartup.BindTcpUdp();
+        return PortAllocator.BindTcpUdpStaged();
     }
     public OpenVpnGatewayLease()
     {
@@ -70,7 +70,7 @@ internal sealed class OpenVpnGatewayLease : IDisposable
         {
             while (!lifetime.IsCancellationRequested)
             {
-                var client = await listener.AcceptTcpClientAsync(lifetime.Token).ConfigureAwait(false);
+                var client = await TcpListenerRecovery.AcceptAsync(listener, lifetime.Token).ConfigureAwait(false);
                 RelayGeneration? target; lock (gate) target = current;
                 if (reject || target == null) client.Dispose(); else _ = RelayTcpAsync(client, target);
             }
@@ -80,15 +80,25 @@ internal sealed class OpenVpnGatewayLease : IDisposable
     private static async Task RelayTcpAsync(TcpClient client, RelayGeneration target)
     {
         using (client)
-        using (var backend = new TcpClient(AddressFamily.InterNetwork))
         using (var stop = CancellationTokenSource.CreateLinkedTokenSource(target.Stop.Token))
         {
+            TcpClient? backend = null;
             try
             {
-                await backend.ConnectAsync(IPAddress.Loopback, target.Port, stop.Token).ConfigureAwait(false);
-                await TcpRelay.CopyAsync(client,backend,stop.Token).ConfigureAwait(false);
+                backend = await PortStartup.ConnectLoopbackAsync(new IPEndPoint(IPAddress.Loopback, target.Port), stop.Token).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is IOException or SocketException or OperationCanceledException or ObjectDisposedException) { }
+            catch (Exception ex) when (ex is IOException or SocketException or OperationCanceledException or ObjectDisposedException)
+            {
+                return;
+            }
+            using (backend)
+            {
+                try
+                {
+                    await TcpRelay.CopyAsync(client, backend, stop.Token).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is IOException or SocketException or OperationCanceledException or ObjectDisposedException) { }
+            }
         }
     }
     private async Task ReadUdpAsync()
@@ -109,7 +119,7 @@ internal sealed class OpenVpnGatewayLease : IDisposable
                     {
                         // Bound resource use; overflow fails closed rather than leaking.
                         if (target.Clients.Count >= 256) continue;
-                        var backend = new UdpClient(AddressFamily.InterNetwork); backend.Connect(IPAddress.Loopback, target.Port);
+                        var backend = SocketStartup.CreateLoopbackUdp(c => c.Connect(IPAddress.Loopback, target.Port));
                         session = new(backend,TimeProvider.GetTimestamp());target.Clients[packet.RemoteEndPoint] = session;
                         _ = ReturnUdpAsync(target, session, packet.RemoteEndPoint);
                     }

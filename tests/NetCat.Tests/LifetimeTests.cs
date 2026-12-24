@@ -85,8 +85,8 @@ public sealed class LifetimeTests
     {
         var report=RoutingTests.TestArtifacts("zapret-dry-run-"+Guid.NewGuid().ToString("N")+".txt");
         using var ct=new CancellationTokenSource(TimeSpan.FromSeconds(45));
-        var result=await ProcessHost.RunAsync(Probe,["dry-run",report,Path.Combine(RoutingTests.FindRoot(),"bin")],ct.Token,trustPolicy:new FixtureTrust());
-        Assert.True(result.Code==0,result.Output);Assert.Equal(Directory.GetFiles(Path.Combine(RoutingTests.FindRoot(),"bin","zapret"),"general*.bat").Length*3,int.Parse(File.ReadAllText(report)));
+        var result=await ProcessHost.RunAsync(Probe,["dry-run",report,RoutingTests.ModuleRoot],ct.Token,trustPolicy:new FixtureTrust());
+        Assert.True(result.Code==0,result.Output);Assert.Equal(Directory.GetFiles(Path.Combine(RoutingTests.ModuleRoot,"zapret"),"general*.bat").Length*3,int.Parse(File.ReadAllText(report)));
     }
     [Theory][InlineData("cancel")][InlineData("stop")][InlineData("dispose")]
     public async Task CancelledZapretStartupCannotLeaveAnInvisibleProcess(string action)
@@ -104,6 +104,44 @@ public sealed class LifetimeTests
         limit=DateTime.UtcNow.AddSeconds(3);while(Alive(pid)&&DateTime.UtcNow<limit)await Task.Delay(10);
         Assert.False(Alive(pid));Assert.False(service.Running);Assert.Empty(service.ActiveStrategy);Assert.Empty(service.ActiveScenario);
         if(action=="dispose")await Assert.ThrowsAsync<ObjectDisposedException>(()=>service.ApplyAsync(new(),strategy));
+    }
+    [Fact]
+    public async Task DisposeDuringZapretReadinessCompletesAsCancellation()
+    {
+        var root=RoutingTests.TestArtifacts("zapret-ready-dispose-"+Guid.NewGuid().ToString("N"));
+        var bin=Path.Combine(root,"zapret","bin");Directory.CreateDirectory(bin);
+        foreach(var path in Directory.GetFiles(Path.GetDirectoryName(Probe)!))File.Copy(path,Path.Combine(bin,Path.GetFileName(path)));
+        File.Copy(Probe,Path.Combine(bin,"winws.exe"));var strategy=Path.Combine(root,"zapret","general.bat");
+        File.WriteAllText(strategy,"\"%BIN%winws.exe\" --filter-tcp=443 --dpi-desync=fake");
+        using var service=new IsolatedZapret(root,Path.Combine(root,"runtime"));
+        var entered=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        service.WaitForZapretReadyOverride=(_,_)=>{entered.TrySetResult();return release.Task;};
+        var start=service.ApplyAsync(new(),strategy);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));var pid=service.ProcessId;
+            service.Dispose();release.TrySetResult();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>start);
+            Assert.False(Alive(pid));Assert.Empty(service.ActiveStrategy);Assert.Empty(service.ActiveScenario);
+            Assert.NotEqual(true,service.ObservedState?.IsRunning);
+        }
+        finally {release.TrySetResult();}
+    }
+
+    [Fact]
+    public async Task DisposeAtZapretOwnershipPublicationCannotResurrectActiveState()
+    {
+        var root=RoutingTests.TestArtifacts("zapret-publish-dispose-"+Guid.NewGuid().ToString("N"));
+        var bin=Path.Combine(root,"zapret","bin");Directory.CreateDirectory(bin);
+        foreach(var path in Directory.GetFiles(Path.GetDirectoryName(Probe)!))File.Copy(path,Path.Combine(bin,Path.GetFileName(path)));
+        File.Copy(Probe,Path.Combine(bin,"winws.exe"));var strategy=Path.Combine(root,"zapret","general.bat");
+        File.WriteAllText(strategy,"\"%BIN%winws.exe\" --filter-tcp=443 --dpi-desync=fake");
+        using var service=new IsolatedZapret(root,Path.Combine(root,"runtime"));var calls=0;
+        service.OwnerFileOverride=()=>{if(Interlocked.Increment(ref calls)==1)service.Dispose();return Path.Combine(root,"owner.json");};
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>service.ApplyAsync(new(),strategy));
+        Assert.True(calls>0);Assert.False(service.Running);Assert.Empty(service.ActiveStrategy);Assert.Empty(service.ActiveScenario);
+        Assert.NotEqual(true,service.ObservedState?.IsRunning);Assert.False(File.Exists(Path.Combine(root,"owner.json")));
     }
     [Theory]
     [InlineData("stop","owner")][InlineData("dispose","owner")][InlineData("kill","owner")][InlineData("exit","owner")][InlineData("stop","exited-root")]
@@ -131,7 +169,7 @@ public sealed class LifetimeTests
     [Fact]
     public async Task RepeatedStartsAndQuotedArgumentsRemainReliable()
     {
-        var exe=Path.Combine(RoutingTests.FindRoot(),"bin","tg-runtime","NetCat.Telegram.exe");
+        var exe=Path.Combine(RoutingTests.ModuleRoot,"tg-runtime","NetCat.Telegram.exe");
         var values=new[]{"with spaces","quote\"here",@"C:\path with spaces\", "", "юникод"};
         for(var i=0;i<5;i++)
         {

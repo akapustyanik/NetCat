@@ -26,11 +26,11 @@ public sealed class Candidate19PreflightTests
         var root=Path.Combine(Path.GetTempPath(),"NetCat-C19-preflight-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
         try
         {
-            using var server=new TcpListener(IPAddress.Loopback,0);server.Start();int port=((IPEndPoint)server.LocalEndpoint).Port;
+            using var server = TestSockets.CreateSafeListener(); int port = ((IPEndPoint)server.LocalEndpoint).Port;
             using var rsa=RSA.Create(2048);var request=new CertificateRequest("CN=NetCat-Test",rsa,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1);
             using var cert=request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1),DateTimeOffset.UtcNow.AddDays(1));
             var profile=new Profile {Protocol="openvpn",OpenVpnConfig=$"client\ndev tun\nproto tcp-client\nremote 127.0.0.1 {port}\n<pkcs12>\n{Convert.ToBase64String(cert.Export(X509ContentType.Pkcs12,""))}\n</pkcs12>\n<ca>\n{cert.ExportCertificatePem()}\n</ca>\n"};
-            using var service=new OpenVpnService(Path.Combine(RoutingTests.FindRoot(),"bin/openvpn/openvpn.exe"),root);
+            using var service=new OpenVpnService(Path.Combine(RoutingTests.ModuleRoot, "openvpn/openvpn.exe"),root);
             var result=await service.PreflightAsync(profile,CancellationToken.None);Assert.True(result.Success);
             Assert.False(server.Pending());
         }

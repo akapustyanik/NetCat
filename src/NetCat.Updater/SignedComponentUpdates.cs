@@ -11,7 +11,7 @@ public sealed partial class ModuleUpdater
 {
     public static string ComponentReleaseBase(string key,string version)
     {
-        if(key is not ("sing-box" or "xray" or "zapret" or "tg-ws-proxy") || !Regex.IsMatch(version,@"^v?\d+(?:\.\d+){1,3}(?:-[A-Za-z0-9.]+)?$"))throw new InvalidDataException("Недопустимый выпуск компонента.");
+        if(key is not ("sing-box" or "xray" or "zapret" or "tg-ws-proxy" or "tor") || !Regex.IsMatch(version,@"^v?\d+(?:\.\d+){1,3}(?:-[A-Za-z0-9.]+)?$"))throw new InvalidDataException("Недопустимый выпуск компонента.");
         return $"https://github.com/akapustyanik/NetCat/releases/download/modules-{key}-{version}/";
     }
     public static ComponentManifest VerifyComponentAuthorization(ModuleRelease release)
@@ -26,6 +26,8 @@ public sealed partial class ModuleUpdater
     {try{_ = VerifyComponentAuthorization(release);return true;}catch(Exception e)when(e is InvalidDataException or FormatException or JsonException){return false;}}
     private async Task<ModuleRelease> AuthorizeComponentAsync(ModuleRelease upstream,CancellationToken ct)
     {
+        using var clientLease = clients.Acquire();
+        var client = clientLease.Client;
         var source=ComponentReleaseBase(upstream.Key,upstream.Version);
         try
         {
@@ -38,17 +40,31 @@ public sealed partial class ModuleUpdater
         catch(HttpRequestException e)when(e.StatusCode==System.Net.HttpStatusCode.NotFound)
         {Log?.Invoke($"UPDATE_CHECK module={upstream.Key} result=blocked reason=publisher-manifest-unavailable");return upstream;}
     }
-    private async Task PrepareSignedComponentAsync(ModuleRelease release,AppSettings settings,CancellationToken ct)
+    private async Task PrepareSignedComponentAsync(
+        ModuleRelease release,
+        AppSettings settings,
+        CancellationToken ct,
+        bool selectedVersion = false)
     {
+        using var clientLease = clients.Acquire();
+        var client = clientLease.Client;
         var manifest=VerifyComponentAuthorization(release);
-        if(!IsNewer(manifest.Version,InstalledVersion(release.Key)))throw new InvalidDataException("Повтор или понижение версии компонента запрещены.");
+        if(!selectedVersion &&
+           !IsNewer(
+               manifest.Version,
+               InstalledVersion(release.Key)))
+        {
+            throw new InvalidDataException(
+                "Повтор или понижение версии компонента запрещены.");
+        }
         var staging=Path.Combine(bin,".signed-component-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(staging);
         try
         {
             Log?.Invoke($"UPDATE_DOWNLOAD module={release.Key} source=signed-component");
             var archive=Path.Combine(staging,"archive.zip");
             using(var response=await client.GetAsync(release.Url,HttpCompletionOption.ResponseHeadersRead,ct))
-            {response.EnsureSuccessStatusCode();await using var file=File.Create(archive);await response.Content.CopyToAsync(file,ct);}
+                await PackageLimits.DownloadAsync(response,archive,ct,ReportDownload);
+            ReportStage(UpdateProgressPhase.Verifying,80,true);
             await using(var file=File.OpenRead(archive))
                 if(!Convert.ToHexString(await SHA256.HashDataAsync(file,ct)).Equals(manifest.ArchiveSha256,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("SHA-256 архива компонента не совпадает.");
             var payload=Path.Combine(staging,"payload");Directory.CreateDirectory(payload);
@@ -59,16 +75,17 @@ public sealed partial class ModuleUpdater
                 {
                     if(entry.FullName.EndsWith('/'))continue;
                     if(!seen.Add(entry.FullName)||!manifest.Files.ContainsKey(entry.FullName)||(total+=entry.Length)>1024L*1024*1024)throw new InvalidDataException("Неожиданный состав архива компонента.");
-                    var path=PortableUpdate.SafePath(payload,entry.FullName);Directory.CreateDirectory(Path.GetDirectoryName(path)!);entry.ExtractToFile(path);
+                    _=PortableUpdate.SafePath(payload,entry.FullName);
                 }
             }
+            await PackageLimits.ExtractAsync(archive,payload,ct);
             ComponentTrust.VerifyFiles(payload,manifest);
             await File.WriteAllBytesAsync(Path.Combine(payload,ComponentTrust.ManifestName),Convert.FromBase64String(release.ComponentManifestBase64!),ct);
             await File.WriteAllBytesAsync(Path.Combine(payload,ComponentTrust.SignatureName),Convert.FromBase64String(release.ComponentSignatureBase64!),ct);
             Log?.Invoke($"UPDATE_VERIFY module={release.Key} result=signature-and-files-ok");
             var binaryName = release.Key switch
             {
-                "zapret" => File.Exists(Path.Combine(payload, "bin", "winws.exe")) ? Path.Combine("bin", "winws.exe") : "winws.exe",
+                "zapret" => File.Exists(Path.Combine(payload, "bin", "winws2.exe")) ? Path.Combine("bin", "winws2.exe") : File.Exists(Path.Combine(payload, "bin", "winws.exe")) ? Path.Combine("bin", "winws.exe") : "winws.exe",
                 "tg-ws-proxy" => "TgWsProxy_windows.exe",
                 _ => release.Key + ".exe"
             };
@@ -76,6 +93,7 @@ public sealed partial class ModuleUpdater
             {
                 "zapret" => new[] { "--version" },
                 "tg-ws-proxy" => new[] { "--help" },
+                "tor" => new[] { "--version" },
                 _ => new[] { "version" }
             };
             var binaryPath = Path.Combine(payload, binaryName);
@@ -98,7 +116,7 @@ public sealed partial class ModuleUpdater
                 if(validation.Code!=0)throw new InvalidDataException("Пакет sing-box несовместим с конфигурацией NetCat.");
             }
             await File.WriteAllTextAsync(Path.Combine(payload,"netcat-source.json"),JsonSerializer.Serialize(release,JsonSettings.Options),ct);
-            await StagePayloadAsync(release,payload,ct);
+            await StagePayloadAsync(release,payload,ct,selectedVersion);
             Log?.Invoke($"UPDATE_PREPARE module={release.Key} result=ready");
         }
         finally{if(Directory.Exists(staging))Directory.Delete(staging,true);}

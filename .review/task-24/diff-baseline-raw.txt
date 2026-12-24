@@ -1,0 +1,58 @@
+﻿IDENTICAL|RELEASE_GUIDE.md
+IDENTICAL|.review\findings\ERR-11.md
+IDENTICAL|.review\findings\ERR-7.md
+IDENTICAL|.review\stage3\verifier.md
+CHANGED|scripts\Build-Release.ps1|..."D:\\MyNetCat_v1.0\\scripts\\Build-Release.ps1" | 29 ++++++++++++++++++++--
+CHANGED|scripts\Build-Test.ps1|...ts\\Build-Test.ps1" => "D:\\MyNetCat_v1.0\\scripts\\Build-Test.ps1" | 3 ++-
+CHANGED|scripts\Fetch-TelegramHeadless.ps1|...ps1" => "D:\\MyNetCat_v1.0\\scripts\\Fetch-TelegramHeadless.ps1" | 6 ++++--
+CHANGED|scripts\Pack-Portable.ps1|...s1" => "D:\\MyNetCat_v1.0\\scripts\\Pack-Portable.ps1" | 15 +++++++++++++--
+IDENTICAL|scripts\Sign-Release.ps1
+CHANGED|scripts\Write-PackageManifest.ps1|...t.ps1" => "D:\\MyNetCat_v1.0\\scripts\\Write-PackageManifest.ps1" | 5 +++--
+CHANGED|scripts\verification\Deploy-Candidate26.ps1|...\MyNetCat_v1.0\\scripts\\verification\\Deploy-Candidate26.ps1" | 8 +++++++-
+IDENTICAL|scripts\verification\Deploy-Candidate28.ps1
+IDENTICAL|scripts\verification\Invoke-GuestStage.ps1
+CHANGED|scripts\verification\Measurements.ps1|...s1" => "D:\\MyNetCat_v1.0\\scripts\\verification\\Measurements.ps1" | 3 ++-
+CHANGED|scripts\verification\Run-Candidate30-Acceptance.ps1|...\\verification\\Run-Candidate30-Acceptance.ps1" | 32 ++++++++++++++++++----
+CHANGED|scripts\verification\Run-PreFlight.ps1|... "D:\\MyNetCat_v1.0\\scripts\\verification\\Run-PreFlight.ps1" | 8 +++++---
+CHANGED|scripts\verification\Test-Candidate26-Startup.ps1|..._v1.0\\scripts\\verification\\Test-Candidate26-Startup.ps1" | 10 ++++++----
+CHANGED|scripts\verification\Test-OpenVpnStandaloneProbe.ps1|...Cat_v1.0\\scripts\\verification\\Test-OpenVpnStandaloneProbe.ps1" | 5 +++--
+CHANGED|src\NetCat.Core\AutostartService.cs|...at_v1.0\\src\\NetCat.Core\\AutostartService.cs" | 93 +++++++++++++---------
+IDENTICAL|src\NetCat.Core\NetCat.Core.csproj
+CHANGED|src\NetCat.Core\ProfileSettingsMerge.cs|...v1.0\\src\\NetCat.Core\\ProfileSettingsMerge.cs" | 21 ++++++++++++++++++++-
+CHANGED|src\NetCat.Core\SettingsStore.cs|...Store.cs" => "D:\\MyNetCat_v1.0\\src\\NetCat.Core\\SettingsStore.cs" | 2 ++
+IDENTICAL|src\NetCat.Engine\PackageComponentAllowlist.json
+CHANGED|src\NetCat.Engine\PackageStagingValidator.cs|...src\\NetCat.Engine\\PackageStagingValidator.cs" | 23 ++++++++++++++++------
+CHANGED|src\NetCat.Engine\ProcessHost.cs|...\MyNetCat_v1.0\\src\\NetCat.Engine\\ProcessHost.cs" | 18 +++++++++++++-----
+CHANGED|src\NetCat.Network\AssemblyInfo.cs|...nfo.cs" => "D:\\MyNetCat_v1.0\\src\\NetCat.Network\\AssemblyInfo.cs" | 2 ++
+CHANGED|src\NetCat.Network\CorporateDnsGuard.cs|...1.0\\src\\NetCat.Network\\CorporateDnsGuard.cs" | 56 ++++++++++++++++++++--
+CHANGED|src\NetCat.Network\GuardedDirectGateway.cs|...\\src\\NetCat.Network\\GuardedDirectGateway.cs" | 24 ++++++++++++++++++----
+IDENTICAL|src\NetCat.Network\LocalListener.cs
+IDENTICAL|src\NetCat.Network\NetCat.Network.csproj
+CHANGED|src\NetCat.Network\NetworkRecovery.cs|..._v1.0\\src\\NetCat.Network\\NetworkRecovery.cs" | 184 ++++++++++++++++++++-
+CHANGED|src\NetCat.Network\OpenVpnRetryController.cs|...src\\NetCat.Network\\OpenVpnRetryController.cs" | 34 ++++++++++++++++++++--
+CHANGED|src\NetCat.Network\OpenVpnService.cs|...=> "D:\\MyNetCat_v1.0\\src\\NetCat.Network\\OpenVpnService.cs" | 8 +++++++-
+CHANGED|src\NetCat.Network\OpenVpnSidecar.cs|...ar.cs" => "D:\\MyNetCat_v1.0\\src\\NetCat.Network\\OpenVpnSidecar.cs" | 1 +
+CHANGED|src\NetCat.Network\PhysicalNetworkMonitor.cs|...:\\MyNetCat_v1.0\\src\\NetCat.Network\\PhysicalNetworkMonitor.cs" | 5 ++++-
+CHANGED|src\NetCat.Network\RouterService.cs|...at_v1.0\\src\\NetCat.Network\\RouterService.cs" | 44 +++++++++++++++++++---
+CHANGED|src\NetCat.Network\RuntimeCoordinator.cs|....0\\src\\NetCat.Network\\RuntimeCoordinator.cs" | 105 +++++++++++++++++++--
+CHANGED|src\NetCat.Network\SubscriptionScheduler.cs|...\src\\NetCat.Network\\SubscriptionScheduler.cs" | 32 ++++++++++++++++++----
+IDENTICAL|src\NetCat.Network\TcpListenerRecovery.cs
+CHANGED|src\NetCat.Network\TelegramService.cs|..._v1.0\\src\\NetCat.Network\\TelegramService.cs" | 49 ++++++++++++++++++++--
+CHANGED|src\NetCat.Network\TorService.cs|...etCat_v1.0\\src\\NetCat.Network\\TorService.cs" | 52 +++++++++++++++++++---
+CHANGED|src\NetCat.Network\ZapretService.cs|...s" => "D:\\MyNetCat_v1.0\\src\\NetCat.Network\\ZapretService.cs" | 6 ++++--
+CHANGED|src\NetCat.ReleaseTool\Program.cs|...\MyNetCat_v1.0\\src\\NetCat.ReleaseTool\\Program.cs" | 17 ++++++++++++++---
+CHANGED|src\NetCat.UI\App.xaml.cs|...D:\\MyNetCat_v1.0\\src\\NetCat.UI\\App.xaml.cs" | 64 +++++++++++++++++++++-
+CHANGED|src\NetCat.UI\AssemblyInfo.cs|...mblyInfo.cs" => "D:\\MyNetCat_v1.0\\src\\NetCat.UI\\AssemblyInfo.cs" | 2 ++
+CHANGED|src\NetCat.UI\JournalActionFeedback.cs|...cs" => "D:\\MyNetCat_v1.0\\src\\NetCat.UI\\JournalActionFeedback.cs" | 2 +-
+CHANGED|src\NetCat.UI\MainViewModel.cs|..." => "D:\\MyNetCat_v1.0\\src\\NetCat.UI\\MainViewModel.cs" | 11 +++++++++--
+CHANGED|src\NetCat.UI\MainWindow.xaml.cs|...s" => "D:\\MyNetCat_v1.0\\src\\NetCat.UI\\MainWindow.xaml.cs" | 9 +++++----
+IDENTICAL|src\NetCat.UI\NetCat.UI.csproj
+MISSING-CUR|src\NetCat.UI\TrayIntegration.cs
+CHANGED|src\NetCat.Updater\ComponentInstallJournal.cs|...tCat_v1.0\\src\\NetCat.Updater\\ComponentInstallJournal.cs" | 10 ++++++++--
+IDENTICAL|src\NetCat.Updater\ModuleUpdater.cs
+CHANGED|src\NetCat.Updater\PortableUpdate.cs|...t_v1.0\\src\\NetCat.Updater\\PortableUpdate.cs" | 26 +++++++++++++++++++++-
+IDENTICAL|src\NetCat.Updater\PublisherTrust.cs
+CHANGED|src\NetCat.Updater\RecoveryChannel.cs|..._v1.0\\src\\NetCat.Updater\\RecoveryChannel.cs" | 32 ++++++++++++++++++----
+CHANGED|src\NetCat.Updater\UpdateJournal.cs|...tCat_v1.0\\src\\NetCat.Updater\\UpdateJournal.cs" | 20 ++++++++++++++++----
+CHANGED|tests\NetCat.Tests\Candidate32FinalAuditTests.cs|...\\tests\\NetCat.Tests\\Candidate32FinalAuditTests.cs" | 16 ++++++++++++++--
+CHANGED|tests\NetCat.Tests\VerificationModel.cs|...1.0\\tests\\NetCat.Tests\\VerificationModel.cs" | 22 +++++++++++++++++++++-

@@ -41,10 +41,35 @@ public sealed class Candidate29UpdateTests : IDisposable
     }
     [Fact] public void UnsignedUpstreamUpdateRemainsExplicitlyBlocked()
     {
-        var release=new ModuleRelease("sing-box","SagerNet/sing-box","v9.0.0","asset.zip","https://example.test/asset.zip",new string('A',64));
-        Assert.False(new ModuleCheck("sing-box","1.0.0",release).AutoUpdateSupported);
-        var row=new NetCat.UI.ModuleRow(new("sing-box","1.0.0",release),false);
-        Assert.False(row.CanSelectUpdate);Assert.False(row.Selected);Assert.Contains("подписанный совместимый пакет",row.Status);
-        Assert.Throws<InvalidDataException>(()=>ModuleUpdater.VerifyComponentAuthorization(release));
+        var release=new ModuleRelease(
+            "sing-box",
+            "SagerNet/sing-box",
+            "v9.0.0",
+            "asset.zip",
+            "https://example.test/asset.zip",
+            new string('A',64));
+
+        var check=new ModuleCheck(
+            "sing-box",
+            "1.0.0",
+            release);
+
+        Assert.False(check.AutoUpdateSupported);
+
+        var row=new NetCat.UI.ModuleRow(
+            check,
+            false);
+
+        Assert.False(row.CanSelectUpdate);
+        Assert.False(row.Selected);
+
+        // Candidate32 separates version availability from installability.
+        // Keep this test about the security policy rather than one old
+        // presentation string.
+        Assert.Contains("автообновление",row.Status);
+        Assert.Contains("недоступно",row.Status);
+
+        Assert.Throws<InvalidDataException>(
+            ()=>ModuleUpdater.VerifyComponentAuthorization(release));
     }
 }

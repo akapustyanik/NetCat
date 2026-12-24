@@ -10,7 +10,7 @@ internal static class OwnedProcess
     internal sealed record Started(Process Process, StreamReader Output, StreamReader Error);
     // Atomic job assignment closes the Process.Start -> AssignProcessToJobObject race.
     // No user code runs, and no unowned suspended process exists, even if NetCat dies here.
-    internal static Started Start(SafeFileHandle job,string executable,IEnumerable<string> args,string? directory, IDictionary<string, string>? environment = null)
+    internal static Started Start(SafeFileHandle job,string executable,IEnumerable<string> args,string? directory, IDictionary<string, string>? environment = null, EventHandler? exited = null)
     {
         if(!Path.IsPathRooted(executable) && !File.Exists(executable))
             executable=(Environment.GetEnvironmentVariable("PATH") ?? "").Split(';').Select(p=>Path.Combine(p.Trim('"'),executable)).FirstOrDefault(File.Exists) ?? executable;
@@ -31,14 +31,20 @@ internal static class OwnedProcess
                 bool initialized=false; ProcessInfo created=default; Process? process=null; StreamReader? stdout=null,stderr=null;
                 try
                 {
-                    if (environment != null && environment.Count > 0)
+                    var effectiveEnv = environment != null ? new Dictionary<string, string>(environment) : new Dictionary<string, string>();
+                    if (!effectiveEnv.ContainsKey("DOTNET_ROOT"))
+                    {
+                        var dr = Environment.GetEnvironmentVariable("DOTNET_ROOT");
+                        if (!string.IsNullOrEmpty(dr)) effectiveEnv["DOTNET_ROOT"] = dr;
+                    }
+                    if (effectiveEnv.Count > 0)
                     {
                         var merged = new SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                         foreach (System.Collections.DictionaryEntry de in Environment.GetEnvironmentVariables())
                         {
                             if (de.Key is string k && de.Value is string v) merged[k] = v;
                         }
-                        foreach (var (k, v) in environment) merged[k] = v;
+                        foreach (var (k, v) in effectiveEnv) merged[k] = v;
                         var sb = new StringBuilder();
                         foreach (var (k, v) in merged) sb.Append(k).Append('=').Append(v).Append('\0');
                         sb.Append('\0');
@@ -55,7 +61,9 @@ internal static class OwnedProcess
                     uint flags = 0x08080004;
                     if (envBlock != nint.Zero) flags |= 0x00000400; // CREATE_UNICODE_ENVIRONMENT
                     if(!CreateProcess(executable,command,0,0,true,flags,envBlock,directory ?? Path.GetDirectoryName(executable),ref startup,out created)) throw new Win32Exception();
-                    process=Process.GetProcessById(created.ProcessId); _=process.Handle; process.EnableRaisingEvents=true;
+                    process=Process.GetProcessById(created.ProcessId); _=process.Handle;
+                    if (exited != null) process.Exited += exited;
+                    process.EnableRaisingEvents=true;
                     // Duplicate read handles: local pipe handles are released on return.
                     stdout=Reader(outputRead); stderr=Reader(errorRead);
                     if(ResumeThread(created.Thread)==uint.MaxValue) throw new Win32Exception();

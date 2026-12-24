@@ -7,15 +7,15 @@ try {
         $runtime = Join-Path $env:LOCALAPPDATA 'NetCat\runtime'
         $conf = Join-Path $runtime 'openvpn\openvpn.conf'
         $saved = 'C:\NetCat-C26-acceptance\saved-openvpn.conf'
-        
+
         # Stop NetCat
         Get-Process NetCat -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
         Start-Sleep -Seconds 2
-        
+
         # Start NetCat
         $app = 'C:\NetCat-C26-acceptance\work\NetCat.exe'
         $p = Start-Process -FilePath $app -ArgumentList '--autostart' -WindowStyle Hidden -PassThru
-        
+
         # Loop for up to 15 seconds watching for openvpn.conf
         $deadline = [datetime]::UtcNow.AddSeconds(15)
         $captured = $false
@@ -32,7 +32,7 @@ try {
 
         # Also wait for OpenVPN process to start and capture its command line
         $ovpnProc = Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'openvpn' } | Select-Object ProcessId, CommandLine
-        
+
         [ordered]@{
             ConfCaptured = $captured
             SavedConfExists = Test-Path $saved

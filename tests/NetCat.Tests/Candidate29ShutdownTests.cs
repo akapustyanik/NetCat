@@ -7,6 +7,21 @@ namespace NetCat.Tests;
 [Collection("Candidate18 native resources")]
 public sealed class Candidate29ShutdownTests
 {
+    private static TcpListener SafeListener(IPAddress ip)
+    {
+        for (int i = 0; i < 30; i++)
+        {
+            try
+            {
+                int p = TestSockets.SafePort();
+                var l = new TcpListener(ip, p);
+                l.Start();
+                return l;
+            }
+            catch (SocketException) when (i < 29) { }
+        }
+        throw new InvalidOperationException("Failed to bind SafeListener");
+    }
     [Fact] public async Task GatewayDisposeWaitsForFinalRouteLeaseRelease()
     {
         await using var routes=new Candidate26RouteFixture();await routes.Start();
@@ -19,7 +34,7 @@ public sealed class Candidate29ShutdownTests
         });
         leases.Activate(routes.Link,()=>true);
         var gateway=new OpenVpnDestinationGateway(leases,()=>Environment.ProcessId);gateway.Activate();
-        using var echo=new TcpListener(IPAddress.Parse("127.0.0.3"),0);echo.Start();
+        using var echo=SafeListener(IPAddress.Parse("127.0.0.3"));
         using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(10));
         using var client=await Candidate26EgressTests.Authenticate(gateway,stop.Token);
         int port=((IPEndPoint)echo.LocalEndpoint).Port;

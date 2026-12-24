@@ -295,10 +295,10 @@ public sealed class Candidate9Tests : IDisposable
     {
         // Inspect MainViewModel source to assert MonitorNetworkAsync does not invoke Router.RefreshNetworkAsync
         var vmCs = File.ReadAllText(Path.Combine(RoutingTests.FindRoot(), "src", "NetCat.UI", "MainViewModel.cs"));
-        
+
         // Assert that MonitorNetworkAsync calls RequestReconcile(ReconcileReason.PhysicalNetworkChanged)
         Assert.Contains("ReconcileAsync(ReconcileReason.PhysicalNetworkChanged", File.ReadAllText(Path.Combine(RoutingTests.FindRoot(), "src/NetCat.Network/PhysicalNetworkMonitor.cs")));
-        
+
         // Assert that MonitorNetworkAsync does NOT call Router.RefreshNetworkAsync
         Assert.DoesNotContain("Router.RefreshNetworkAsync(settings, false, \"network change\"", vmCs);
     }
@@ -708,7 +708,7 @@ public sealed class Candidate9Tests : IDisposable
     public async Task RouterEnsureRunningIsNoOpWhenFingerprintMatches()
     {
         var root = RoutingTests.FindRoot();
-        var bin = Path.Combine(root, "bin");
+        var bin = RoutingTests.ModuleRoot;
         var runtime = Path.Combine(tempDir, "runtime");
         Directory.CreateDirectory(runtime);
 
@@ -729,7 +729,7 @@ public sealed class Candidate9Tests : IDisposable
         Assert.Equal(initialStartCount, router.StartCount);
 
         // Change config: Mode toggled -> Fingerprint changes -> Starts again
-        settings.Mode = RoutingMode.Global;
+        settings.Mode = RoutingMode.Rules; // Mode default is now Global, so toggle to Rules
         await router.EnsureRunningAsync(settings, physical, "mode-change", CancellationToken.None);
         Assert.Equal(initialStartCount + 1, router.StartCount);
     }

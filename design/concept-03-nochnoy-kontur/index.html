@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NetCat — концепт «Ночной контур» (NIGHT CIRCUIT)</title>
+<link rel="stylesheet" href="../framework/base.css">
+<link rel="stylesheet" href="theme.css">
+</head>
+<body>
+<div class="page">
+
+  <!-- ═══════════ (а) ГЛАВНЫЙ ЭКРАН «ПУЛЬТ» — 1:1, окно 1120×890 ═══════════ -->
+  <div class="app-window nc-window">
+
+    <!-- Тайтлбар 38 px: логотип слева · статус-пили по центру · ⌘K и −/□/× справа -->
+    <div class="app-titlebar nc-titlebar">
+      <div class="app-title nc-logo"><span class="logo-hex">⬡</span> NetCat</div>
+      <div class="titlebar-nav">
+        <span class="pill pill-status"><i class="dot dot-mint"></i>NL·AMS · 42 мс</span>
+        <span class="pill mono">↓ 12.4 МБ/с</span>
+        <span class="pill mono">↑ 1.1 МБ/с</span>
+        <button class="kbd-btn nav-kbd" type="button" tabindex="-1">⌘K</button>
+      </div>
+      <div class="win-buttons">
+        <div class="win-btn" aria-label="Свернуть">−</div>
+        <div class="win-btn" aria-label="Развернуть">□</div>
+        <div class="win-btn close" aria-label="Закрыть">×</div>
+      </div>
+    </div>
+
+    <div class="app-body nc-body">
+
+      <!-- Левый rail: 5 направлений + настройки -->
+      <nav class="rail" aria-label="Навигация">
+        <button class="rail-btn is-active" type="button" data-tip="Пульт · Alt+1" aria-label="Пульт" aria-current="page">◉</button>
+        <button class="rail-btn" type="button" data-tip="Ноды · Alt+2" aria-label="Ноды">⬡</button>
+        <button class="rail-btn" type="button" data-tip="Маршруты · Alt+3" aria-label="Маршруты">⇶</button>
+        <button class="rail-btn" type="button" data-tip="Система · Alt+4" aria-label="Система">⌗</button>
+        <button class="rail-btn" type="button" data-tip="Журнал · Alt+5" aria-label="Журнал">≡</button>
+        <div class="rail-spacer"></div>
+        <button class="rail-btn" type="button" data-tip="Настройки" aria-label="Настройки">⚙</button>
+      </nav>
+
+      <!-- Рабочая область «Пульт» -->
+      <main class="cockpit">
+
+        <div class="top-row">
+
+          <!-- ЯДРО: живой реактор соединения -->
+          <section class="panel core-panel hud-brackets" aria-label="Ядро соединения">
+            <header class="panel-label">Ядро<span class="label-sub">радиальный контроль соединения</span></header>
+
+            <div class="reactor" aria-hidden="true">
+              <div class="ring ring-outer"></div>
+              <div class="ring ring-dash"></div>
+              <div class="ring ring-arc"></div>
+              <div class="ring ring-inner"></div>
+              <!-- Орбитальные частицы: количество и скорость ∝ МБ/с -->
+              <div class="orbit" style="--sp:9s">
+                <i class="particle p-mint" style="--a:15deg;  --r:110px"></i>
+                <i class="particle p-mint" style="--a:130deg; --r:110px"></i>
+                <i class="particle p-dim"  style="--a:250deg; --r:110px"></i>
+              </div>
+              <div class="orbit rev" style="--sp:15s">
+                <i class="particle p-signal" style="--a:60deg;  --r:92px"></i>
+                <i class="particle p-mint"   style="--a:185deg; --r:92px"></i>
+                <i class="particle p-dim"    style="--a:300deg; --r:92px"></i>
+              </div>
+              <div class="orbit" style="--sp:22s">
+                <i class="particle p-signal" style="--a:95deg;  --r:74px"></i>
+                <i class="particle p-dim"    style="--a:215deg; --r:74px"></i>
+              </div>
+              <button class="core-btn" type="button" tabindex="-1" aria-label="Соединение активно. Нажмите, чтобы отключить">
+                <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+                  <path d="M12 3v8"></path>
+                  <path d="M6.3 6.8a8 8 0 1 0 11.4 0"></path>
+                </svg>
+              </button>
+            </div>
+
+            <div class="core-status mono"><i class="dot dot-mint"></i>КОНТУР ЗАМКНУТ</div>
+            <div class="core-session mono">сессия 04:12:33 · 8.2 ГБ</div>
+
+            <div class="seg" role="radiogroup" aria-label="Режим">
+              <button class="seg-btn" type="button" tabindex="-1">Прямо</button>
+              <button class="seg-btn is-on" type="button" tabindex="-1">VPN</button>
+              <button class="seg-btn" type="button" tabindex="-1">VPN+TUN</button>
+            </div>
+          </section>
+
+          <!-- ТЕЛЕМЕТРИЯ: glass-панель -->
+          <section class="panel telemetry glass hud-brackets" aria-label="Телеметрия">
+            <header class="panel-label">Телеметрия<span class="label-sub">окно 60 секунд · обновление 1 Гц</span></header>
+
+            <div class="tm-speeds">
+              <div class="tm-speed">
+                <span class="tm-num mono tm-down">12.4</span>
+                <span class="tm-unit">МБ/с ↓ входящий</span>
+              </div>
+              <div class="tm-speed">
+                <span class="tm-num mono tm-up">1.1</span>
+                <span class="tm-unit">МБ/с ↑ исходящий</span>
+              </div>
+            </div>
+
+            <!-- Живой area-спарклайн скорости за 60 с -->
+            <svg class="spark" viewBox="0 0 560 88" preserveAspectRatio="none" aria-hidden="true">
+              <defs>
+                <linearGradient id="sparkFill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stop-color="#38E1FF" stop-opacity=".28"></stop>
+                  <stop offset="1" stop-color="#38E1FF" stop-opacity="0"></stop>
+                </linearGradient>
+              </defs>
+              <path fill="url(#sparkFill)" d="M0,72 L28,66 L56,70 L84,58 L112,62 L140,44 L168,52 L196,30 L224,40 L252,22 L280,34 L308,18 L336,38 L364,26 L392,48 L420,36 L448,58 L476,44 L504,62 L532,50 L560,58 L560,88 L0,88 Z"></path>
+              <path class="spark-line" fill="none" stroke="#38E1FF" stroke-width="1.6" d="M0,72 L28,66 L56,70 L84,58 L112,62 L140,44 L168,52 L196,30 L224,40 L252,22 L280,34 L308,18 L336,38 L364,26 L392,48 L420,36 L448,58 L476,44 L504,62 L532,50 L560,58"></path>
+            </svg>
+
+            <div class="tm-ping">
+              <div class="ping-row">
+                <span class="ping-num mono">42</span>
+                <span class="ping-meta">мс · потери 0%</span>
+              </div>
+              <!-- История 30 замеров: зелёные / жёлтые / красные по порогам -->
+              <div class="ping-ticks" aria-hidden="true">
+                <i class="t-g"></i><i class="t-g"></i><i class="t-g"></i><i class="t-g"></i><i class="t-g"></i>
+                <i class="t-g"></i><i class="t-a"></i><i class="t-g"></i><i class="t-g"></i><i class="t-g"></i>
+                <i class="t-g"></i><i class="t-g"></i><i class="t-g"></i><i class="t-a"></i><i class="t-g"></i>
+                <i class="t-g"></i><i class="t-g"></i><i class="t-g"></i><i class="t-g"></i><i class="t-g"></i>
+                <i class="t-g"></i><i class="t-a"></i><i class="t-g"></i><i class="t-g"></i><i class="t-g"></i>
+                <i class="t-g"></i><i class="t-g"></i><i class="t-g"></i><i class="t-g"></i><i class="t-g"></i>
+              </div>
+            </div>
+
+            <ul class="tm-modules">
+              <li><i class="mod-dot mint"></i>Zapret<b class="mono" id="zapretCounter">1 204</b><span>обходов DPI</span></li>
+              <li><i class="mod-dot plasma"></i>Tor<b class="mono">3</b><span>цепочки</span></li>
+              <li><i class="mod-dot dim"></i>OpenVPN<b class="mono">выкл</b></li>
+            </ul>
+          </section>
+        </div>
+
+        <!-- КАРТА НОД: профиль = светящаяся нода, списка нет -->
+        <section class="panel map-panel" aria-label="Карта нод">
+          <header class="map-head">
+            <span class="panel-label">Карта нод<span class="label-sub">клик по ноде — переключить профиль</span></span>
+            <button class="auto-chip" type="button">◇ АВТОВЫБОР <b class="mono on">вкл</b></button>
+          </header>
+
+          <div class="map-canvas">
+            <button class="node" type="button" style="--x:9%;  --y:44%; --d:0s">
+              <i class="node-hex"></i><span class="node-tag mono">US-W</span>
+              <span class="node-tip">Силиконная долина · 128 мс<span class="tip-hint">клик — выбрать</span></span>
+            </button>
+            <button class="node n-amber" type="button" style="--x:21%; --y:37%; --d:.6s">
+              <i class="node-hex"></i><span class="node-tag mono">US-E</span>
+              <span class="node-tip">Нью-Йорк · 112 мс · деградация<span class="tip-hint">клик — выбрать</span></span>
+            </button>
+            <button class="node n-pulse" type="button" style="--x:63%; --y:56%; --d:1.1s">
+              <i class="node-hex"></i><span class="node-tag mono">KZ</span>
+              <span class="node-tip">Астана · 96 мс · нестабильно<span class="tip-hint">клик — выбрать</span></span>
+            </button>
+            <button class="node" type="button" style="--x:78%; --y:47%; --d:.3s">
+              <i class="node-hex"></i><span class="node-tag mono">JP</span>
+              <span class="node-tip">Токио · 142 мс<span class="tip-hint">клик — выбрать</span></span>
+            </button>
+            <button class="node n-amber" type="button" style="--x:58%; --y:62%; --d:.9s">
+              <i class="node-hex"></i><span class="node-tag mono">TR</span>
+              <span class="node-tip">Стамбул · 71 мс<span class="tip-hint">клик — выбрать</span></span>
+            </button>
+            <button class="node" type="button" style="--x:47%; --y:33%; --d:1.4s">
+              <i class="node-hex"></i><span class="node-tag mono">SE</span>
+              <span class="node-tip">Стокгольм · 58 мс<span class="tip-hint">клик — выбрать</span></span>
+            </button>
+            <button class="node" type="button" style="--x:43%; --y:38%; --d:.2s">
+              <i class="node-hex"></i><span class="node-tag mono">DE</span>
+              <span class="node-tip">Франкфурт · 47 мс<span class="tip-hint">клик — выбрать</span></span>
+            </button>
+            <button class="node is-active" type="button" style="--x:41%; --y:31%; --d:0s" aria-current="true">
+              <i class="node-hex"></i><span class="node-tag mono node-tag-active">◇ NL</span>
+              <span class="node-tip">Амстердам · 42 мс · 84 МБ/с<span class="tip-hint">активная нода · автовыбор</span></span>
+            </button>
+          </div>
+
+          <footer class="map-legend mono">цвет = здоровье ноды · размер = объём трафика · пульс = активность</footer>
+        </section>
+
+        <!-- Чип-бар «Быстрый выбор» -->
+        <footer class="chipbar" aria-label="Быстрый выбор профиля">
+          <span class="chipbar-label">Быстрый выбор</span>
+          <button class="qchip qchip-best" type="button"><i>◈</i>Лучший<b>NL·AMS</b><span class="mono">42 мс</span></button>
+          <button class="qchip" type="button"><i>◈</i>Быстрый<b>SE·STO</b><span class="mono">58 мс</span></button>
+          <button class="qchip" type="button"><i>◈</i>Недавний<b>TR·IST</b><span class="mono">71 мс</span></button>
+          <button class="qchip qchip-more" type="button">… ещё 12 →</button>
+          <button class="kbd-btn" type="button">⌘K</button>
+        </footer>
+
+      </main>
+    </div>
+  </div>
+
+  <!-- ═══════════ (б) КЛЮЧЕВЫЕ СОСТОЯНИЯ — статичные макеты из спецификации ═══════════ -->
+  <section class="states" aria-label="Ключевые состояния">
+    <h2 class="states-title">Ключевые состояния</h2>
+    <p class="states-sub">Четыре состояния из спецификации концепта — инспектор, установка туннеля, командная палитра, зоны маршрутов.</p>
+
+    <div class="state-grid">
+
+      <!-- 01 · Инспектор ноды -->
+      <figure class="state-card">
+        <div class="state-frame">
+          <div class="inspector glass">
+            <header class="insp-head"><span class="insp-star">✦</span> NL·AMS — выбрана</header>
+            <div class="insp-stats mono">ping 42 мс · ↓ 84 МБ/с · 0% потерь</div>
+            <div class="insp-history" aria-hidden="true">
+              <i class="t-g"></i><i class="t-g"></i><i class="t-g"></i><i class="t-a"></i><i class="t-g"></i>
+              <i class="t-g"></i><i class="t-g"></i><i class="t-g"></i><i class="t-g"></i><i class="t-a"></i>
+              <i class="t-g"></i><i class="t-g"></i><i class="t-g"></i><i class="t-g"></i><i class="t-g"></i>
+              <i class="t-g"></i><i class="t-g"></i><i class="t-g"></i><i class="t-g"></i><i class="t-g"></i>
+            </div>
+            <div class="insp-history-label mono">пинг за 24 ч</div>
+            <div class="insp-actions">
+              <button class="btn btn-primary" type="button">Подключить</button>
+              <button class="btn" type="button">Изменить</button>
+              <button class="btn" type="button">Тест</button>
+              <button class="btn" type="button">В избранное</button>
+            </div>
+            <footer class="insp-foot mono">подписка: Pro 2026 · 34 сервера</footer>
+          </div>
+        </div>
+        <figcaption><b>01 · Инспектор ноды.</b> Клик по ноде на карте — вместо списка профилей: контекстная панель с деталями и действиями.</figcaption>
+      </figure>
+
+      <!-- 02 · УСТАНОВКА ТУННЕЛЯ… -->
+      <figure class="state-card">
+        <div class="state-frame state-connect">
+          <div class="conn-reactor" aria-hidden="true">
+            <div class="ring ring-dash fast"></div>
+            <div class="ring ring-arc fast"></div>
+            <div class="ring ring-inner"></div>
+            <button class="core-btn small" type="button" tabindex="-1">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+                <path d="M12 3v8"></path>
+                <path d="M6.3 6.8a8 8 0 1 0 11.4 0"></path>
+              </svg>
+            </button>
+          </div>
+          <div class="conn-status mono" aria-label="УСТАНОВКА ТУННЕЛЯ…">УСТАНОВКА ТУННЕЛЯ…</div>
+          <div class="conn-map" aria-hidden="true">
+            <i class="wave w1"></i><i class="wave w2"></i><i class="wave w3"></i>
+            <i class="wave-node"></i>
+            <span class="conn-map-tag mono">NL·AMS</span>
+          </div>
+          <div class="conn-note mono">кольца срываются и раскручиваются 600–900 мс → статус печатается → при успехе mint-вспышка и радар-волна от ноды</div>
+        </div>
+        <figcaption><b>02 · Установка туннеля.</b> Промежуточное состояние ядра: печатающийся статус и радар-волна от активной ноды на карте.</figcaption>
+      </figure>
+
+      <!-- 03 · Ctrl+K палитра -->
+      <figure class="state-card">
+        <div class="state-frame state-palette">
+          <div class="palette">
+            <div class="palette-input">
+              <span class="palette-kbd mono">Ctrl+K</span>
+              <span class="palette-q">подключиться к нидер…<i class="caret"></i></span>
+            </div>
+            <ul class="palette-list">
+              <li class="is-sel"><span class="pl-ico">◇</span><b>NL·AMS</b><span class="pl-meta">Нидерланды · 42 мс · лучший</span><span class="pl-enter mono">Enter</span></li>
+              <li><span class="pl-ico">◈</span><b>SE·STO</b><span class="pl-meta">Швеция · 58 мс</span></li>
+              <li><span class="pl-ico">◈</span><b>TR·IST</b><span class="pl-meta">Турция · 71 мс · недавний</span></li>
+              <li><span class="pl-ico">◈</span><b>DE·FRA</b><span class="pl-meta">Германия · 47 мс</span></li>
+            </ul>
+            <footer class="palette-foot mono">↑↓ выбор · Enter — подключиться · Esc — закрыть</footer>
+          </div>
+        </div>
+        <figcaption><b>03 · Командная палитра (Ctrl+K).</b> «Подключиться к…» — текстовый поиск по профилям и странам для тех, у кого 100+ серверов.</figcaption>
+      </figure>
+
+      <!-- 04 · Маршруты: три DnD-зоны -->
+      <figure class="state-card">
+        <div class="state-frame state-rules">
+          <header class="rules-head">
+            <span class="panel-label">Маршруты</span>
+            <span class="rules-actions">
+              <button class="btn btn-ghost" type="button">+ Приложение</button>
+              <button class="btn btn-ghost" type="button">+ Домен</button>
+            </span>
+          </header>
+          <div class="rules-zones">
+            <div class="zone zone-direct">
+              <span class="zone-label">Прямо</span>
+              <span class="chip"><i>🎮</i> Steam</span>
+              <span class="chip"><i>🏦</i> банк-онлайн</span>
+            </div>
+            <div class="zone zone-vpn">
+              <span class="zone-label">Через VPN / Zapret</span>
+              <span class="chip chip-drag"><i>🌐</i> YouTube → Zapret</span>
+              <span class="chip"><i>💬</i> Telegram (MTProto)</span>
+              <span class="chip"><i>🌍</i> .ru-домены → VPN</span>
+            </div>
+            <div class="zone zone-block">
+              <span class="zone-label">Блокировать</span>
+              <span class="chip"><i>📢</i> рекламные домены</span>
+              <span class="chip chip-ghost">… перетащи чип</span>
+            </div>
+          </div>
+          <footer class="rules-foot mono">▸ режим «таблица» — аварийный, для power-пользователей</footer>
+        </div>
+        <figcaption><b>04 · Маршруты без таблицы.</b> Три DnD-зоны: суть правила видна за секунду — чип лежит в нужной зоне.</figcaption>
+      </figure>
+
+    </div>
+  </section>
+
+</div>
+
+<div class="concept-caption">Концепт 03 · «Ночной контур» (NIGHT CIRCUIT) — статичный макет, концепт-разведка</div>
+
+<script>
+/* Минимальный JS: анимированный счётчик Zapret (спецификация §5.6).
+   Уважает «prefers-reduced-motion» — при спокойном режиме счётчик статичен. */
+(function () {
+  var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var el = document.getElementById("zapretCounter");
+  if (!el || reduce) return;
+  var n = 1204;
+  setInterval(function () {
+    n += 1 + Math.floor(Math.random() * 3);
+    el.textContent = String(n).replace(/\B(?=(\d{3})+(?!\d))/g, "\u2009");
+  }, 2600);
+})();
+</script>
+</body>
+</html>

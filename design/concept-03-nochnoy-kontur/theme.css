@@ -1,0 +1,1331 @@
+/* ============================================================
+   «НОЧНОЙ КОНТУР» (NIGHT CIRCUIT) — theme.css
+   Концепт-разведка: тёмная tech/cyber-эстетика как
+   «сдержанный HUD / mission control».
+   Источник истины: design/concepts/concept-c-dark-cyber.md
+   Правило неона: свечение ≤15% площади, горит только живое
+   и интерактивное. Тени — цветные, в тоне акцента.
+   ============================================================ */
+
+:root {
+  /* Переопределяем переменные каркаса base.css */
+  --backdrop: #05070B;            /* глубина за окном */
+  --win-bg: #0A0E14;              /* Void — сине-чёрный, НЕ #000 */
+  --win-fg: #EAF2FB;              /* Primary, ~14:1 */
+  --titlebar-bg: transparent;
+  --titlebar-fg: #EAF2FB;
+
+  /* Поверхности (глубина, не мрак) */
+  --nc-deep: #0E131B;
+  --nc-panel: #141A24;
+  --nc-raised: #1A2130;
+  --nc-glass: rgba(255, 255, 255, 0.05);
+  --nc-hairline: rgba(255, 255, 255, 0.09);
+  --nc-hairline-strong: rgba(255, 255, 255, 0.16);
+  --nc-dotgrid: rgba(255, 255, 255, 0.03);
+
+  /* Акценты и семантика */
+  --nc-signal: #38E1FF;           /* Signal — первичный неон */
+  --nc-plasma: #8B7BFF;           /* Plasma — Tor/особые состояния */
+  --nc-mint: #35F0A8;             /* Mint — связь, успех, здоровье */
+  --nc-amber: #FFB454;            /* Amber — внимание, деградация */
+  --nc-pulse: #FF5C7A;            /* Pulse — опасность, обрыв */
+
+  /* Текст */
+  --nc-text: #EAF2FB;
+  --nc-text-2: #9FB0C3;
+  --nc-text-3: #64748A;
+
+  /* Типографика */
+  --nc-font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --nc-mono: "Cascadia Mono", "Cascadia Code", "Segoe UI Mono", Consolas, "Courier New", monospace;
+
+  /* Цветные тени-свечения (25–40% непрозрачности) */
+  --nc-glow-signal: 0 0 16px rgba(56, 225, 255, 0.30);
+  --nc-glow-mint: 0 0 16px rgba(53, 240, 168, 0.30);
+}
+
+/* ---------- Страница макета (каркас base.css центрирует одно окно;
+   здесь окно + секция состояний, поэтому раскладка блочная) ---------- */
+
+body {
+  font-family: var(--nc-font);
+  background:
+    radial-gradient(1200px 600px at 50% -10%, rgba(56, 225, 255, 0.045), transparent 60%),
+    var(--backdrop);
+  color: var(--nc-text);
+  display: block;
+  padding: 40px 24px 72px;
+}
+
+.page {
+  width: 1120px;
+  max-width: 100%;
+  margin: 0 auto;
+}
+
+::selection { background: rgba(56, 225, 255, 0.28); }
+
+:focus-visible {
+  outline: 1px solid var(--nc-signal);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.mono {
+  font-family: var(--nc-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Окно ---------- */
+
+.nc-window {
+  background: var(--win-bg);
+  color: var(--win-fg);
+  /* мягкое цветное свечение контура окна вместо чёрной тени */
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.55),
+    0 0 0 1px rgba(56, 225, 255, 0.07),
+    0 0 90px rgba(56, 225, 255, 0.05);
+}
+
+/* ---------- Тайтлбар ---------- */
+
+.nc-titlebar {
+  background: linear-gradient(180deg, #0D1219, #0A0E14);
+  border-bottom: 1px solid var(--nc-hairline);
+}
+
+.nc-logo {
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  font-size: 11px !important;
+  color: var(--nc-text);
+}
+
+.logo-hex {
+  color: var(--nc-signal);
+  text-shadow: 0 0 10px rgba(56, 225, 255, 0.65);
+  margin-right: 2px;
+}
+
+/* Статус-пили: страна·пинг и скорость видны на всех экранах */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--nc-glass);
+  border: 1px solid var(--nc-hairline);
+  font-family: var(--nc-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  color: var(--nc-text-2);
+  white-space: nowrap;
+}
+
+.pill-status { color: var(--nc-text); cursor: default; }
+
+.dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  display: inline-block;
+  flex: none;
+}
+
+.dot-mint {
+  background: var(--nc-mint);
+  box-shadow: 0 0 8px rgba(53, 240, 168, 0.9);
+}
+
+.nav-kbd { margin-left: 8px; }
+
+.kbd-btn {
+  font-family: var(--nc-mono);
+  font-size: 11px;
+  color: var(--nc-text-2);
+  background: var(--nc-glass);
+  border: 1px solid var(--nc-hairline);
+  border-radius: 6px;
+  padding: 3px 8px;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s, box-shadow 0.15s;
+}
+
+.kbd-btn:hover {
+  color: var(--nc-signal);
+  border-color: rgba(56, 225, 255, 0.45);
+  box-shadow: var(--nc-glow-signal);
+}
+
+.nc-titlebar .win-btn { opacity: 0.6; transition: opacity 0.12s, background 0.12s; }
+.nc-titlebar .win-btn:hover { background: rgba(56, 225, 255, 0.10); opacity: 1; }
+.nc-titlebar .win-btn.close:hover { background: rgba(255, 92, 122, 0.85); color: #fff; opacity: 1; }
+
+/* ---------- Тело: rail + cockpit ---------- */
+
+.nc-body { flex-direction: row; }
+
+.rail {
+  width: 64px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 0;
+  background: var(--nc-deep);
+  border-right: 1px solid var(--nc-hairline);
+}
+
+.rail-spacer { flex: 1; }
+
+.rail-btn {
+  position: relative;
+  width: 42px;
+  height: 42px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: none;
+  color: var(--nc-text-3);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s, box-shadow 0.15s;
+}
+
+.rail-btn:hover {
+  color: var(--nc-text);
+  border-color: var(--nc-hairline);
+}
+
+/* Активный пункт: неоновая обводка + свечение + чёрточка-индикатор слева */
+.rail-btn.is-active {
+  color: var(--nc-signal);
+  border-color: rgba(56, 225, 255, 0.5);
+  box-shadow: var(--nc-glow-signal), inset 0 0 12px rgba(56, 225, 255, 0.10);
+  text-shadow: 0 0 10px rgba(56, 225, 255, 0.8);
+}
+
+.rail-btn.is-active::before {
+  content: "";
+  position: absolute;
+  left: -12px;
+  top: 9px;
+  bottom: 9px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--nc-signal);
+  box-shadow: 0 0 8px rgba(56, 225, 255, 0.9);
+}
+
+/* Тултипы rail (название + горячая клавиша) */
+.rail-btn[data-tip]::after {
+  content: attr(data-tip);
+  position: absolute;
+  left: calc(100% + 10px);
+  top: 50%;
+  transform: translateY(-50%) translateX(-4px);
+  padding: 4px 9px;
+  border-radius: 6px;
+  background: rgba(26, 33, 48, 0.92);
+  border: 1px solid var(--nc-hairline-strong);
+  color: var(--nc-text-2);
+  font-family: var(--nc-font);
+  font-size: 11px;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s, transform 0.12s;
+  z-index: 30;
+}
+
+.rail-btn[data-tip]:hover::after {
+  opacity: 1;
+  transform: translateY(-50%) translateX(0);
+}
+
+/* ---------- Cockpit: рабочая область с dot-grid ---------- */
+
+.cockpit {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px;
+  /* точечная сетка 24 px, белый 3% — только под «Пульт» */
+  background-image: radial-gradient(var(--nc-dotgrid) 1px, transparent 1.3px);
+  background-size: 24px 24px;
+}
+
+/* ---------- Панели: hairline-рамки 1 px, стекло 5% ---------- */
+
+.panel {
+  background: var(--nc-panel);
+  border: 1px solid var(--nc-hairline);
+  border-radius: 14px;
+  padding: 18px 20px;
+}
+
+.panel.glass {
+  background:
+    linear-gradient(rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.05)),
+    linear-gradient(180deg, var(--nc-raised), var(--nc-panel));
+  border-color: var(--nc-hairline-strong);
+}
+
+.panel-label {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--nc-text-2);
+}
+
+.label-sub {
+  font-size: 10.5px;
+  font-weight: 400;
+  letter-spacing: 0.02em;
+  text-transform: none;
+  color: var(--nc-text-3);
+}
+
+/* HUD corner brackets — фирменный штрих «приборной панели»
+   (2-пиксельные L-уголки на ключевых панелях: ядро, телеметрия) */
+.hud-brackets { position: relative; }
+
+.hud-brackets::before,
+.hud-brackets::after {
+  content: "";
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  pointer-events: none;
+}
+
+.hud-brackets::before {
+  top: -1px;
+  left: -1px;
+  border-top: 2px solid rgba(56, 225, 255, 0.55);
+  border-left: 2px solid rgba(56, 225, 255, 0.55);
+  border-top-left-radius: 14px;
+}
+
+.hud-brackets::after {
+  bottom: -1px;
+  right: -1px;
+  border-bottom: 2px solid rgba(56, 225, 255, 0.55);
+  border-right: 2px solid rgba(56, 225, 255, 0.55);
+  border-bottom-right-radius: 14px;
+}
+
+.top-row {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 360px 1fr;
+  gap: 16px;
+}
+
+/* ---------- Кнопки ---------- */
+
+.btn {
+  font-family: var(--nc-font);
+  font-size: 12.5px;
+  color: var(--nc-text-2);
+  background: var(--nc-glass);
+  border: 1px solid var(--nc-hairline);
+  border-radius: 8px;
+  padding: 8px 14px;
+  cursor: pointer;
+  transition: color 0.12s, border-color 0.12s, box-shadow 0.12s, transform 0.1s;
+}
+
+.btn:hover {
+  color: var(--nc-text);
+  border-color: var(--nc-hairline-strong);
+}
+
+.btn:active { transform: scale(0.97); }
+
+.btn-primary {
+  color: var(--nc-signal);
+  border-color: rgba(56, 225, 255, 0.5);
+  background: rgba(56, 225, 255, 0.10);
+}
+
+.btn-primary:hover { box-shadow: var(--nc-glow-signal); }
+
+.btn-ghost {
+  background: none;
+  border-style: dashed;
+  border-color: var(--nc-hairline-strong);
+  font-size: 11.5px;
+  padding: 5px 10px;
+}
+
+/* ============================================================
+   ЯДРО — живой реактор соединения.
+   Кольца и орбитальные частицы показывают скорость в реальном
+   времени (∝ МБ/с). Свечение — пре-размытые слои (box-shadow),
+   анимируется transform, а не параметры эффектов.
+   ============================================================ */
+
+.core-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.reactor {
+  position: relative;
+  width: 240px;
+  height: 240px;
+  margin: 4px auto 0;
+  flex: none;
+}
+
+.ring {
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+/* Внешнее кольцо — состояние связи: сплошное mint, когда контур замкнут */
+.ring-outer {
+  inset: 0;
+  border: 1px solid rgba(53, 240, 168, 0.55);
+  box-shadow:
+    0 0 26px rgba(53, 240, 168, 0.16),
+    inset 0 0 22px rgba(53, 240, 168, 0.07);
+}
+
+/* Пунктирная дуга — медленное вращение */
+.ring-dash {
+  inset: 20px;
+  border: 1px dashed rgba(56, 225, 255, 0.40);
+  animation: nc-spin 16s linear infinite;
+}
+
+/* Светящаяся дуга-сканирование (mask, чтобы не заливать круг) */
+.ring-arc {
+  inset: 36px;
+  background: conic-gradient(from 0deg,
+    rgba(56, 225, 255, 0) 0deg,
+    rgba(56, 225, 255, 0.65) 42deg,
+    rgba(56, 225, 255, 0) 84deg);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
+  animation: nc-spin 6s linear infinite;
+}
+
+.ring-inner {
+  inset: 56px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+/* Орбитальные частицы потока: скорость ∝ трафику (9s/15s/22s на орбитах) */
+.orbit {
+  position: absolute;
+  inset: 0;
+  animation: nc-spin var(--sp, 12s) linear infinite;
+  pointer-events: none;
+}
+.orbit.rev { animation-direction: reverse; }
+
+.particle {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 4px;
+  height: 4px;
+  margin: -2px 0 0 -2px;
+  border-radius: 50%;
+  transform: rotate(var(--a)) translateY(calc(-1 * var(--r) * var(--rs, 1)));
+}
+
+.p-mint {
+  background: var(--nc-mint);
+  box-shadow: 0 0 8px rgba(53, 240, 168, 0.85);
+}
+
+.p-signal {
+  background: var(--nc-signal);
+  box-shadow: 0 0 8px rgba(56, 225, 255, 0.85);
+}
+
+.p-dim {
+  width: 3px;
+  height: 3px;
+  margin: -1.5px 0 0 -1.5px;
+  background: rgba(255, 255, 255, 0.35);
+}
+
+/* Центр — кнопка-«реактор» с глифом питания */
+.core-btn {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--nc-mint);
+  background: radial-gradient(circle at 50% 35%, #1A2130, #10151D 70%);
+  border: 1px solid rgba(53, 240, 168, 0.55);
+  cursor: pointer;
+  box-shadow:
+    0 0 34px rgba(53, 240, 168, 0.22),
+    inset 0 0 22px rgba(53, 240, 168, 0.10);
+  transition: box-shadow 0.15s, transform 0.1s;
+}
+
+.core-btn:hover {
+  box-shadow:
+    0 0 44px rgba(53, 240, 168, 0.35),
+    inset 0 0 26px rgba(53, 240, 168, 0.16);
+}
+
+.core-btn:active { transform: translate(-50%, -50%) scale(0.97); }
+
+.core-btn svg { filter: drop-shadow(0 0 6px rgba(53, 240, 168, 0.7)); }
+
+/* Строки состояния под ядром — моноширинные, печатный характер */
+.core-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  letter-spacing: 0.12em;
+  color: var(--nc-mint);
+  text-shadow: 0 0 12px rgba(53, 240, 168, 0.45);
+}
+
+.core-session {
+  font-size: 11.5px;
+  color: var(--nc-text-3);
+}
+
+/* Сегмент-переключатель режима [Прямо][VPN][VPN+TUN] */
+.seg {
+  display: flex;
+  margin-top: 4px;
+  border: 1px solid var(--nc-hairline);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--nc-deep);
+}
+
+.seg-btn {
+  font-family: var(--nc-font);
+  font-size: 11.5px;
+  color: var(--nc-text-3);
+  background: none;
+  border: 0;
+  border-right: 1px solid var(--nc-hairline);
+  padding: 7px 14px;
+  cursor: pointer;
+  transition: color 0.12s, background 0.12s;
+}
+
+.seg-btn:last-child { border-right: 0; }
+.seg-btn:hover { color: var(--nc-text-2); }
+
+.seg-btn.is-on {
+  color: var(--nc-signal);
+  background: rgba(56, 225, 255, 0.10);
+  box-shadow: inset 0 0 12px rgba(56, 225, 255, 0.10);
+  text-shadow: 0 0 10px rgba(56, 225, 255, 0.5);
+}
+
+@keyframes nc-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* ============================================================
+   ТЕЛЕМЕТРИЯ — glass-панель: крупные моно-цифры, живой
+   area-спарклайн со свечением, пинг-гейдж, статусы модулей
+   ============================================================ */
+
+.telemetry {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.tm-speeds {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+.tm-speed { display: flex; flex-direction: column; gap: 2px; }
+
+.tm-num {
+  font-size: 36px;
+  font-weight: 600;
+  line-height: 1.05;
+  letter-spacing: -0.01em;
+}
+
+.tm-down {
+  color: var(--nc-signal);
+  text-shadow: 0 0 18px rgba(56, 225, 255, 0.40);
+}
+
+.tm-up { color: var(--nc-text); }
+
+.tm-unit {
+  font-size: 11px;
+  color: var(--nc-text-3);
+  letter-spacing: 0.04em;
+}
+
+/* Спарклайн: линия с неоновым свечением + градиентное заполнение */
+.spark {
+  width: 100%;
+  height: 88px;
+  flex: none;
+  cursor: pointer; /* клик — разворот в график за 24 ч (progressive disclosure) */
+}
+
+.spark-line { filter: drop-shadow(0 0 6px rgba(56, 225, 255, 0.55)); }
+
+/* Пинг-гейдж: цифра + история 30 замеров тик-марками */
+.tm-ping {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  border-top: 1px solid var(--nc-hairline);
+  padding-top: 12px;
+}
+
+.ping-row { display: flex; align-items: baseline; gap: 6px; flex: none; }
+
+.ping-num {
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--nc-mint);
+  text-shadow: 0 0 12px rgba(53, 240, 168, 0.35);
+}
+
+.ping-meta { font-size: 11.5px; color: var(--nc-text-3); }
+
+.ping-ticks {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+}
+
+.ping-ticks i,
+.insp-history i {
+  flex: 1;
+  height: 14px;
+  border-radius: 1px;
+  min-width: 2px;
+}
+
+.t-g { background: rgba(53, 240, 168, 0.55); }
+.t-a { background: rgba(255, 180, 84, 0.75); height: 18px !important; }
+.t-r { background: rgba(255, 92, 122, 0.85); height: 22px !important; }
+
+/* Строки состояния модулей: 4 «лампочки», не 4 вкладки */
+.tm-modules {
+  list-style: none;
+  margin: 0;
+  margin-top: auto;
+  padding: 12px 0 0;
+  border-top: 1px solid var(--nc-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.tm-modules li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--nc-text-2);
+}
+
+.tm-modules b {
+  font-weight: 400;
+  color: var(--nc-text);
+  margin-left: 2px;
+}
+
+.tm-modules span { color: var(--nc-text-3); font-size: 11.5px; }
+
+.mod-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.mod-dot.mint { background: var(--nc-mint); box-shadow: 0 0 8px rgba(53, 240, 168, 0.8); }
+.mod-dot.plasma { background: var(--nc-plasma); box-shadow: 0 0 8px rgba(139, 123, 255, 0.8); }
+.mod-dot.dim { background: rgba(255, 255, 255, 0.22); }
+
+/* ============================================================
+   КАРТА НОД — профиль = светящаяся нода (шестиугольник —
+   сигнатурная форма концепта). Цвет = здоровье, пульс =
+   активность, размер = трафик. Клавиатурный hit-target ≥24 px.
+   ============================================================ */
+
+.map-panel {
+  flex: none;
+  height: 272px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 20px 12px;
+}
+
+.map-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.auto-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--nc-font);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  color: var(--nc-text-2);
+  background: var(--nc-glass);
+  border: 1px solid var(--nc-hairline);
+  border-radius: 999px;
+  padding: 4px 12px;
+  cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.auto-chip:hover {
+  border-color: rgba(56, 225, 255, 0.45);
+  box-shadow: var(--nc-glow-signal);
+}
+
+.auto-chip .on { color: var(--nc-mint); font-weight: 400; }
+
+.map-canvas {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  background:
+    radial-gradient(90% 120% at 50% 120%, rgba(56, 225, 255, 0.05), transparent 55%),
+    radial-gradient(rgba(255, 255, 255, 0.05) 1px, transparent 1.4px) 0 0 / 18px 18px,
+    var(--nc-deep);
+  overflow: hidden;
+}
+
+.node {
+  position: absolute;
+  left: var(--x);
+  top: var(--y);
+  transform: translate(-50%, -50%);
+  min-width: 28px;
+  min-height: 28px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  background: none;
+  border: 0;
+  padding: 6px;
+  cursor: pointer;
+}
+
+.node-hex {
+  display: block;
+  width: 12px;
+  height: 12px;
+  clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
+  background: var(--nc-mint);
+  box-shadow: 0 0 10px rgba(53, 240, 168, 0.7);
+  animation: nc-node-pulse 2.8s ease-in-out infinite;
+  animation-delay: var(--d, 0s);
+}
+
+.node.n-amber .node-hex { background: var(--nc-amber); box-shadow: 0 0 10px rgba(255, 180, 84, 0.7); }
+.node.n-pulse .node-hex { background: var(--nc-pulse); box-shadow: 0 0 10px rgba(255, 92, 122, 0.7); }
+
+/* Активная нода: Signal-цвет + расходящиеся радар-кольца */
+.node.is-active .node-hex {
+  width: 15px;
+  height: 15px;
+  background: var(--nc-signal);
+  box-shadow: 0 0 18px rgba(56, 225, 255, 0.95);
+}
+
+.node.is-active::before,
+.node.is-active::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 13px;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  border: 1px solid rgba(56, 225, 255, 0.55);
+  border-radius: 50%;
+  animation: nc-radar 2.6s ease-out infinite;
+  pointer-events: none;
+}
+
+.node.is-active::after { animation-delay: 1.3s; }
+
+@keyframes nc-node-pulse {
+  0%, 100% { opacity: 0.75; }
+  50% { opacity: 1; }
+}
+
+@keyframes nc-radar {
+  from { transform: scale(1); opacity: 0.9; }
+  to { transform: scale(4.6); opacity: 0; }
+}
+
+.node-tag {
+  font-size: 9.5px;
+  letter-spacing: 0.06em;
+  color: var(--nc-text-3);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+}
+
+.node-tag-active { color: var(--nc-signal); }
+
+/* Glass-тултип: имя, страна, пинг, скорость — на hover/focus */
+.node-tip {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%) translateY(4px);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 7px 11px;
+  border-radius: 8px;
+  background: rgba(26, 33, 48, 0.94);
+  border: 1px solid var(--nc-hairline-strong);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5), 0 0 14px rgba(56, 225, 255, 0.10);
+  font-size: 11.5px;
+  color: var(--nc-text);
+  white-space: nowrap;
+  text-align: left;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s, transform 0.12s;
+  z-index: 20;
+}
+
+.node:hover .node-tip,
+.node:focus-visible .node-tip {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+.tip-hint { font-size: 10px; color: var(--nc-text-3); }
+
+.map-legend {
+  font-size: 10.5px;
+  color: var(--nc-text-3);
+  letter-spacing: 0.02em;
+}
+
+/* ---------- Чип-бар «Быстрый выбор» ---------- */
+
+.chipbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.chipbar-label {
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--nc-text-3);
+  margin-right: 4px;
+}
+
+.qchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--nc-font);
+  font-size: 12px;
+  color: var(--nc-text-2);
+  background: var(--nc-glass);
+  border: 1px solid var(--nc-hairline);
+  border-radius: 999px;
+  padding: 7px 14px;
+  cursor: pointer;
+  transition: color 0.12s, border-color 0.12s, box-shadow 0.12s, transform 0.1s;
+}
+
+.qchip i { font-style: normal; color: var(--nc-text-3); }
+.qchip b { font-weight: 600; color: var(--nc-text); }
+.qchip .mono { font-size: 11px; color: var(--nc-text-3); }
+
+.qchip:hover {
+  color: var(--nc-text);
+  border-color: rgba(56, 225, 255, 0.45);
+  box-shadow: var(--nc-glow-signal);
+}
+
+.qchip:active { transform: scale(0.97); }
+
+.qchip-best { border-color: rgba(53, 240, 168, 0.40); }
+.qchip-best i { color: var(--nc-mint); text-shadow: 0 0 8px rgba(53, 240, 168, 0.8); }
+.qchip-best:hover { border-color: rgba(53, 240, 168, 0.7); box-shadow: var(--nc-glow-mint); }
+
+.qchip-more { border-style: dashed; color: var(--nc-text-3); }
+
+/* ============================================================
+   (б) СЕКЦИЯ «КЛЮЧЕВЫЕ СОСТОЯНИЯ» — статичные макеты
+   ============================================================ */
+
+.states { margin-top: 64px; }
+
+.states-title {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.10em;
+  text-transform: uppercase;
+  color: var(--nc-text-2);
+}
+
+.states-sub {
+  margin: 0 0 24px;
+  font-size: 12.5px;
+  color: var(--nc-text-3);
+}
+
+.state-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 22px;
+}
+
+.state-card { margin: 0; }
+
+.state-frame {
+  position: relative;
+  height: 330px;
+  border-radius: 12px;
+  border: 1px solid var(--nc-hairline);
+  background:
+    radial-gradient(rgba(255, 255, 255, 0.025) 1px, transparent 1.3px) 0 0 / 24px 24px,
+    var(--nc-deep);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 22px;
+}
+
+.state-card figcaption {
+  margin-top: 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--nc-text-3);
+}
+
+.state-card figcaption b { color: var(--nc-text-2); font-weight: 600; }
+
+/* ---------- 01 · Инспектор ноды ---------- */
+
+.inspector {
+  width: 300px;
+  border-radius: 12px;
+  border: 1px solid var(--nc-hairline-strong);
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45), 0 0 24px rgba(56, 225, 255, 0.06);
+}
+
+.insp-head {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--nc-text);
+}
+
+.insp-star { color: var(--nc-signal); text-shadow: 0 0 10px rgba(56, 225, 255, 0.7); margin-right: 4px; }
+
+.insp-stats { font-size: 12px; color: var(--nc-mint); }
+
+.insp-history { display: flex; gap: 3px; }
+.insp-history i { height: 16px; }
+
+.insp-history-label { font-size: 10px; color: var(--nc-text-3); margin-top: -8px; }
+
+.insp-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.insp-foot {
+  font-size: 10.5px;
+  color: var(--nc-text-3);
+  border-top: 1px solid var(--nc-hairline);
+  padding-top: 10px;
+}
+
+/* ---------- 02 · УСТАНОВКА ТУННЕЛЯ… ---------- */
+
+.state-connect { gap: 10px; }
+
+.conn-reactor {
+  position: relative;
+  width: 120px;
+  height: 120px;
+  flex: none;
+}
+
+.conn-reactor .ring-dash { inset: 0; }
+.conn-reactor .ring-arc { inset: 14px; }
+.conn-reactor .ring-inner { inset: 30px; }
+
+.ring-dash.fast { animation-duration: 2.4s; border-color: rgba(56, 225, 255, 0.55); }
+.ring-arc.fast { animation-duration: 0.9s; }
+
+.core-btn.small {
+  width: 52px;
+  height: 52px;
+  color: var(--nc-amber);
+  border-color: rgba(255, 180, 84, 0.55);
+  box-shadow: 0 0 24px rgba(255, 180, 84, 0.18), inset 0 0 14px rgba(255, 180, 84, 0.10);
+}
+
+.core-btn.small svg { filter: drop-shadow(0 0 5px rgba(255, 180, 84, 0.7)); }
+
+/* Печатающийся статус: моноширинный, steps() по символам */
+.conn-status {
+  font-size: 14px;
+  letter-spacing: 0.14em;
+  color: var(--nc-amber);
+  text-shadow: 0 0 12px rgba(255, 180, 84, 0.4);
+  overflow: hidden;
+  white-space: nowrap;
+  border-right: 2px solid var(--nc-amber);
+  width: 18ch;
+  animation: nc-type 2.8s steps(18, end) infinite;
+}
+
+@keyframes nc-type {
+  0% { width: 0; }
+  55%, 100% { width: 18ch; }
+}
+
+/* Радар-волна от активной ноды при успехе */
+.conn-map {
+  position: relative;
+  width: 220px;
+  height: 64px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  background:
+    radial-gradient(rgba(255, 255, 255, 0.05) 1px, transparent 1.3px) 0 0 / 14px 14px,
+    var(--nc-panel);
+}
+
+.wave-node {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  margin: -4px 0 0 -4px;
+  clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
+  background: var(--nc-mint);
+  box-shadow: 0 0 12px rgba(53, 240, 168, 0.9);
+}
+
+.wave {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  border: 1px solid rgba(53, 240, 168, 0.6);
+  border-radius: 50%;
+  animation: nc-radar 2.2s ease-out infinite;
+}
+
+.w2 { animation-delay: 0.7s; }
+.w3 { animation-delay: 1.4s; }
+
+.conn-map-tag {
+  position: absolute;
+  left: 50%;
+  top: calc(50% + 12px);
+  transform: translateX(-50%);
+  font-size: 9.5px;
+  color: var(--nc-mint);
+}
+
+.conn-note {
+  max-width: 420px;
+  text-align: center;
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--nc-text-3);
+}
+
+/* ---------- 03 · Ctrl+K палитра ---------- */
+
+.state-palette {
+  background:
+    radial-gradient(rgba(255, 255, 255, 0.02) 1px, transparent 1.3px) 0 0 / 24px 24px,
+    rgba(5, 7, 11, 0.66);
+}
+
+.palette {
+  width: 420px;
+  max-width: 100%;
+  border-radius: 12px;
+  background: rgba(26, 33, 48, 0.92);
+  border: 1px solid var(--nc-hairline-strong);
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.6),
+    0 0 0 1px rgba(56, 225, 255, 0.10),
+    0 0 40px rgba(56, 225, 255, 0.08);
+  overflow: hidden;
+}
+
+.palette-input {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 13px 14px;
+  border-bottom: 1px solid var(--nc-hairline);
+}
+
+.palette-kbd {
+  font-size: 10px;
+  color: var(--nc-text-3);
+  border: 1px solid var(--nc-hairline);
+  border-radius: 5px;
+  padding: 2px 6px;
+  flex: none;
+}
+
+.palette-q { font-size: 14px; color: var(--nc-text); }
+
+.caret {
+  display: inline-block;
+  width: 1.5px;
+  height: 15px;
+  margin-left: 2px;
+  vertical-align: -2px;
+  background: var(--nc-signal);
+  box-shadow: 0 0 6px rgba(56, 225, 255, 0.8);
+  animation: nc-blink 1.1s steps(1) infinite;
+}
+
+@keyframes nc-blink { 50% { opacity: 0; } }
+
+.palette-list {
+  list-style: none;
+  margin: 0;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.palette-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--nc-text-2);
+  border-left: 2px solid transparent;
+}
+
+.palette-list b { color: var(--nc-text); font-weight: 600; }
+
+.pl-ico { color: var(--nc-text-3); width: 14px; text-align: center; flex: none; }
+
+.pl-meta {
+  flex: 1;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--nc-text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pl-enter {
+  font-size: 10px;
+  color: var(--nc-text-3);
+  border: 1px solid var(--nc-hairline);
+  border-radius: 5px;
+  padding: 2px 6px;
+  flex: none;
+}
+
+.palette-list .is-sel {
+  background: rgba(56, 225, 255, 0.10);
+  border-left-color: var(--nc-signal);
+  color: var(--nc-text);
+}
+
+.is-sel .pl-ico { color: var(--nc-signal); text-shadow: 0 0 8px rgba(56, 225, 255, 0.7); }
+
+.palette-foot {
+  padding: 9px 14px;
+  border-top: 1px solid var(--nc-hairline);
+  font-size: 10.5px;
+  color: var(--nc-text-3);
+}
+
+/* ---------- 04 · Маршруты: три DnD-зоны ---------- */
+
+.state-rules {
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 12px;
+}
+
+.rules-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.rules-actions { display: flex; gap: 8px; }
+
+.rules-zones {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1fr 1.25fr 1fr;
+  gap: 12px;
+}
+
+.zone {
+  border-radius: 10px;
+  border: 1px dashed var(--nc-hairline-strong);
+  background: rgba(255, 255, 255, 0.02);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.zone-label {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--nc-text-3);
+}
+
+.zone-vpn { border-color: rgba(56, 225, 255, 0.35); background: rgba(56, 225, 255, 0.04); }
+.zone-vpn .zone-label { color: var(--nc-signal); }
+.zone-block { border-color: rgba(255, 92, 122, 0.30); }
+.zone-block .zone-label { color: var(--nc-pulse); }
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11.5px;
+  color: var(--nc-text);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--nc-hairline);
+  border-radius: 999px;
+  padding: 5px 11px;
+  cursor: grab;
+  transition: border-color 0.12s, box-shadow 0.12s;
+}
+
+.chip i { font-style: normal; font-size: 11px; }
+
+.chip:hover {
+  border-color: rgba(56, 225, 255, 0.45);
+  box-shadow: var(--nc-glow-signal);
+}
+
+/* Чип «в перетаскивании»: пунктир, наклон, цветная тень */
+.chip-drag {
+  border-style: dashed;
+  border-color: rgba(56, 225, 255, 0.55);
+  transform: rotate(-2deg) translateY(-1px);
+  box-shadow: 0 10px 22px rgba(0, 0, 0, 0.5), 0 0 14px rgba(56, 225, 255, 0.18);
+  cursor: grabbing;
+}
+
+.chip-ghost { color: var(--nc-text-3); border-style: dashed; background: none; }
+
+.rules-foot {
+  font-size: 10.5px;
+  color: var(--nc-text-3);
+}
+
+/* ============================================================
+   Адаптив (спецификация §7.2, риск 10): при низком окне ядро
+   и карта деградируют мягко, а не наезжают друг на друга
+   ============================================================ */
+
+.nc-body { container-type: size; container-name: nccockpit; }
+
+@container nccockpit (max-height: 800px) {
+  .cockpit { padding: 16px; gap: 12px; }
+  .reactor { width: 176px; height: 176px; --rs: 0.73; }
+  .core-panel { gap: 8px; padding: 14px 16px; }
+  .core-session { display: none; }
+  .map-panel { height: 216px; }
+  .spark { height: 56px; }
+  .tm-modules { display: none; }
+  .telemetry { gap: 10px; }
+}
+
+/* ============================================================
+   Motion: всё уважает системную настройку «Эффекты анимации»
+   ============================================================ */
+
+@media (prefers-reduced-motion: reduce) {
+  .ring-dash, .ring-arc, .orbit,
+  .node-hex, .node.is-active::before, .node.is-active::after,
+  .wave, .conn-status, .caret {
+    animation: none;
+  }
+  .conn-status { width: 18ch; border-right-color: transparent; }
+  * { transition-duration: 0.01ms !important; }
+}

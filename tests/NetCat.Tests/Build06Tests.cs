@@ -63,13 +63,13 @@ public sealed class Build06Tests
         var file=RoutingTests.TestArtifacts("validation","xray06.json"); Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         await File.WriteAllTextAsync(file,config.ToJsonString());
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        var result=await ProcessHost.RunAsync(Path.Combine(RoutingTests.FindRoot(),"bin/xray/xray.exe"),["run","-test","-c",file],timeout.Token);
+        var result=await ProcessHost.RunAsync(Path.Combine(RoutingTests.ModuleRoot, "xray/xray.exe"),["run","-test","-c",file],timeout.Token);
         Assert.True(result.Code==0,result.Output);
     }
     [Fact]
     public async Task SwitchingDoesNotEnableStoppedVpn()
     {
-        using var router=new RouterService(Path.Combine(RoutingTests.FindRoot(),"bin"),RoutingTests.TestArtifacts("switch-stopped"));
+        using var router=new RouterService(RoutingTests.ModuleRoot,RoutingTests.TestArtifacts("switch-stopped"));
         await router.EnsureStoppedAsync(CancellationToken.None);
         Assert.False(router.VpnRequested); Assert.False(router.Running);
     }

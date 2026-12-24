@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>WfpProbe</AssemblyName>
+    <RootNamespace>WfpProbe</RootNamespace>
+    <!-- Single-file so the probe can be copied to arbitrary test paths (allowed\ / denied\)
+         as one standalone exe. Framework-dependent: VM11 has the .NET 8 runtime. -->
+    <PublishSingleFile>true</PublishSingleFile>
+    <SelfContained>false</SelfContained>
+  </PropertyGroup>
+
+</Project>

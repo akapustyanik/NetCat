@@ -1,0 +1,22 @@
+﻿=== dynamicport udp now ===
+
+╨Я╤А╨╛╤В╨╛╨║╨╛╨╗ udp ╨Ф╨╕╨╜╨░╨╝╨╕╤З╨╡╤Б╨║╨╕╨╣ ╨┤╨╕╨░╨┐╨░╨╖╨╛╨╜ ╨┐╨╛╤А╤В╨╛╨▓
+---------------------------------
+╨Э╨░╤З╨░╨╗╤М╨╜╤Л╨╣ ╨┐╨╛╤А╤В      : 62699
+╨з╨╕╤Б╨╗╨╛ ╨┐╨╛╤А╤В╨╛╨▓ : 2837
+
+=== ephemeral UDP x10 with error detail ===
+udp ephemeral: ok=0/10
+  ERR SocketException/AccessDenied/HResult=-2147467259 x10
+=== explicit UDP probes ===
+explicit 62700: FAIL AccessDenied/HResult=-2147467259
+explicit 62800: FAIL AccessDenied/HResult=-2147467259
+explicit 63000: FAIL AccessDenied/HResult=-2147467259
+explicit 63500: FAIL AccessDenied/HResult=-2147467259
+explicit 64000: FAIL AccessDenied/HResult=-2147467259
+explicit 65000: OK
+explicit 65535: OK
+=== explicit TCP probes (control) ===
+tcp explicit 64830: OK
+tcp explicit 65000: OK
+tcp explicit 65535: OK

@@ -4,6 +4,43 @@ using NetCat.Engine;
 using NetCat.Network;
 using NetCat.Core;
 
+if(args is ["cleanup-driver", var modules])
+{
+    Console.WriteLine(WinDivertDriverCleanup.TryCleanup(modules));
+    return;
+}
+
+if(args is ["unsigned-update-admission"])
+{
+    var root = Path.Combine(Path.GetTempPath(), "NetCat-UnsignedAdmission-" + Guid.NewGuid().ToString("N"));
+    using var proxy = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0); proxy.Start();
+    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+    bool rejected = false;
+    try
+    {
+        await NetCat.Updater.PortableUpdate.PrepareAsync(new("netcat", "akapustyanik/NetCat", "9.0.0", "NetCat-v9.0.0-win-x64.zip",
+            "https://github.com/akapustyanik/NetCat/releases/download/v9.0.0/NetCat-v9.0.0-win-x64.zip", new string('A', 64)),
+            root, new HashSet<string>(), deadline.Token, ((System.Net.IPEndPoint)proxy.LocalEndpoint).Port);
+    }
+    catch (InvalidDataException error) { rejected = error.Message.Contains("подписанную"); }
+    if (!rejected || proxy.Pending() || Directory.Exists(root)) throw new InvalidOperationException("Unsigned application was not rejected before update work.");
+    Console.WriteLine("unsigned-update-rejected-before-work");
+    return;
+}
+
+if(args is ["observer-exit"])
+{
+    using var host = new ProcessHost();
+    var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    host.Exited += (_, _) => throw new InvalidOperationException("Exit observer failed");
+    host.Exited += (_, code) => { if(code == 0) exited.TrySetResult(); };
+    host.Start(ProcessHost.PowerShellPath, ["-NoProfile", "-NonInteractive", "-Command", "exit 0"]);
+    await exited.Task.WaitAsync(TimeSpan.FromSeconds(10));
+    await host.StopAsync();
+    Console.WriteLine("exit-observer-complete");
+    return;
+}
+
 if(args.Length>=2 && args[0]=="--config")
 {
     // Harmless preflight stand-in: records that the client would have launched.

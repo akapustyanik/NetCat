@@ -1,0 +1,433 @@
+﻿ M .github/workflows/ci.yml
+ M .gitignore
+ M Directory.Build.props
+ M README.md
+ M THIRD_PARTY_NOTICES.md
+ M bin/modules.lock.json
+ M docs/CANDIDATE19_IMPLEMENTATION_REPORT.md
+ M global.json
+ M scripts/Build-Release.ps1
+ M scripts/Build-Test.ps1
+ M scripts/Fetch-Geodata.ps1
+ M scripts/Fetch-OfficialModules.ps1
+ M scripts/Fetch-TelegramHeadless.ps1
+ M scripts/Pack-Candidate25-Release.ps1
+ M scripts/Pack-Portable.ps1
+ M scripts/Run-Candidate24-FullAcceptance.ps1
+ M scripts/Write-PackageManifest.ps1
+ M scripts/verification/Capture-OvpnConf.ps1
+ M scripts/verification/Deploy-Candidate26.ps1
+ M scripts/verification/Deploy-Candidate28.ps1
+ M scripts/verification/Deploy-Candidate30.ps1
+ M scripts/verification/Diagnose-DataPathProbe.ps1
+ M scripts/verification/Inspect-Settings.ps1
+ M scripts/verification/Measurements.ps1
+ M scripts/verification/Run-Candidate30-Acceptance.ps1
+ M scripts/verification/Run-PreFlight.ps1
+ M scripts/verification/Set-SiteA.ps1
+ M scripts/verification/Test-Candidate26-Startup.ps1
+ M scripts/verification/Test-OpenVpnStandaloneProbe.ps1
+ M scripts/verification/acceptance/Test-02-04-OpenVpnCrashRecovery.ps1
+ M scripts/verification/acceptance_c30/Test-02-04-OpenVpnCrashRecovery.ps1
+ M scripts/verification/acceptance_c30/Test-RealUiAcceptance.ps1
+ M src/NetCat.Core/AutostartService.cs
+ M src/NetCat.Core/BufferedLog.cs
+ M src/NetCat.Core/Models.cs
+ M src/NetCat.Core/NetworkOwner.cs
+ M src/NetCat.Core/PrivateFiles.cs
+ M src/NetCat.Core/ProfileSettingsMerge.cs
+ M src/NetCat.Core/SettingsMigration.cs
+ M src/NetCat.Core/SettingsStore.cs
+ M src/NetCat.Core/SettingsValidation.cs
+ M src/NetCat.Engine/ComponentManifest.cs
+ M src/NetCat.Engine/ModuleIntegrity.cs
+ M src/NetCat.Engine/NetCat.Engine.csproj
+ M src/NetCat.Engine/OwnedProcess.cs
+ M src/NetCat.Engine/ProcessHost.cs
+ M src/NetCat.Engine/ProfileIdentity.cs
+ M src/NetCat.Engine/ProfileImporter.cs
+ M src/NetCat.Engine/ReviewedRuntimeTrust.cs
+ M src/NetCat.Engine/SingBoxConfig.cs
+ M src/NetCat.Engine/SubscriptionMerge.cs
+ M src/NetCat.Engine/TrustedModules.json
+ M src/NetCat.Engine/TrustedRuntimes.json
+ M src/NetCat.Engine/ZapretArguments.cs
+ M src/NetCat.Network/ConnectionLatency.cs
+ M src/NetCat.Network/CorporateDnsGuard.cs
+ M src/NetCat.Network/CorporateDomainGuard.cs
+ M src/NetCat.Network/EffectiveRuntimeConfigBuilder.cs
+ M src/NetCat.Network/GuardedDirectGateway.cs
+ M src/NetCat.Network/GuardedVpnGateway.cs
+ M src/NetCat.Network/LocalListener.cs
+ M src/NetCat.Network/NetworkRecovery.cs
+ M src/NetCat.Network/OpenVpnDataPathProbe.cs
+ M src/NetCat.Network/OpenVpnDestinationDns.cs
+ M src/NetCat.Network/OpenVpnDestinationGateway.cs
+ M src/NetCat.Network/OpenVpnGatewayLease.cs
+ M src/NetCat.Network/OpenVpnRetryController.cs
+ M src/NetCat.Network/OpenVpnRouteJournal.cs
+ M src/NetCat.Network/OpenVpnService.cs
+ M src/NetCat.Network/OpenVpnSidecar.cs
+ M src/NetCat.Network/PhysicalNetworkMonitor.cs
+ M src/NetCat.Network/PortStartup.cs
+ M src/NetCat.Network/RouterService.cs
+ M src/NetCat.Network/RuntimeCoordinator.cs
+ M src/NetCat.Network/RuntimeInterfaces.cs
+ M src/NetCat.Network/StuckDialDetector.cs
+ M src/NetCat.Network/SubscriptionClient.cs
+ M src/NetCat.Network/SystemTunnelHealth.cs
+ M src/NetCat.Network/TcpRelay.cs
+ M src/NetCat.Network/TelegramService.cs
+ M src/NetCat.Network/TrafficMonitorService.cs
+ M src/NetCat.Network/TunDiagnosticPolicy.cs
+ M src/NetCat.Network/VpnHealthMonitorService.cs
+ M src/NetCat.Network/ZapretProbes.cs
+ M src/NetCat.Network/ZapretService.cs
+ M src/NetCat.Network/ZapretValidation.cs
+ M src/NetCat.ReleaseTool/Program.cs
+ M src/NetCat.UI/App.xaml.cs
+ M src/NetCat.UI/JournalActionFeedback.cs
+ M src/NetCat.UI/MainViewModel.cs
+ M src/NetCat.UI/MainWindow.xaml
+ M src/NetCat.UI/MainWindow.xaml.cs
+ M src/NetCat.UI/SmoothScroll.cs
+ M src/NetCat.UI/Theme.cs
+ M src/NetCat.UI/Theme.xaml
+ M src/NetCat.UI/TrayIconService.cs
+ D src/NetCat.UI/TrayIntegration.cs
+ M src/NetCat.UI/UiProjection.cs
+ M src/NetCat.UI/WindowFrame.cs
+ M src/NetCat.UI/WindowManager.cs
+ M src/NetCat.Updater/ComponentInstallJournal.cs
+ M src/NetCat.Updater/ModuleUpdater.cs
+ M src/NetCat.Updater/NetCat.Updater.csproj
+ M src/NetCat.Updater/PortableUpdate.cs
+ M src/NetCat.Updater/PublisherTrust.cs
+ M src/NetCat.Updater/ReleaseTrust.cs
+ M src/NetCat.Updater/SignedComponentUpdates.cs
+ M src/NetCat.Updater/UpdateChannel.cs
+ M src/NetCat.Updater/UpdateJournal.cs
+ M src/NetCat.Updater/UpdatePeer.cs
+ M tests/NetCat.LifetimeProbe/NetCat.LifetimeProbe.csproj
+ M tests/NetCat.LifetimeProbe/Program.cs
+ M tests/NetCat.Tests/Beta1RuntimeTests.cs
+ M tests/NetCat.Tests/Beta1Tests.cs
+ M tests/NetCat.Tests/Build05Tests.cs
+ M tests/NetCat.Tests/Build06Tests.cs
+ M tests/NetCat.Tests/Build08Tests.cs
+ M tests/NetCat.Tests/Build10Tests.cs
+ M tests/NetCat.Tests/Candidate10Tests.cs
+ M tests/NetCat.Tests/Candidate12Tests.cs
+ M tests/NetCat.Tests/Candidate16Tests.cs
+ M tests/NetCat.Tests/Candidate17Tests.cs
+ M tests/NetCat.Tests/Candidate18DnsTests.cs
+ M tests/NetCat.Tests/Candidate18NativeTests.cs
+ M tests/NetCat.Tests/Candidate18ReconnectTests.cs
+ M tests/NetCat.Tests/Candidate18Tests.cs
+ M tests/NetCat.Tests/Candidate19BinaryTests.cs
+ M tests/NetCat.Tests/Candidate19ConcurrencyTests.cs
+ M tests/NetCat.Tests/Candidate19DnsTests.cs
+ M tests/NetCat.Tests/Candidate19GatewayTests.cs
+ M tests/NetCat.Tests/Candidate19NativeTests.cs
+ M tests/NetCat.Tests/Candidate19PreflightTests.cs
+ M tests/NetCat.Tests/Candidate19StateTests.cs
+ M tests/NetCat.Tests/Candidate19UdpTests.cs
+ M tests/NetCat.Tests/Candidate20LifecycleTests.cs
+ M tests/NetCat.Tests/Candidate20NativeTests.cs
+ M tests/NetCat.Tests/Candidate20OpenVpnModuleTests.cs
+ M tests/NetCat.Tests/Candidate21DiagnosticTests.cs
+ M tests/NetCat.Tests/Candidate21DomainTests.cs
+ M tests/NetCat.Tests/Candidate21PortTests.cs
+ M tests/NetCat.Tests/Candidate24Tests.cs
+ M tests/NetCat.Tests/Candidate25Tests.cs
+ M tests/NetCat.Tests/Candidate26EgressTests.cs
+ M tests/NetCat.Tests/Candidate26NativeEgressTests.cs
+ M tests/NetCat.Tests/Candidate26NativeRoutes.cs
+ M tests/NetCat.Tests/Candidate26OpenVpnTests.cs
+ M tests/NetCat.Tests/Candidate26RouteFixture.cs
+ M tests/NetCat.Tests/Candidate28HandoffTests.cs
+ M tests/NetCat.Tests/Candidate28NativeTests.cs
+ M tests/NetCat.Tests/Candidate29MaintenanceTests.cs
+ M tests/NetCat.Tests/Candidate29OwnershipTests.cs
+ M tests/NetCat.Tests/Candidate29ShutdownTests.cs
+ M tests/NetCat.Tests/Candidate29TransactionTests.cs
+ M tests/NetCat.Tests/Candidate29UpdateTests.cs
+ M tests/NetCat.Tests/Candidate30AdapterTests.cs
+ M tests/NetCat.Tests/Candidate31RuntimeTrustTests.cs
+ M tests/NetCat.Tests/Candidate31SubscriptionTests.cs
+ M tests/NetCat.Tests/Candidate32RecoveryTests.cs
+ M tests/NetCat.Tests/Candidate32UiAuditTests.cs
+ M tests/NetCat.Tests/Candidate9Tests.cs
+ M tests/NetCat.Tests/ConnectionLatencyTests.cs
+ M tests/NetCat.Tests/GeodataTests.cs
+ M tests/NetCat.Tests/LifetimeTests.cs
+ M tests/NetCat.Tests/NetCat.Tests.csproj
+ M tests/NetCat.Tests/OpenVpnCancellationTests.cs
+ M tests/NetCat.Tests/OpenVpnLegacyCryptoTests.cs
+ M tests/NetCat.Tests/OpenVpnRetryTests.cs
+ M tests/NetCat.Tests/PortStartupTests.cs
+ M tests/NetCat.Tests/ProfileSwitchTests.cs
+ M tests/NetCat.Tests/QualityRegressionTests.cs
+ M tests/NetCat.Tests/RoutingDefaultsTests.cs
+ M tests/NetCat.Tests/RoutingTests.cs
+ M tests/NetCat.Tests/RuntimeTests.cs
+ M tests/NetCat.Tests/ServiceRoutesTests.cs
+ M tests/NetCat.Tests/StateTransactionTests.cs
+ M tests/NetCat.Tests/VerificationHarnessTests.cs
+ M tests/NetCat.Tests/VerificationModel.cs
+ M tests/NetCat.Tests/ZapretStrategyTests.cs
+ M tests/NetCat.VmAcceptance/Program.cs
+?? .opencode/
+?? .review/
+?? NetCat-Android-Planning/
+?? configs.txt
+?? deploy_smoke.out
+?? deploy_smoke.ps1
+?? docs/releases/v1.0.0.md
+?? docs/releases/v1.0.1.md
+?? docs/releases/v1.0.2.md
+?? docs/superpowers/
+?? netsh-dynamic.out
+?? netsh-dynamic.ps1
+?? phtest_fix.out
+?? phtest_full13.out
+?? phtest_full13_rerun.out
+?? publish_fix.out
+?? publish_smoke.out
+?? restart2.ps1
+?? restart_fix.out
+?? restart_fix.ps1
+?? schtasks-decode.out
+?? scripts/Add-TelegramHttp2Runtime.py
+?? scripts/Fetch-OfficialTor.ps1
+?? scripts/Remove-NetCatModules.ps1
+?? scripts/TelegramHttp2Wheels.json
+?? scripts/diagnostics/
+?? scripts/verification/Collect-GlobalTorFinalEvidence.ps1
+?? scripts/verification/Deploy-HelperToVm11.ps1
+?? scripts/verification/Get-PrivateAcceptanceTargets.ps1
+?? scripts/verification/Import-VerifiedTorBundle.py
+?? scripts/verification/Inspect-FailedTrx.ps1
+?? scripts/verification/Inspect-Vm11Evidence.ps1
+?? scripts/verification/Run-BuiltinTorPackageSmoke.ps1
+?? scripts/verification/Run-GlobalTorPackageSmoke.ps1
+?? scripts/verification/Run-NovemberVmSmoke.ps1
+?? scripts/verification/Run-NovemberVmTargeted.ps1
+?? scripts/verification/Run-TorRealApp.ps1
+?? scripts/verification/Summarize-GlobalTorFinal.py
+?? scripts/verification/Test-Vm11Connection.ps1
+?? scripts/verification/Verify-GlobalTorPackage.py
+?? src/NetCat.Core/AppearancePreference.cs
+?? src/NetCat.Core/ApplicationUpdateResumeStore.cs
+?? src/NetCat.Core/AssemblyInfo.cs
+?? src/NetCat.Core/FrontProxySettings.cs
+?? src/NetCat.Core/InterfaceScalePreference.cs
+?? src/NetCat.Core/NetCatResourceManager.cs
+?? src/NetCat.Core/ProfileDisplayNames.cs
+?? src/NetCat.Core/SocketPressureClassifier.cs
+?? src/NetCat.Core/ThemePalette.cs
+?? src/NetCat.Core/TorOptions.cs
+?? src/NetCat.Core/TorRoutingPolicy.cs
+?? src/NetCat.Core/TrafficTestResult.cs
+?? src/NetCat.Engine/AssemblyInfo.cs
+?? src/NetCat.Engine/FrontProxyConfig.cs
+?? src/NetCat.Engine/PackageComponentAllowlist.json
+?? src/NetCat.Engine/PackageStagingValidator.cs
+?? src/NetCat.Engine/ReviewedPackageHistory.cs
+?? src/NetCat.Engine/ReviewedPackageHistory.json
+?? src/NetCat.Engine/RuntimeTrustReceipt.cs
+?? src/NetCat.Engine/SubscriptionDocument.cs
+?? src/NetCat.Engine/TorBundleTrust.cs
+?? src/NetCat.Engine/TrustedTor.json
+?? src/NetCat.Engine/UpstreamRuntimeTrust.cs
+?? src/NetCat.Engine/UserApprovedCoreTrust.cs
+?? src/NetCat.Engine/WinDivertDriverCleanup.cs
+?? src/NetCat.Network/AssemblyInfo.cs
+?? src/NetCat.Network/DiscordVoiceNudger.cs
+?? src/NetCat.Network/FrontProxyProbe.cs
+?? src/NetCat.Network/FrontProxyRuntime.cs
+?? src/NetCat.Network/LocalSocksAdmission.cs
+?? src/NetCat.Network/LoopSupervisor.cs
+?? src/NetCat.Network/ManagedTorGateway.cs
+?? src/NetCat.Network/NetworkResourcePressure.cs
+?? src/NetCat.Network/ProcessHostObserverError.cs
+?? src/NetCat.Network/ProfileTrafficProbe.cs
+?? src/NetCat.Network/RoutingTraceCapture.cs
+?? src/NetCat.Network/SocketOwnerInventory.cs
+?? src/NetCat.Network/SocketStartup.cs
+?? src/NetCat.Network/StateObservationLog.cs
+?? src/NetCat.Network/SubscriptionScheduler.cs
+?? src/NetCat.Network/SystemTrafficProbe.cs
+?? src/NetCat.Network/SystemTrafficProbeWorker.cs
+?? src/NetCat.Network/TcpListenerRecovery.cs
+?? src/NetCat.Network/TorBridgeDiscovery.cs
+?? src/NetCat.Network/TorConfiguration.cs
+?? src/NetCat.Network/TorConnectionDiagnostics.cs
+?? src/NetCat.Network/TorControlClient.cs
+?? src/NetCat.Network/TorControlSession.cs
+?? src/NetCat.Network/TorService.cs
+?? src/NetCat.Network/TorTransportCache.cs
+?? src/NetCat.Network/VpnEndpointCircuit.cs
+?? src/NetCat.UI/ApplicationMaintenanceScheduler.cs
+?? src/NetCat.UI/ApplicationUpdateHandoff.cs
+?? src/NetCat.UI/AssemblyInfo.cs
+?? src/NetCat.UI/AutomaticApplicationUpdate.cs
+?? src/NetCat.UI/ExplorerDesktopShell.cs
+?? src/NetCat.UI/FrontProxyEditor.cs
+?? src/NetCat.UI/ModuleProgressFill.cs
+?? src/NetCat.UI/SelectedUpdateInstaller.cs
+?? src/NetCat.UI/UiResponsivenessMonitor.cs
+?? src/NetCat.UI/WindowPresentationSession.cs
+?? src/NetCat.Updater/AssemblyInfo.cs
+?? src/NetCat.Updater/ModuleUpdater.Progress.cs
+?? src/NetCat.Updater/PackageLimits.cs
+?? src/NetCat.Updater/ProxyHttpClientPool.cs
+?? src/NetCat.Updater/PublisherCertificate.cer
+?? src/NetCat.Updater/PublisherCertificateTrust.cs
+?? src/NetCat.Updater/RecoveryChannel.cs
+?? src/NetCat.Updater/StagedExecutableTrustPolicy.cs
+?? src/NetCat.Updater/TorUpdates.cs
+?? src/NetCat.Updater/UpdateProgress.cs
+?? src/NetCat.Updater/VersionedModuleUpdates.cs
+?? src/NetCat.Updater/ZapretUpdatePreflight.cs
+?? tests/NetCat.RealAppAcceptance/
+?? tests/NetCat.RecoveryProbe/
+?? tests/NetCat.Tests/AppearanceAutosaveTests.cs
+?? tests/NetCat.Tests/AppearanceLayoutTests.cs
+?? tests/NetCat.Tests/AppearanceTests.cs
+?? tests/NetCat.Tests/ApplicationMaintenanceTests.cs
+?? tests/NetCat.Tests/ApplicationUpdateHandoffTests.cs
+?? tests/NetCat.Tests/AutoSwitchConfirmationTests.cs
+?? tests/NetCat.Tests/AutomaticApplicationUpdateTests.cs
+?? tests/NetCat.Tests/BuiltinTorFoundationTests.cs
+?? tests/NetCat.Tests/BuiltinTorLifecycleTests.cs
+?? tests/NetCat.Tests/BuiltinTorPolicyTests.cs
+?? tests/NetCat.Tests/BuiltinTorServiceTests.cs
+?? tests/NetCat.Tests/BuiltinTorVpnAcceptanceTests.cs
+?? tests/NetCat.Tests/Candidate32Dev3FunctionalFixTests.cs
+?? tests/NetCat.Tests/Candidate32Dev5PortRetryTests.cs
+?? tests/NetCat.Tests/Candidate32Dev5StateIpcTests.cs
+?? tests/NetCat.Tests/Candidate32FinalAuditTests.cs
+?? tests/NetCat.Tests/Candidate32ForcedCoreInstallTests.cs
+?? tests/NetCat.Tests/Candidate32FunctionalRecoveryTests.cs
+?? tests/NetCat.Tests/Candidate32GatewayAdmissionTests.cs
+?? tests/NetCat.Tests/Candidate32GatewayPressureTests.cs
+?? tests/NetCat.Tests/Candidate32GeckoAcceptanceTests.cs
+?? tests/NetCat.Tests/Candidate32NaiveAcceptanceTests.cs
+?? tests/NetCat.Tests/Candidate32RealAcceptanceTests.cs
+?? tests/NetCat.Tests/Candidate32ReleaseUiTests.cs
+?? tests/NetCat.Tests/Candidate32RetryOwnershipTests.cs
+?? tests/NetCat.Tests/Candidate32RollbackAutoRestartTests.cs
+?? tests/NetCat.Tests/Candidate32ShellRecoveryTests.cs
+?? tests/NetCat.Tests/Candidate32TrafficAndDisplayTests.cs
+?? tests/NetCat.Tests/Candidate32TrafficTruthTests.cs
+?? tests/NetCat.Tests/Candidate32TransportBypassTests.cs
+?? tests/NetCat.Tests/Candidate32TrojanGrpcUdpTests.cs
+?? tests/NetCat.Tests/Candidate32TuicAcceptanceTests.cs
+?? tests/NetCat.Tests/Candidate32UdpOwnershipTests.cs
+?? tests/NetCat.Tests/Candidate32UnifiedSubscriptionTests.cs
+?? tests/NetCat.Tests/Candidate32UpdaterInstallTrustTests.cs
+?? tests/NetCat.Tests/Candidate32UpdaterPolicyTests.cs
+?? tests/NetCat.Tests/Candidate32UpdaterRecoveryTests.cs
+?? tests/NetCat.Tests/Candidate32UpstreamRuntimeTrustTests.cs
+?? tests/NetCat.Tests/Candidate32UserApprovedCoreTrustTests.cs
+?? tests/NetCat.Tests/Candidate32VersionSelectionTests.cs
+?? tests/NetCat.Tests/Candidate32VmessImportTests.cs
+?? tests/NetCat.Tests/CertificateResourceTests.cs
+?? tests/NetCat.Tests/CleanupStopAndTorExitRegressionTests.cs
+?? tests/NetCat.Tests/CodeRecheckRegressionTests.cs
+?? tests/NetCat.Tests/ComponentInstallJournalRecoverAllTests.cs
+?? tests/NetCat.Tests/ComponentInstalledManifestSyncTests.cs
+?? tests/NetCat.Tests/CorporateDnsRecoveryTests.cs
+?? tests/NetCat.Tests/DeletedSubscriptionProfileTests.cs
+?? tests/NetCat.Tests/DirectDiagnosticRoutingTests.cs
+?? tests/NetCat.Tests/DispatcherCompletionTests.cs
+?? tests/NetCat.Tests/FinalCodeAuditTests.cs
+?? tests/NetCat.Tests/FullSecurityAuditTests.cs
+?? tests/NetCat.Tests/GlobalTorNativeAcceptanceTests.cs
+?? tests/NetCat.Tests/GlobalTorRoutingTests.cs
+?? tests/NetCat.Tests/GlobalTorTransitionTests.cs
+?? tests/NetCat.Tests/GlobalTorUiTests.cs
+?? tests/NetCat.Tests/IndependentAuditTests.cs
+?? tests/NetCat.Tests/IndependentReAuditTests.cs
+?? tests/NetCat.Tests/InterfaceScaleTests.cs
+?? tests/NetCat.Tests/ManagedTorGatewayTests.cs
+?? tests/NetCat.Tests/ManualRecoverySelectionTests.cs
+?? tests/NetCat.Tests/ModuleBundleAcceptanceTests.cs
+?? tests/NetCat.Tests/ModuleUpdateAvailabilityTests.cs
+?? tests/NetCat.Tests/NovemberCircuitTests.cs
+?? tests/NetCat.Tests/NovemberCoreLifecycleTests.cs
+?? tests/NetCat.Tests/NovemberFrontNativeTests.cs
+?? tests/NetCat.Tests/NovemberFrontProxyTests.cs
+?? tests/NetCat.Tests/NovemberFrontUiTests.cs
+?? tests/NetCat.Tests/NovemberHealthTests.cs
+?? tests/NetCat.Tests/NovemberLifecycleTests.cs
+?? tests/NetCat.Tests/NovemberLoggingTests.cs
+?? tests/NetCat.Tests/NovemberPolicyTests.cs
+?? tests/NetCat.Tests/NovemberRecoveryStressTests.cs
+?? tests/NetCat.Tests/NovemberSocketTests.cs
+?? tests/NetCat.Tests/NovemberTunRetryTests.cs
+?? tests/NetCat.Tests/OpenVpnHomeLayoutTests.cs
+?? tests/NetCat.Tests/OpenVpnIndependentNativeTests.cs
+?? tests/NetCat.Tests/OpenVpnIndependentRouterTests.cs
+?? tests/NetCat.Tests/OpenVpnOffNativeTests.cs
+?? tests/NetCat.Tests/OpenVpnOffRoutingTests.cs
+?? tests/NetCat.Tests/PinnedPackageCompatibilityTests.cs
+?? tests/NetCat.Tests/PreparedUpdateExtractionTests.cs
+?? tests/NetCat.Tests/ProcessHostStopAsyncTests.cs
+?? tests/NetCat.Tests/ProfileCountryCorrectionTests.cs
+?? tests/NetCat.Tests/ProxyHttpClientPoolTests.cs
+?? tests/NetCat.Tests/PublisherCertificateTests.cs
+?? tests/NetCat.Tests/ResourceOwnershipTests.cs
+?? tests/NetCat.Tests/ResourceUsageTests.cs
+?? tests/NetCat.Tests/ReviewFakeUpdateTests.cs
+?? tests/NetCat.Tests/ReviewFixesTask10Tests.cs
+?? tests/NetCat.Tests/ReviewFixesTask11Tests.cs
+?? tests/NetCat.Tests/ReviewFixesTask12Tests.cs
+?? tests/NetCat.Tests/ReviewFixesTask13Tests.cs
+?? tests/NetCat.Tests/ReviewFixesTask14Tests.cs
+?? tests/NetCat.Tests/ReviewFixesTask15Tests.cs
+?? tests/NetCat.Tests/ReviewFixesTask16Tests.cs
+?? tests/NetCat.Tests/ReviewFixesTask17Tests.cs
+?? tests/NetCat.Tests/ReviewFixesTask18Tests.cs
+?? tests/NetCat.Tests/ReviewFixesTask19Tests.cs
+?? tests/NetCat.Tests/ReviewFixesTask20Tests.cs
+?? tests/NetCat.Tests/ReviewFixesTask21Tests.cs
+?? tests/NetCat.Tests/ReviewFixesTask22Tests.cs
+?? tests/NetCat.Tests/ReviewFixesTask25Tests.cs
+?? tests/NetCat.Tests/ReviewFixesTask26Tests.cs
+?? tests/NetCat.Tests/ReviewFixesTask4Tests.cs
+?? tests/NetCat.Tests/ReviewFixesTask8Tests.cs
+?? tests/NetCat.Tests/RoutingTraceCaptureTests.cs
+?? tests/NetCat.Tests/RuleSelectionTests.cs
+?? tests/NetCat.Tests/StaleAdapterRouteSwitchTests.cs
+?? tests/NetCat.Tests/SubscriptionAcceptanceTests.cs
+?? tests/NetCat.Tests/SubscriptionAliasRegressionTests.cs
+?? tests/NetCat.Tests/TcpListenerRecoveryTests.cs
+?? tests/NetCat.Tests/TelegramConnectCrashTests.cs
+?? tests/NetCat.Tests/TelegramUpdateRuntimeTests.cs
+?? tests/NetCat.Tests/TestSockets.cs
+?? tests/NetCat.Tests/TorAcceptanceDiagnosticsTests.cs
+?? tests/NetCat.Tests/TorAutoBootstrapTests.cs
+?? tests/NetCat.Tests/TorBridgeDiscoveryTests.cs
+?? tests/NetCat.Tests/TorComponentInstallTests.cs
+?? tests/NetCat.Tests/TorOnlyUdpNativeTests.cs
+?? tests/NetCat.Tests/TorPayloadVerificationTests.cs
+?? tests/NetCat.Tests/TorPhysicalCarrierTests.cs
+?? tests/NetCat.Tests/TouchpadScrollTests.cs
+?? tests/NetCat.Tests/TrafficProbeUxTests.cs
+?? tests/NetCat.Tests/TrayRecoveryTests.cs
+?? tests/NetCat.Tests/UpdateDownloadProgressTests.cs
+?? tests/NetCat.Tests/UpdateProgressUiTests.cs
+?? tests/NetCat.Tests/VpnMonitoringIntervalTests.cs
+?? tests/NetCat.Tests/VpnMonitoringIntervalUiTests.cs
+?? tests/NetCat.Tests/WinDivertCleanupTests.cs
+?? tests/NetCat.Tests/Zapret2AndTorLatencyTests.cs
+?? tests/NetCat.Tests/ZapretFingerprintLuaTests.cs
+?? tests/NetCat.Tests/xunit.runner.json
+?? tests/NetCat.TrustProbe/
+?? tests/Verification/
+?? udp-diag.out
+?? udp-diag.ps1
+?? voice-ping.ps1
+?? voice-watch.ps1

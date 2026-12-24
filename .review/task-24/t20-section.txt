@@ -1,0 +1,16 @@
+﻿## T20 вЂ” SEC-4f: РјС‘СЂС‚РІС‹Р№ РґСѓР±Р»СЊ С‚СЂРµСЏ TrayIntegration вЂ” РєРѕРЅСЃРѕР»РёРґР°С†РёСЏ CreateMenu РІ TrayIconService (2026-12-13, РІРѕР»РЅР° E)
+
+**Citation-check @`a734681` + pre-snapshot `snapshots\task-20-pre\TrayIntegration.cs` (SHA256 FF68C09BвЂ¦3D33D == С„Р°Р№Р» РЅР° СЃС‚Р°СЂС‚Рµ Р·Р°РґР°С‡Рё: len 5066, Р±РµР· BOM, СЃРјРµС€Р°РЅРЅС‹Р№ EOL вЂ” 65 CRLF + 12 bare LF (:14-15, :25, :31-38, :58
+
+**РџСЂР°РІРєРё (2 src + 1 СѓРґР°Р»РµРЅРёРµ + 1 РЅРѕРІС‹Р№ С‚РµСЃС‚; T20-РґРёС„С„ РїСЂРѕС‚РёРІ СЃС‚Р°СЂС‚РѕРІРѕРіРѕ СЃРѕСЃС‚РѕСЏРЅРёСЏ С„Р°Р№Р»Р°; РЅРµ-T20 hunk'Рё РѕР±РѕРёС… С„Р°Р№Р»РѕРІ вЂ” WIP РІРѕР»РЅ A-D, РЅРµ С‚СЂРѕРЅСѓС‚С‹):**
+- **MainWindow.xaml.cs:1248 (1 С‚РѕРєРµРЅ).** `TrayIntegration.CreateMenu(` в†’ `TrayIconService.CreateMenu(` (РёРґРµРЅС‚РёС„РёРєР°С‚РѕСЂ 15в†’15 СЃРёРјРІ., len 80697 РЅРµ РёР·РјРµРЅРёР»СЃСЏ; CRLF/Р±РµР· BOM СЃРѕС…СЂР°РЅРµРЅС‹ вЂ” 1266 CRLF, 0 bare L
+- **TrayIconService.cs (+94 B, +2 CRLF вЂ” С…РІРѕСЃС‚РѕРІРѕР№ hunk).** Record TrayCommand РїРµСЂРµРЅРµСЃС‘РЅ РџРћРЎР›Р• РєР»Р°СЃСЃР° РїРѕР±Р°Р№С‚РѕРІРѕ (`-ceq` СЃРІРµСЂРєР° СЃРѕ СЃС‚СЂРѕРєРѕР№ :77 СЃРЅР°РїС€РѕС‚Р°): `public sealed record TrayCommand(
+- **TrayIntegration.cs вЂ” РЈР”РђР›РЃРќ** (77 СЃС‚СЂРѕРє: РјС‘СЂС‚РІС‹Р№ РєР»Р°СЃСЃ + РІС‚РѕСЂР°СЏ P/Invoke-РїРѕРІРµСЂС…РЅРѕСЃС‚СЊ вЂ” NotifyIcon/Shell_NotifyIcon/CreateMenu/LoadIcon/SetForegroundWindow; СЃРјРµС€Р°РЅРЅС‹Р№ EOL СѓС…РѕРґРёС‚ РІРјРµСЃС‚
+
+**Test (РЅРѕРІС‹Р№ `tests\NetCat.Tests\ReviewFixesTask20Tests.cs`, 127 СЃС‚СЂРѕРє, 6 С‚РµСЃС‚РѕРІ, CRLF/Р±РµР· BOM; TDD; РїР°С‚С‚РµСЂРЅС‹ ReviewFixesTask8Tests (c) вЂ” source-text Р°СЃСЃРµСЂС‚С‹ + Candidate10Tests.StaRunner вЂ” STA-С…РѕСЃС‚).** (a) С
+
+**Concerns:** (1) xUnit1031 (ReviewFixesTask19Tests.cs:128) Рё xUnit2031 (ReviewFixesTask15Tests.cs:63) вЂ” РџР Р•Р¦Р•Р”Р•РќРўРќР«Р• warning'С‹ С‚РµСЃС‚-РїСЂРѕРµРєС‚Р°, РїСЂРѕСЏРІР»СЏСЋС‚СЃСЏ РїСЂРё РїРѕР»РЅРѕР№ РїРµСЂРµСЃР±РѕСЂРєРµ (Р±С‹Р»Рё РІ gree
+
+---
+
+## T22 вЂ” UPD-3b: С‡РёС‚Р°С‚РµР»СЊ last-update.txt вЂ” РёСЃС…РѕРґ РѕР±РЅРѕРІР»РµРЅРёСЏ РґРѕСЃС‚Р°РІР»СЏРµС‚СЃСЏ СЋР·РµСЂСѓ РЅР° СЃС‚Р°СЂС‚Рµ (РїРѕРєР°Р· + СѓРґР°Р»РµРЅРёРµ) (2026-12-13, РІРѕР»РЅР° E)

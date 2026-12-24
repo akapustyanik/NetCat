@@ -78,6 +78,27 @@ public sealed class UpdateRecoveryTests : IDisposable
         UpdateCleanup.RetainRecent(folder,diagnostic:messages.Add);
         Assert.True(Directory.Exists(stage));Assert.Single(messages);
     }
+
+    [Theory]
+    [InlineData(UpdatePhase.Committed)]
+    [InlineData(UpdatePhase.CleanupPending)]
+    [InlineData(UpdatePhase.Applying)]
+    public void NextUpdateCleansOnlyFinishedTransactions(UpdatePhase phase)
+    {
+        var root = Path.Combine(folder, "installation");
+        var journal = new UpdateJournal(1, root, Guid.NewGuid().ToString("N"), null, phase, new(), new(), []);
+        var path = Put(root, DurableUpdate.JournalPath, JsonSerializer.Serialize(journal, JsonSettings.Options));
+        if (phase == UpdatePhase.Applying)
+        {
+            Assert.Throws<IOException>(() => DurableUpdate.RequireReadyForUpdate(root));
+            Assert.True(File.Exists(path));
+        }
+        else
+        {
+            DurableUpdate.RequireReadyForUpdate(root);
+            Assert.False(File.Exists(path));
+        }
+    }
     [Fact]
     public async Task ReparsePointCannotRedirectExtractionOrCleanup()
     {

@@ -1,0 +1,4 @@
+﻿OFF_WAIT status=Работает нормально iters=40
+SET_ERR [VirtualizationException]
+verify Startup=6442450944 Min=2147483648 Max=8589934592 Dynamic=True
+START status=Работает нормально iters=40

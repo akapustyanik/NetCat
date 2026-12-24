@@ -1,0 +1,52 @@
+﻿  ╨Ю╨┐╤А╨╡╨┤╨╡╨╗╨╡╨╜╨╕╨╡ ╨┐╤А╨╛╨╡╨║╤В╨╛╨▓ ╨┤╨╗╤П ╨▓╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜╨╕╤П...
+  ╨Т╤Б╨╡ ╨┐╤А╨╛╨╡╨║╤В╤Л ╨╛╨▒╨╜╨╛╨▓╨╗╨╡╨╜╤Л ╨┤╨╗╤П ╨▓╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜╨╕╤П.
+  NetCat.Core -> D:\MyNetCat_v1.0\src\NetCat.Core\bin\Debug\net8.0-windows\NetCat.Core.dll
+  NetCat.Engine -> D:\MyNetCat_v1.0\src\NetCat.Engine\bin\Debug\net8.0-windows\NetCat.Engine.dll
+  NetCat.Updater -> D:\MyNetCat_v1.0\src\NetCat.Updater\bin\Debug\net8.0-windows\NetCat.Updater.dll
+D:\MyNetCat_v1.0\src\NetCat.Network\TorService.cs(54,33): warning CS0649: ╨Я╨╛╨╗╤О "TorService.deadPathRestartRequested" ╨╜╨╕╨│╨┤╨╡ ╨╜╨╡ ╨┐╤А╨╕╤Б╨▓╨░╨╕╨▓╨░╨╡╤В╤Б╤П ╨╖╨╜╨░╤З╨╡╨╜╨╕╨╡, ╨┐╨╛╤Н╤В╨╛╨╝╤Г ╨╛╨╜╨╛ ╨▓╤Б╨╡╨│╨┤╨░ ╨▒╤Г╨┤╨╡╤В ╨╕╨╝╨╡╤В╤М ╨╖╨╜╨░╤З╨╡╨╜╨╕╨╡ ╨┐╨╛ ╤Г╨╝╨╛╨╗╤З╨░╨╜╨╕╤О 0. [D:\MyNetCat_v1.0\src\NetCat.Network\NetCat.Network.csproj]
+D:\MyNetCat_v1.0\src\NetCat.Network\TorService.cs(54,17): warning CS0649: ╨Я╨╛╨╗╤О "TorService.deadPathStrikes" ╨╜╨╕╨│╨┤╨╡ ╨╜╨╡ ╨┐╤А╨╕╤Б╨▓╨░╨╕╨▓╨░╨╡╤В╤Б╤П ╨╖╨╜╨░╤З╨╡╨╜╨╕╨╡, ╨┐╨╛╤Н╤В╨╛╨╝╤Г ╨╛╨╜╨╛ ╨▓╤Б╨╡╨│╨┤╨░ ╨▒╤Г╨┤╨╡╤В ╨╕╨╝╨╡╤В╤М ╨╖╨╜╨░╤З╨╡╨╜╨╕╨╡ ╨┐╨╛ ╤Г╨╝╨╛╨╗╤З╨░╨╜╨╕╤О 0. [D:\MyNetCat_v1.0\src\NetCat.Network\NetCat.Network.csproj]
+  NetCat.Network -> D:\MyNetCat_v1.0\src\NetCat.Network\bin\Debug\net8.0-windows\NetCat.Network.dll
+  NetCat.UI -> D:\MyNetCat_v1.0\src\NetCat.UI\bin\Debug\net8.0-windows\NetCat.dll
+  NetCat.LifetimeProbe -> D:\MyNetCat_v1.0\tests\NetCat.LifetimeProbe\bin\Debug\net8.0-windows\NetCat.LifetimeProbe.dll
+D:\MyNetCat_v1.0\tests\NetCat.Tests\ReviewFixesTask15Tests.cs(63,9): warning xUnit2031: Do not use a Where clause to filter before calling Assert.Single. Use the overload of Assert.Single that accepts a filtering function. (https://xunit.net/xunit.analyzers/rules/xUnit2031) [D:\MyNetCat_v1.0\tests\NetCat.Tests\NetCat.Tests.csproj]
+  NetCat.Tests -> D:\MyNetCat_v1.0\tests\NetCat.Tests\bin\Debug\net8.0-windows\NetCat.Tests.dll
+╨в╨╡╤Б╤В╨╛╨▓╤Л╨╣ ╨╖╨░╨┐╤Г╤Б╨║ ╨┤╨╗╤П D:\MyNetCat_v1.0\tests\NetCat.Tests\bin\Debug\net8.0-windows\NetCat.Tests.dll (.NETCoreApp,Version=v8.0)
+╨Ю╨▒╤Й╨╡╨╡ ╨║╨╛╨╗╨╕╤З╨╡╤Б╤В╨▓╨╛ ╤В╨╡╤Б╤В╨╛╨▓╤Л╤Е ╤Д╨░╨╣╨╗╨╛╨▓ (1), ╤Б╨╛╨╛╤В╨▓╨╡╤В╤Б╤В╨▓╤Г╤О╤Й╨╕╤Е ╤Г╨║╨░╨╖╨░╨╜╨╜╨╛╨╝╤Г ╤И╨░╨▒╨╗╨╛╨╜╤Г.
+dotnet : [xUnit.net 00:00:03.09]     NetCat.Tests.ReviewFixesTask17Tests.ExhaustedOverallBudgetStillGrantsRemainingCasc
+adeStagesTheMeekAttempt [FAIL]
+строка:1 знак:143
++ ... | Out-Null; dotnet test tests\NetCat.Tests --filter "FullyQualifiedNa ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([xUnit.net 00:0...kAttempt [FAIL]:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+  ╨Э╨╡ ╨┐╤А╨╛╨╣╨┤╨╡╨╜ NetCat.Tests.ReviewFixesTask17Tests.ExhaustedOverallBudgetStillGrantsRemainingCascadeStagesTheMeekAttempt [1 s]
+  ╨б╨╛╨╛╨▒╤Й╨╡╨╜╨╕╨╡ ╨╛╨▒ ╨╛╤И╨╕╨▒╨║╨╡:
+   Assert.Contains() Failure: Sub-string not found
+String:    "TOR_NATIVE warning=true generation=1 supp"┬╖┬╖┬╖
+Not found: "to=BundledObfs4"
+  ╨в╤А╨░╤Б╤Б╨╕╤А╨╛╨▓╨║╨░ ╤Б╤В╨╡╨║╨░:
+     at NetCat.Tests.ReviewFixesTask17Tests.ExhaustedOverallBudgetStillGrantsRemainingCascadeStagesTheMeekAttempt() in D:\MyNetCat_v1.0\tests\NetCat.Tests\ReviewFixesTask17Tests.cs:line 138
+   at NetCat.Tests.ReviewFixesTask17Tests.ExhaustedOverallBudgetStillGrantsRemainingCascadeStagesTheMeekAttempt() in D:\MyNetCat_v1.0\tests\NetCat.Tests\ReviewFixesTask17Tests.cs:line 148
+--- End of stack trace from previous location ---
+[xUnit.net 00:00:03.11]     NetCat.Tests.ReviewFixesTask17Tests.DeadHttpsPathProbeStrikesEscalateToRestartRequest [FAIL
+]
+[xUnit.net 00:00:03.11]     NetCat.Tests.ReviewFixesTask17Tests.ConfirmedHttpsPathResetsDeadPathStrikes [FAIL]
+  ╨Э╨╡ ╨┐╤А╨╛╨╣╨┤╨╡╨╜ NetCat.Tests.ReviewFixesTask17Tests.DeadHttpsPathProbeStrikesEscalateToRestartRequest [7 ms]
+  ╨б╨╛╨╛╨▒╤Й╨╡╨╜╨╕╨╡ ╨╛╨▒ ╨╛╤И╨╕╨▒╨║╨╡:
+   Assert.Equal() Failure: Values differ
+Expected: 2
+Actual:   0
+  ╨в╤А╨░╤Б╤Б╨╕╤А╨╛╨▓╨║╨░ ╤Б╤В╨╡╨║╨░:
+     at NetCat.Tests.ReviewFixesTask17Tests.DeadHttpsPathProbeStrikesEscalateToRestartRequest() in D:\MyNetCat_v1.0\tests\NetCat.Tests\ReviewFixesTask17Tests.cs:line 59
+--- End of stack trace from previous location ---
+  ╨Э╨╡ ╨┐╤А╨╛╨╣╨┤╨╡╨╜ NetCat.Tests.ReviewFixesTask17Tests.ConfirmedHttpsPathResetsDeadPathStrikes [3 ms]
+  ╨б╨╛╨╛╨▒╤Й╨╡╨╜╨╕╨╡ ╨╛╨▒ ╨╛╤И╨╕╨▒╨║╨╡:
+   Assert.Equal() Failure: Values differ
+Expected: 2
+Actual:   0
+  ╨в╤А╨░╤Б╤Б╨╕╤А╨╛╨▓╨║╨░ ╤Б╤В╨╡╨║╨░:
+     at NetCat.Tests.ReviewFixesTask17Tests.ConfirmedHttpsPathResetsDeadPathStrikes() in D:\MyNetCat_v1.0\tests\NetCat.Tests\ReviewFixesTask17Tests.cs:line 96
+--- End of stack trace from previous location ---
+
+╨Э╨╡ ╨┐╤А╨╛╨╣╨┤╨╡╨╜!: ╨╜╨╡ ╨┐╤А╨╛╨╣╨┤╨╡╨╜╨╛     3, ╨┐╤А╨╛╨╣╨┤╨╡╨╜╨╛     1, ╨┐╤А╨╛╨┐╤Г╤Й╨╡╨╜╨╛     0, ╨▓╤Б╨╡╨│╨╛     4, ╨┤╨╗╨╕╤В╨╡╨╗╤М╨╜╨╛╤Б╤В╤М 25 s. - NetCat.Tests.dll (net8.0)

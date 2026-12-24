@@ -1,0 +1,24 @@
+﻿cer: CN=NetCat Publisher | 167454D556EADE28134733A1BB2599F2D4BF8978
+Root: ERR [MethodInvocationException] Исключение при вызове "Add" с "1" аргументами: "Такой запрос не поддерживается.
+"
+TrustedPublisher: already present
+SigStatus=UnknownError
+SigMsg=Цепочка сертификатов обработана, но обработка прервана на корневом сертификате, у которого отсутствует отношение доверия с поставщиком доверия
+Signer=CN=NetCat Publisher 167454D556EADE28134733A1BB2599F2D4BF8978
+=== GuestRoot 20261213-t24b (non-candidate files) ===
+C:\NetCat-Audit\20261213-t24b\sig-recheck.txt 1102
+C:\NetCat-Audit\20261213-t24b\helper\BouncyCastle.Cryptography.dll 4924576
+C:\NetCat-Audit\20261213-t24b\helper\NetCat.Core.dll 260096
+C:\NetCat-Audit\20261213-t24b\helper\NetCat.Core.pdb 61172
+C:\NetCat-Audit\20261213-t24b\helper\NetCat.Engine.dll 296960
+C:\NetCat-Audit\20261213-t24b\helper\NetCat.Engine.pdb 52248
+C:\NetCat-Audit\20261213-t24b\helper\NetCat.Network.dll 946176
+C:\NetCat-Audit\20261213-t24b\helper\NetCat.Network.pdb 200620
+C:\NetCat-Audit\20261213-t24b\helper\NetCat.RealAppAcceptance.deps.json 2967
+C:\NetCat-Audit\20261213-t24b\helper\NetCat.RealAppAcceptance.dll 92672
+C:\NetCat-Audit\20261213-t24b\helper\NetCat.RealAppAcceptance.exe 151552
+C:\NetCat-Audit\20261213-t24b\helper\NetCat.RealAppAcceptance.pdb 23332
+C:\NetCat-Audit\20261213-t24b\helper\NetCat.RealAppAcceptance.runtimeconfig.json 431
+C:\NetCat-Audit\20261213-t24b\helper\YamlDotNet.dll 293376
+DIR candidate
+DIR helper

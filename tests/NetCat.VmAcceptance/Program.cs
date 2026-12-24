@@ -435,23 +435,23 @@ if(args.Length>=2 && args[1]=="--test-continuity")
     string bin = Path.Combine(AppContext.BaseDirectory, "..", "modules");
     if (!Directory.Exists(bin)) bin = Path.Combine(AppContext.BaseDirectory, "..", "bin");
     string runtimeDir = Path.Combine(store.Root, "runtime");
-    
+
     using var router = new RouterService(bin, runtimeDir);
     using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-    
+
     await router.SetVpnAsync(s, true, cts.Token, physical: capturedPhysical);
-    
+
     var coreHost = (ProcessHost)typeof(RouterService).GetField("core", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(router)!;
     var xrayHost = (ProcessHost)typeof(RouterService).GetField("xray", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(router)!;
-    
+
     int beforeSingBox = coreHost.Running ? coreHost.Id : 0;
     int beforeXray = xrayHost.Running ? xrayHost.Id : 0;
     long beforeRevision = router.SessionRevision;
-    
+
     var tunNet = System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(n => n.Name == "NetCat-TUN");
     string? beforeTunId = tunNet?.Id;
     int beforeTunIndex = tunNet?.GetIPProperties().GetIPv4Properties()?.Index ?? 0;
-    
+
     // Dynamic corporate domain update check (sing-box PID preserved without restart)
     s.OpenVpnDomains = "continuity-corp.test";
     router.DomainGuard.Prepare(s);
@@ -461,27 +461,27 @@ if(args.Length>=2 && args[1]=="--test-continuity")
     // Actually edit rules: add new domain rule
     s.Rules.Add(new RoutingRule { Kind = RuleKind.Domain, Value = "continuity-verify.internal", Target = RouteTarget.Direct, Enabled = true });
     await store.SaveAsync(s);
-    
+
     // Apply rules live
     await router.ApplyAsync(s, cts.Token);
-    
+
     int afterSingBox = coreHost.Running ? coreHost.Id : 0;
     int afterXray = xrayHost.Running ? xrayHost.Id : 0;
     long afterRevision = router.SessionRevision;
-    
+
     var tunNetAfter = System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(n => n.Name == "NetCat-TUN");
     string? afterTunId = tunNetAfter?.Id;
     int afterTunIndex = tunNetAfter?.GetIPProperties().GetIPv4Properties()?.Index ?? 0;
-    
+
     bool tunIdPreserved = !string.IsNullOrEmpty(beforeTunId) && beforeTunId == afterTunId;
     bool tunIndexPreserved = beforeTunIndex > 0 && beforeTunIndex == afterTunIndex;
     bool revisionAdvanced = afterRevision >= beforeRevision;
     bool routerRunning = coreHost.Running;
-    
+
     await router.SetVpnAsync(s, false, cts.Token, physical: capturedPhysical);
-    
+
     bool pass = domainUpdatePreservedSingBox && tunIdPreserved && tunIndexPreserved && revisionAdvanced && routerRunning;
-    
+
     var contResult = new
     {
         Stage = "Main_VPN_Continuity",
@@ -505,7 +505,7 @@ if(args.Length>=2 && args[1]=="--test-continuity")
         SessionRevisionIncremented = (afterRevision > beforeRevision),
         Status = pass ? "CONFIRMED PASS" : "CONFIRMED FAIL"
     };
-    
+
     await File.WriteAllTextAsync(Path.Combine(evidence, "main-vpn-continuity.json"), JsonSerializer.Serialize(contResult, new JsonSerializerOptions { WriteIndented = true }));
     return pass ? 0 : 1;
 }
@@ -645,4 +645,3 @@ await File.WriteAllTextAsync(Path.Combine(evidence,"application-adapter-policy.j
     FullApplicationAcceptanceVerified=physical!=null
 },new JsonSerializerOptions{WriteIndented=true}));
 return results.Any(x=>x.GetType().GetProperty("Passed")?.GetValue(x) is false)?1:0;
-

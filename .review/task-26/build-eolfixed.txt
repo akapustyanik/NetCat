@@ -1,0 +1,21 @@
+﻿  ╨Ю╨┐╤А╨╡╨┤╨╡╨╗╨╡╨╜╨╕╨╡ ╨┐╤А╨╛╨╡╨║╤В╨╛╨▓ ╨┤╨╗╤П ╨▓╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜╨╕╤П...
+  ╨Т╤Б╨╡ ╨┐╤А╨╛╨╡╨║╤В╤Л ╨╛╨▒╨╜╨╛╨▓╨╗╨╡╨╜╤Л ╨┤╨╗╤П ╨▓╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜╨╕╤П.
+  NetCat.Core -> D:\MyNetCat_v1.0\src\NetCat.Core\bin\Debug\net8.0-windows\NetCat.Core.dll
+  NetCat.Engine -> D:\MyNetCat_v1.0\src\NetCat.Engine\bin\Debug\net8.0-windows\NetCat.Engine.dll
+  NetCat.Updater -> D:\MyNetCat_v1.0\src\NetCat.Updater\bin\Debug\net8.0-windows\NetCat.Updater.dll
+  NetCat.Network -> D:\MyNetCat_v1.0\src\NetCat.Network\bin\Debug\net8.0-windows\NetCat.Network.dll
+  NetCat.LifetimeProbe -> D:\MyNetCat_v1.0\tests\NetCat.LifetimeProbe\bin\Debug\net8.0-windows\NetCat.LifetimeProbe.dll
+  NetCat.UI -> D:\MyNetCat_v1.0\src\NetCat.UI\bin\Debug\net8.0-windows\NetCat.dll
+D:\MyNetCat_v1.0\tests\NetCat.Tests\ReviewFixesTask15Tests.cs(63,9): warning xUnit2031: Do not use a Where clause to filter before calling Assert.Single. Use the overload of Assert.Single that accepts a filtering function. (https://xunit.net/xunit.analyzers/rules/xUnit2031) [D:\MyNetCat_v1.0\tests\NetCat.Tests\NetCat.Tests.csproj]
+D:\MyNetCat_v1.0\tests\NetCat.Tests\ReviewFixesTask19Tests.cs(128,32): warning xUnit1031: Test methods should not use blocking task operations, as they can cause deadlocks. Use an async test method and await instead. (https://xunit.net/xunit.analyzers/rules/xUnit1031) [D:\MyNetCat_v1.0\tests\NetCat.Tests\NetCat.Tests.csproj]
+  NetCat.Tests -> D:\MyNetCat_v1.0\tests\NetCat.Tests\bin\Debug\net8.0-windows\NetCat.Tests.dll
+
+╨б╨▒╨╛╤А╨║╨░ ╤Г╤Б╨┐╨╡╤И╨╜╨╛ ╨╖╨░╨▓╨╡╤А╤И╨╡╨╜╨░.
+
+D:\MyNetCat_v1.0\tests\NetCat.Tests\ReviewFixesTask15Tests.cs(63,9): warning xUnit2031: Do not use a Where clause to filter before calling Assert.Single. Use the overload of Assert.Single that accepts a filtering function. (https://xunit.net/xunit.analyzers/rules/xUnit2031) [D:\MyNetCat_v1.0\tests\NetCat.Tests\NetCat.Tests.csproj]
+D:\MyNetCat_v1.0\tests\NetCat.Tests\ReviewFixesTask19Tests.cs(128,32): warning xUnit1031: Test methods should not use blocking task operations, as they can cause deadlocks. Use an async test method and await instead. (https://xunit.net/xunit.analyzers/rules/xUnit1031) [D:\MyNetCat_v1.0\tests\NetCat.Tests\NetCat.Tests.csproj]
+    ╨Я╤А╨╡╨┤╤Г╨┐╤А╨╡╨╢╨┤╨╡╨╜╨╕╨╣: 2
+    ╨Ю╤И╨╕╨▒╨╛╨║: 0
+
+╨Я╤А╨╛╤И╨╗╨╛ ╨▓╤А╨╡╨╝╨╡╨╜╨╕ 00:00:17.52
+

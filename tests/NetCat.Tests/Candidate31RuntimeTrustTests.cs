@@ -11,7 +11,7 @@ public sealed class Candidate31RuntimeTrustTests : IDisposable
     private readonly string root=Path.Combine(Path.GetTempPath(),"NetCat-C31-Trust-"+Guid.NewGuid().ToString("N"));
     private string Copy(string key)
     {
-        var source=Path.Combine(RoutingTests.FindRoot(),"bin",key);var target=Path.Combine(root,key);
+        var source=Path.Combine(RoutingTests.ModuleRoot,key);var target=Path.Combine(root,key);
         foreach(var file in Directory.GetFiles(source,"*",SearchOption.AllDirectories))
         {var path=Path.Combine(target,Path.GetRelativePath(source,file));Directory.CreateDirectory(Path.GetDirectoryName(path)!);File.Copy(file,path);}
         return target;

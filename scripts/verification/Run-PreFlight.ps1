@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 $repoRoot = 'd:\MyNetCat_v1.0'
 $credPath = "$env:LOCALAPPDATA\NetCat-Test\vm_win11_credential.xml"
 $cred = Import-Clixml $credPath
@@ -14,9 +14,11 @@ try {
     # 1. Stop previous NetCat
     Invoke-Command -Session $s -ScriptBlock {
         Write-Host "--- Stopping existing NetCat processes ---"
-        Get-Process -Name NetCat, sing-box, openvpn, xray, zapret -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        # UPD-4r: winws/tor/lyrebird/TgWsProxy_windows переживали прежний список — и
+        # "Remaining processes: 0" печаталось при живом winws (тот же список и у $remaining).
+        Get-Process -Name NetCat, sing-box, openvpn, xray, zapret, winws, tor, lyrebird, TgWsProxy_windows -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
         Start-Sleep -Seconds 2
-        $remaining = Get-Process -Name NetCat, sing-box, openvpn, xray, zapret -ErrorAction SilentlyContinue
+        $remaining = Get-Process -Name NetCat, sing-box, openvpn, xray, zapret, winws, tor, lyrebird, TgWsProxy_windows -ErrorAction SilentlyContinue
         Write-Host "Remaining processes: $(@($remaining).Count)"
     }
 
@@ -34,7 +36,7 @@ try {
         $routes = Get-NetRoute -AddressFamily IPv4 | Sort-Object DestinationPrefix,RouteMetric | Select-Object ifIndex,DestinationPrefix,NextHop,RouteMetric,InterfaceMetric,PolicyStore
         $interfaces = Get-NetIPInterface -AddressFamily IPv4 | Sort-Object InterfaceMetric | Select-Object ifIndex,InterfaceAlias,ConnectionState,NlMtu,InterfaceMetric,AutomaticMetric,IgnoreDefaultRoutes
         $addresses = Get-NetIPAddress -AddressFamily IPv4 | Select-Object InterfaceAlias,InterfaceIndex,IPAddress,PrefixLength
-        
+
         $physAdapter = Get-NetAdapter | Where-Object { $_.Status -eq 'Up' -and $_.Name -notmatch 'vEthernet|Loopback|NetCat' } | Select-Object -First 1
         $physDefault = Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' | Where-Object { $_.InterfaceIndex -eq $physAdapter.ifIndex } | Select-Object -First 1
         $physIntf = Get-NetIPInterface -AddressFamily IPv4 -InterfaceIndex $physAdapter.ifIndex
@@ -71,7 +73,7 @@ try {
     $baselinePath = Join-Path $evidenceDir 'preflight-baseline.json'
     $baseline | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $baselinePath -Encoding UTF8
     Write-Host "Baseline saved to: $baselinePath"
-    
+
     # Print formatted baseline for immediate review
     Write-Host "`n=== PHYSICAL ADAPTER ==="
     $baseline.PhysicalAdapter | Format-Table -Auto | Out-String | Write-Host
@@ -79,7 +81,7 @@ try {
     $baseline.PhysicalDefaultRoute | Format-Table -Auto | Out-String | Write-Host
     Write-Host "NetCat-OpenVPN adapter present: $($baseline.NetCatOpenVpnPresent)"
     Write-Host "NetCat-TUN adapter present: $($baseline.NetCatTunPresent)"
-    
+
     Write-Host "`n=== IPv4 ROUTES ==="
     $baseline.Routes | Format-Table -Auto | Out-String | Write-Host
     Write-Host "=== IPv4 INTERFACES ==="

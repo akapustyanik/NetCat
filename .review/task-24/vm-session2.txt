@@ -1,0 +1,11 @@
+﻿
+
+Explorer       : 0
+CSUser         : 
+UptimeMin      : 2,6
+Qwinsta        : console                                             1  Подключено
+PSComputerName : localhost
+RunspaceId     : 8ab93db5-3243-4987-92bc-a38638c9e99a
+
+
+

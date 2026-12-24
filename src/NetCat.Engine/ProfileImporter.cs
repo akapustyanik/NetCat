@@ -4,12 +4,18 @@ using System.Text.RegularExpressions;
 using NetCat.Core;
 
 namespace NetCat.Engine;
-public sealed record ImportResult(List<Profile> Profiles, List<string> Errors);
+public sealed record ImportResult(List<Profile> Profiles, List<string> Errors)
+{
+    // Only a versioned, explicitly complete manifest may authorize deletion.
+    public bool CompleteSnapshot { get; init; }
+    public int ReceivedCount { get; init; }
+}
 public static partial class ProfileImporter
 {
     public static ImportResult ParseForImport(string input, string name = "Импорт")
     {
         var result = Parse(input, name);
+        foreach(var profile in result.Profiles) profile.Name = ProfileDisplayNames.Normalize(profile.Name);
         foreach (var profile in result.Profiles.Where(p => p.IsOpenVpn).ToArray())
         {
             try { OpenVpnConfiguration.ValidateNewImport(profile.OpenVpnConfig); }
@@ -21,6 +27,8 @@ public static partial class ProfileImporter
     {
         var result = new ImportResult([], []);
         input = input.Trim().TrimStart('\uFEFF');
+        if (input.Length > 8 * 1024 * 1024) { result.Errors.Add("Конфигурация больше 8 МБ."); return result; }
+        if (SubscriptionDocument.TryParse(input, name, out var document)) return document;
         if (input.StartsWith('<') && !input.StartsWith("<ca>")) { result.Errors.Add("Ответ содержит HTML/XML вместо конфигурации."); return result; }
         if (Regex.IsMatch(input, @"(?m)^\s*(client|dev\s+(tun|tap))\s*$"))
         {
@@ -38,8 +46,11 @@ public static partial class ProfileImporter
             {
                 var root = JsonNode.Parse(input)!;
                 var list = root is JsonArray arr ? arr : root["outbounds"] as JsonArray ?? new JsonArray(root.DeepClone());
-                foreach (var item in list.OfType<JsonObject>())
+                foreach (var node in list)
                 {
+                    try
+                    {
+                    if (node is not JsonObject item) throw new InvalidDataException();
                     if (item["protocol"] != null)
                     {
                         if (item["protocol"]!.ToString() is "freedom" or "blackhole" or "dns") continue;
@@ -47,8 +58,10 @@ public static partial class ProfileImporter
                     }
                     var type = item["type"]?.ToString() ?? "";
                     if (type is "direct" or "block" or "dns" or "selector" or "urltest") continue;
-                    if (!Supported.Contains(type)) { result.Errors.Add("Неподдерживаемый JSON outbound: " + type); continue; }
+                    if (!Supported.Contains(type)) { result.Errors.Add("Неподдерживаемый JSON outbound."); continue; }
                     result.Profiles.Add(FromOutbound(item, item["tag"]?.ToString() ?? name));
+                    }
+                    catch (Exception e) when (e is not OutOfMemoryException) { result.Errors.Add("Некорректный JSON outbound."); }
                 }
             }
             catch { result.Errors.Add("Не удалось разобрать JSON конфигурации sing-box или Xray."); }
@@ -56,21 +69,30 @@ public static partial class ProfileImporter
         }
         if (!input.Contains("://"))
         {
-            try { input = Decode64(input); } catch { result.Errors.Add("Неизвестный формат: ожидаются ссылки, Base64, sing-box JSON или .ovpn."); return result; }
+            try
+            {
+                var decoded = Decode64(input).Trim();
+                if (decoded.StartsWith('{') || decoded.StartsWith('[') || SubscriptionDocument.IsYaml(decoded)) return Parse(decoded, name);
+                if (!decoded.Contains("://")) throw new FormatException();
+                input = decoded;
+            }
+            catch { result.Errors.Add("Неизвестный формат: ожидаются ссылки, Base64, JSON, YAML или .ovpn."); return result; }
         }
         var lines = input.Split(['\r','\n'], StringSplitOptions.RemoveEmptyEntries);
         for (int i = 0; i < lines.Length; i++)
         {
+            if (lines[i].TrimStart().StartsWith('#')) continue;
             try { result.Profiles.Add(ParseLink(lines[i].Trim())); }
             catch (Exception e) when (e is not OutOfMemoryException) { result.Errors.Add($"Строка {i + 1}: " + (e is NotSupportedException ? e.Message : "Некорректные параметры ссылки: " + e.GetType().Name)); }
         }
         return result;
     }
-    public static readonly HashSet<string> Supported = ["vless", "vmess", "trojan", "shadowsocks", "hysteria2", "tuic", "socks", "http"];
+    public static readonly HashSet<string> Supported = ["vless", "vmess", "trojan", "shadowsocks", "hysteria2", "tuic", "naive", "socks", "http"];
     private static string Decode64(string text) { text = text.Replace('-', '+').Replace('_', '/'); text = new string(text.Where(c => !char.IsWhiteSpace(c)).ToArray()); return Encoding.UTF8.GetString(Convert.FromBase64String(text.PadRight((text.Length + 3) / 4 * 4, '='))); }
     private static Profile FromOutbound(JsonObject obj, string name)
     {
         var copy = (JsonObject)obj.DeepClone(); copy.Remove("tag"); copy.Remove("detour"); copy.Remove("bind_interface");
+        if (copy["type"]?.ToString() == "naive") ValidateNaive(copy);
         return new() { Name = name, Core = copy["type"]?.ToString() == "trojan" || copy["tls"]?["reality"] != null ? "Xray" : "sing-box", Protocol = copy["type"]!.ToString(), Host = copy["server"]?.ToString() ?? "", Port = (int?)copy["server_port"] ?? 443, OutboundJson = copy.ToJsonString(JsonSettings.Options) };
     }
     private static Profile FromXray(JsonObject item, string name)
@@ -85,8 +107,17 @@ public static partial class ProfileImporter
         if (link.StartsWith("vmess://", StringComparison.OrdinalIgnoreCase))
         {
             var v = JsonNode.Parse(Decode64(link[8..].Split('#')[0]))!;
-            var o = new JsonObject { ["type"] = "vmess", ["server"] = v["add"]!.ToString(), ["server_port"] = int.Parse(v["port"]!.ToString()), ["uuid"] = v["id"]!.ToString(), ["security"] = "auto", ["alter_id"] = int.TryParse(v["aid"]?.ToString(), out var aid) ? aid : 0 };
-            if (v["tls"]?.ToString() == "tls") o["tls"] = new JsonObject { ["enabled"] = true, ["server_name"] = v["sni"]?.ToString() is { Length: > 0 } sni ? sni : v["host"]?.ToString() ?? v["add"]!.ToString() };
+            var o = new JsonObject { ["type"] = "vmess", ["server"] = v["add"]!.ToString(), ["server_port"] = int.Parse(v["port"]!.ToString()), ["uuid"] = v["id"]!.ToString(), ["security"] = v["scy"]?.ToString() is { Length: > 0 } cipher ? cipher : "auto", ["alter_id"] = int.TryParse(v["aid"]?.ToString(), out var aid) ? aid : 0 };
+            if (v["tls"]?.ToString() == "tls")
+            {
+                var tls = new JsonObject { ["enabled"] = true, ["server_name"] = v["sni"]?.ToString() is { Length: > 0 } sni ? sni : v["host"]?.ToString() ?? v["add"]!.ToString() };
+                if (v["alpn"]?.ToString() is { Length: > 0 } alpn)
+                    tls["alpn"] = new JsonArray(alpn.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(x => (JsonNode?)JsonValue.Create(x.Trim())).ToArray());
+                if (v["fp"]?.ToString() is { Length: > 0 } fingerprint)
+                    tls["utls"] = new JsonObject { ["enabled"] = true, ["fingerprint"] = fingerprint };
+                if (v["allowInsecure"]?.ToString() is "1" or "true") tls["insecure"] = true;
+                o["tls"] = tls;
+            }
             AddTransport(o, v["net"]?.ToString() ?? "tcp", v["path"]?.ToString() ?? "/", v["host"]?.ToString() ?? "");
             return FromOutbound(o, v["ps"]?.ToString() ?? "VMess");
         }
@@ -94,12 +125,38 @@ public static partial class ProfileImporter
         {
             var parts = link[5..].Split('#', 2); link = "ss://" + Decode64(parts[0]) + (parts.Length > 1 ? "#" + parts[1] : "");
         }
-        var u = new Uri(link); var type = u.Scheme.ToLowerInvariant() switch { "ss" => "shadowsocks", "hy2" => "hysteria2", var s => s };
+        var u = new Uri(link); var type = u.Scheme.ToLowerInvariant() switch { "ss" => "shadowsocks", "hy2" => "hysteria2", "naive+https" => "naive", var s => s };
         if (!Supported.Contains(type)) throw new NotSupportedException("Неизвестный протокол.");
-        var q = u.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries).Select(s => s.Split('=', 2)).ToDictionary(a => Uri.UnescapeDataString(a[0]), a => a.Length == 2 ? Uri.UnescapeDataString(a[1]) : "", StringComparer.OrdinalIgnoreCase);
+        var q = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var part in u.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var pair = part.Split('=', 2); var key = Uri.UnescapeDataString(pair[0]);
+            var value = pair.Length == 2 ? Uri.UnescapeDataString(pair[1]) : "";
+            if (q.TryGetValue(key, out var previous) && previous != value)
+                throw new InvalidDataException("Ссылка содержит повторяющийся параметр с разными значениями.");
+            q[key] = value;
+        }
         string Q(string key, string fallback = "") => q.GetValueOrDefault(key, fallback);
         var auth = Uri.UnescapeDataString(u.UserInfo);
         var obj = new JsonObject { ["type"] = type, ["server"] = u.Host, ["server_port"] = u.Port > 0 ? u.Port : 443 };
+        if (type == "naive")
+        {
+            if (!u.Scheme.Equals("naive+https", StringComparison.OrdinalIgnoreCase))
+                throw new NotSupportedException("Naive: ожидается ссылка naive+https с проверкой TLS.");
+            if (q.Keys.Any(key => key is not ("sni" or "peer" or "udp_over_tcp" or "quic")))
+                throw new NotSupportedException("Naive: неподдерживаемый параметр ссылки; проверка TLS не отключается.");
+            bool Flag(string key)
+            {
+                var value = Q(key, "false");
+                return value.ToLowerInvariant() switch { "true" or "1" => true, "false" or "0" => false, _ => throw new FormatException("Invalid Naive flag") };
+            }
+            var credentials = u.UserInfo.Split(':', 2);
+            obj["username"] = Uri.UnescapeDataString(credentials[0]);
+            obj["password"] = credentials.Length == 2 ? Uri.UnescapeDataString(credentials[1]) : "";
+            obj["tls"] = new JsonObject { ["enabled"] = true, ["server_name"] = Q("sni", Q("peer", u.Host)) };
+            obj["udp_over_tcp"] = Flag("udp_over_tcp"); obj["quic"] = Flag("quic");
+            return FromOutbound(obj, u.Fragment.Length > 1 ? Uri.UnescapeDataString(u.Fragment[1..]) : u.Host);
+        }
         switch (type)
         {
             case "vless": obj["uuid"] = auth; if (Q("flow").Length > 0) obj["flow"] = Q("flow"); break;
@@ -117,7 +174,15 @@ public static partial class ProfileImporter
             if (Q("security") == "reality") tls["reality"] = new JsonObject { ["enabled"] = true, ["public_key"] = Q("pbk"), ["short_id"] = Q("sid") };
             obj["tls"] = tls;
         }
-        if (type == "hysteria2" && Q("obfs") == "salamander") obj["obfs"] = new JsonObject { ["type"] = "salamander", ["password"] = Q("obfs-password") };
+        if (type == "hysteria2" && (q.ContainsKey("obfs") || q.ContainsKey("obfs-password")))
+        {
+            var obfs = Q("obfs").ToLowerInvariant();
+            if (obfs is not ("salamander" or "gecko"))
+                throw new NotSupportedException("Hysteria2: неподдерживаемый тип обфускации.");
+            if (string.IsNullOrEmpty(Q("obfs-password")))
+                throw new FormatException("Hysteria2: нужен пароль обфускации.");
+            obj["obfs"] = new JsonObject { ["type"] = obfs, ["password"] = Q("obfs-password") };
+        }
         if (type is "vless" or "trojan" && Q("type") is "xhttp" or "splithttp")
         {
             var stream = new JsonObject { ["network"] = "xhttp", ["security"] = Q("security", "none") };
@@ -138,6 +203,16 @@ public static partial class ProfileImporter
         }
         if (type is "vless" or "trojan") AddTransport(obj, Q("type", "tcp"), Q("type")=="grpc"?Q("serviceName",Q("path","/")):Q("path","/"), Q("host"));
         return FromOutbound(obj, u.Fragment.Length > 1 ? Uri.UnescapeDataString(u.Fragment[1..]) : u.Host);
+    }
+    private static void ValidateNaive(JsonObject obj)
+    {
+        if (string.IsNullOrWhiteSpace(obj["server"]?.ToString()) ||
+            obj["server_port"]?.GetValue<int>() is not (>= 1 and <= 65535) ||
+            string.IsNullOrEmpty(obj["username"]?.ToString()) || string.IsNullOrEmpty(obj["password"]?.ToString()))
+            throw new FormatException("Naive endpoint and authentication required");
+        if (obj["tls"] is not JsonObject tls || tls["enabled"]?.GetValue<bool>() != true ||
+            tls.Any(p => p.Key is not ("enabled" or "server_name" or "certificate" or "certificate_path" or "ech")))
+            throw new NotSupportedException("Naive требует TLS; поддерживаются только параметры TLS нативного Cronet runtime.");
     }
     private static void AddTransport(JsonObject obj, string type, string path, string host)
     {
@@ -277,7 +352,7 @@ public static class OpenVpnConfiguration
             if (!inline && Regex.IsMatch(t, @"^(--)?(redirect-gateway|redirect-private|route|route-ipv6|route-gateway|dhcp-option|register-dns|block-outside-dns|windows-driver|dev-node|script-security|auth-user-pass|management|route-nopull|route-noexec|ncp-ciphers)\b")) continue;
             output.Add(line);
         }
-        output.AddRange(["route-nopull", "route-noexec", "pull-filter ignore redirect-gateway", "pull-filter ignore block-outside-dns", "pull-filter ignore \"dns \"", "pull-filter ignore \"dhcp-option \"", "script-security 1", "windows-driver wintun", "dev-node NetCat-OpenVPN"]);
+        output.AddRange(["route-nopull", "route-noexec", "pull-filter ignore \"route \"", "pull-filter ignore redirect-gateway", "pull-filter ignore block-outside-dns", "pull-filter ignore \"dns \"", "pull-filter ignore \"dhcp-option \"", "script-security 1", "windows-driver wintun", "dev-node NetCat-OpenVPN"]);
         return string.Join(Environment.NewLine, output);
     }
     public static string ReadWithCertificates(string path)

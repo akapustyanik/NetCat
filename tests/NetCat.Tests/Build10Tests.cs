@@ -12,6 +12,7 @@ using Xunit;
 namespace NetCat.Tests;
 public sealed class Build10Tests
 {
+    private static TcpListener SafeListener() { var l = new TcpListener(IPAddress.Loopback, 0); l.Start(); return l; }
     private static string Folder() { var f = RoutingTests.TestArtifacts("audit-test-"+Guid.NewGuid().ToString("N")); Directory.CreateDirectory(f); return f; }
     [Fact]
     public async Task ForgedUpdateJobAndUnsignedPublisherAreRejected()
@@ -82,7 +83,7 @@ public sealed class Build10Tests
     [Fact]
     public async Task StopAllClearsRuntimeFlags()
     {
-        using var router=new RouterService(Path.Combine(RoutingTests.FindRoot(),"bin"),Folder());
+        using var router=new RouterService(RoutingTests.ModuleRoot,Folder());
         typeof(RouterService).GetProperty(nameof(RouterService.TunActive))!.SetValue(router,true);
         typeof(RouterService).GetProperty(nameof(RouterService.HealthSourcePort))!.SetValue(router,12345);
         await router.StopAllAsync(); Assert.False(router.TunActive); Assert.Equal(0,router.HealthSourcePort); Assert.False(router.VpnRequested);
@@ -105,7 +106,7 @@ public sealed class Build10Tests
     [Fact]
     public async Task HttpLatencyExcludesConnectionWarmup()
     {
-        using var ct=new CancellationTokenSource(TimeSpan.FromSeconds(10)); using var listener=new TcpListener(IPAddress.Loopback,0); listener.Start();
+        using var ct=new CancellationTokenSource(TimeSpan.FromSeconds(30)); using var listener=SafeListener();
         var serving=Task.Run(async()=>
         {
             using var tcp=await listener.AcceptTcpClientAsync(ct.Token); using var stream=tcp.GetStream();
@@ -121,7 +122,7 @@ public sealed class Build10Tests
     [Fact]
     public async Task ModuleDownloadUsesSelectedSocksTunnel()
     {
-        using var ct=new CancellationTokenSource(TimeSpan.FromSeconds(10)); using var listener=new TcpListener(IPAddress.Loopback,0); listener.Start();
+        using var ct=new CancellationTokenSource(TimeSpan.FromSeconds(30)); using var listener=SafeListener();
         var serving=Task.Run(async()=>
         {
             using var tcp=await listener.AcceptTcpClientAsync(ct.Token); using var stream=tcp.GetStream();

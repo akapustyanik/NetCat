@@ -48,7 +48,8 @@ public sealed class Candidate29TransactionTests : IDisposable
         WritePackage(Target,"old");WritePackage(Next,"new");ComponentInstallJournal.Begin(root,"sing-box",Next);
         Directory.Move(Target,Target+".previous");Directory.Move(Next,Target);
         var changed=Path.Combine(changeBackup?Target+".previous":Target,"foreign.txt");File.WriteAllText(changed,"must-survive");
-        Assert.Throws<IOException>(()=>ComponentInstallJournal.RecoverAll(root));
+        var failures=ComponentInstallJournal.RecoverAll(root);
+        Assert.Single(failures);Assert.Contains("IOException",failures[0]);
         Assert.Equal("must-survive",File.ReadAllText(changed));Assert.True(File.Exists(Journal));
         Assert.True(Directory.Exists(Target));Assert.True(Directory.Exists(Target+".previous"));
     }
@@ -70,7 +71,8 @@ public sealed class Candidate29TransactionTests : IDisposable
     {
         WritePackage(Target,"old");WritePackage(Next,"new");ComponentInstallJournal.Begin(root,"sing-box",Next);
         Directory.Move(Target,Target+".previous");Directory.Move(Next,Target);
-        Assert.Throws<IOException>(()=>ComponentInstallJournal.RecoverAll(root,_=>throw new IOException("receipt unavailable")));
+        var receiptFailures=ComponentInstallJournal.RecoverAll(root,_=>throw new IOException("receipt unavailable"));
+        Assert.Single(receiptFailures);Assert.Contains("receipt unavailable",receiptFailures[0]);
         Assert.True(File.Exists(Journal));bool receipt=false;
         ComponentInstallJournal.RecoverAll(root,_=>{Assert.Equal("old-exe",File.ReadAllText(Path.Combine(Target,"sing-box.exe")));receipt=true;});
         Assert.True(receipt);AssertOld();

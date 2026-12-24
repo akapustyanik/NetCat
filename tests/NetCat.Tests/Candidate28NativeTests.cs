@@ -13,7 +13,7 @@ public sealed class Candidate28NativeTests
         await using var routes=new Candidate26RouteFixture();var first=routes.Link with{ProfileId=before.ProfileId,Generation=before.Generation,RouteOwnerId=before.RouteOwnerId};await routes.Start(first);
         var profile=new Profile{Id=before.ProfileId!.Value,Protocol="openvpn",AllowPublicPushedRoutes=true,LearnedRoutes=first.LearnedRoutes.ToList()};
         var settings=new AppSettings{Profiles=[profile],OpenVpnProfileId=profile.Id};
-        using var sidecar=new OpenVpnSidecar(Path.Combine(RoutingTests.FindRoot(),"bin","sing-box","sing-box.exe"),Path.Combine(routes.Root,"sidecar"),routes.Leases);
+        using var sidecar=new OpenVpnSidecar(Path.Combine(RoutingTests.ModuleRoot,"sing-box","sing-box.exe"),Path.Combine(routes.Root,"sidecar"),routes.Leases);
         await sidecar.ApplyAsync(settings,first,default,()=>service.Service.Link==before);
         Assert.True(sidecar.Active);sidecar.Invalidate();
         using(var process=System.Diagnostics.Process.GetProcessById(service.Service.ProcessId)){process.Kill();await process.WaitForExitAsync();}

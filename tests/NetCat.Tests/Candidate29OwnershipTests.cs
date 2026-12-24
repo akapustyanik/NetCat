@@ -24,7 +24,7 @@ public sealed class Candidate29OwnershipTests
         var first = routes.Link with { RouteOwnerId = Guid.NewGuid() };
         await routes.Start(first);
         var settings = new AppSettings { OpenVpnProfileId = first.ProfileId };
-        using var sidecar = new OpenVpnSidecar(Path.Combine(RoutingTests.FindRoot(), "bin", "sing-box", "sing-box.exe"), Path.Combine(routes.Root, "sidecar"), routes.Leases);
+        using var sidecar = new OpenVpnSidecar(Path.Combine(RoutingTests.ModuleRoot, "sing-box", "sing-box.exe"), Path.Combine(routes.Root, "sidecar"), routes.Leases);
         await sidecar.ApplyAsync(settings, first, default, () => true);
         Assert.True(sidecar.Active);
         await routes.Leases.RetireAsync(() => OpenVpnRouteJournal.CleanupAsync(routes.Journal, routes.Run, routes.Capture));

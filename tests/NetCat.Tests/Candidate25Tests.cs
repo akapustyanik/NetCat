@@ -67,8 +67,8 @@ public sealed class Candidate25Tests
         var xaml = File.ReadAllText(xamlPath);
 
         // Right panel caption must clearly explain the technical dependency on NetCat's system TUN
-        Assert.Contains("Для этих доменов необходим включённый системный TUN NetCat (работает вместе с основным VPN).", xaml);
-        Assert.Contains("Без основного VPN OpenVPN поддерживает только IP-маршруты; системный DNS не изменяется.", xaml);
+        Assert.Contains("При включённом VPN / TUN корпоративные домены работают через OpenVPN независимо от основного VPN.", xaml);
+        Assert.Contains("При выключенном TUN доступны только IP-маршруты OpenVPN; системный DNS не изменяется.", xaml);
 
         // Left panel header must be physical/direct bypass and NEVER contain the misleading "корпоративные" label
         Assert.Contains("Домены напрямую через физическую сеть", xaml);
@@ -304,33 +304,75 @@ public sealed class Candidate25Tests
     [Fact]
     public async Task ModuleUpdateAtomicReplaceOrRollback()
     {
-        var tempBin = Path.Combine(Path.GetTempPath(), "nc-atomic-swap-" + Guid.NewGuid());
-        var target = Path.Combine(tempBin, "zapret");
-        var backup = Path.Combine(tempBin, "zapret.previous");
+        var tempBin =
+            Path.Combine(
+                Path.GetTempPath(),
+                "nc-atomic-swap-" + Guid.NewGuid());
+
+        var target =
+            Path.Combine(
+                tempBin,
+                "geoip");
+
+        var backup =
+            Path.Combine(
+                tempBin,
+                "geoip.previous");
+
         Directory.CreateDirectory(target);
         Directory.CreateDirectory(backup);
 
-        await File.WriteAllTextAsync(Path.Combine(target, "winws.exe"), "VERSION_2_ACTIVE");
-        await File.WriteAllTextAsync(Path.Combine(backup, "winws.exe"), "VERSION_1_BACKUP");
+        await File.WriteAllTextAsync(
+            Path.Combine(target,"geoip.dat"),
+            "VERSION_2_ACTIVE");
+
+        await File.WriteAllTextAsync(
+            Path.Combine(backup,"geoip.dat"),
+            "VERSION_1_BACKUP");
 
         try
         {
-            using var updater = new ModuleUpdater(tempBin);
+            using var updater =
+                new ModuleUpdater(tempBin);
 
-            // Rollback swaps target and backup
-            updater.Rollback("zapret");
+            updater.Rollback("geoip");
 
-            Assert.Equal("VERSION_1_BACKUP", await File.ReadAllTextAsync(Path.Combine(target, "winws.exe")));
-            Assert.Equal("VERSION_2_ACTIVE", await File.ReadAllTextAsync(Path.Combine(backup, "winws.exe")));
+            Assert.Equal(
+                "VERSION_1_BACKUP",
+                await File.ReadAllTextAsync(
+                    Path.Combine(
+                        target,
+                        "geoip.dat")));
 
-            // Second rollback restores
-            updater.Rollback("zapret");
-            Assert.Equal("VERSION_2_ACTIVE", await File.ReadAllTextAsync(Path.Combine(target, "winws.exe")));
-            Assert.Equal("VERSION_1_BACKUP", await File.ReadAllTextAsync(Path.Combine(backup, "winws.exe")));
+            Assert.Equal(
+                "VERSION_2_ACTIVE",
+                await File.ReadAllTextAsync(
+                    Path.Combine(
+                        backup,
+                        "geoip.dat")));
+
+            updater.Rollback("geoip");
+
+            Assert.Equal(
+                "VERSION_2_ACTIVE",
+                await File.ReadAllTextAsync(
+                    Path.Combine(
+                        target,
+                        "geoip.dat")));
+
+            Assert.Equal(
+                "VERSION_1_BACKUP",
+                await File.ReadAllTextAsync(
+                    Path.Combine(
+                        backup,
+                        "geoip.dat")));
         }
         finally
         {
-            if (Directory.Exists(tempBin)) Directory.Delete(tempBin, true);
+            if(Directory.Exists(tempBin))
+                Directory.Delete(
+                    tempBin,
+                    true);
         }
     }
 

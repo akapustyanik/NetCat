@@ -1,0 +1,6 @@
+﻿application-adapter-policy.json | 269 | 12-12 02:32
+dns-direct-return-collision.json | 183 | 12-12 02:31
+dns-vpn-return-collision.json | 180 | 12-12 02:31
+domain-Global.json | 245 | 12-12 02:31
+domain-Rules.json | 244 | 12-12 02:32
+native-results.json | 23598 | 12-12 02:32

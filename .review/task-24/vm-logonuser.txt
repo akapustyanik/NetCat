@@ -1,0 +1,11 @@
+﻿
+
+LogonUserOk    : 
+Explorer       : 0
+CSUser         : 
+UptimeMin      : 11,3
+PSComputerName : localhost
+RunspaceId     : 9556e6da-e834-4edd-ae29-b338eb4679b7
+
+
+

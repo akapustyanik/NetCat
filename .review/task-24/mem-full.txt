@@ -1,0 +1,40 @@
+﻿
+
+VMCheckpointId          : 00000000-0000-0000-0000-000000000000
+VMCheckpointName        : 
+ResourcePoolName        : Primordial
+Buffer                  : 20
+DynamicMemoryEnabled    : True
+Maximum                 : 8589934592
+MaximumPerNumaNode      : 63906
+Minimum                 : 2147483648
+Priority                : 50
+Startup                 : 6442450944
+HugePagesEnabled        : False
+MemoryEncryptionPolicy  : Disabled
+MemoryEncryptionEnabled : False
+BackingType             : Physical
+Name                    : Память
+Id                      : Microsoft:C3141AD8-E29E-4E02-A690-B40742B75F22\4764334d-e001-4176-82ee-5594ec9b530e
+VMId                    : c3141ad8-e29e-4e02-a690-b40742b75f22
+VMName                  : VM11
+VMSnapshotId            : 00000000-0000-0000-0000-000000000000
+VMSnapshotName          : 
+CimSession              : CimSession: .
+ComputerName            : ANDREY
+IsDeleted               : False
+
+
+
+=== Get-VM Memory* ===
+
+MemoryAssigned : 2147483648
+MemoryDemand   : 1781530624
+MemoryStatus   : ОК
+MemoryMaximum  : 8589934592
+MemoryMinimum  : 2147483648
+MemoryStartup  : 6442450944
+
+
+
+

@@ -1,0 +1,5 @@
+﻿STEP1_ERR [VirtualizationException] Не удалось изменить устройство "Memory".
+
+"VM11" не удалось изменить устройство "Memory". (ИД виртуальной машины C3141AD8-E29E-4E02-A690-B40742B75F22)
+STEP2_ON_OK
+FINAL Dynamic=True Startup= Min= Max=

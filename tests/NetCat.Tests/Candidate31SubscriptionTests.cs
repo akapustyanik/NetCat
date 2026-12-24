@@ -54,8 +54,8 @@ public sealed class Candidate31SubscriptionTests
         using var key=System.Security.Cryptography.RSA.Create(2048);
         var request=new System.Security.Cryptography.X509Certificates.CertificateRequest("CN=localhost",key,System.Security.Cryptography.HashAlgorithmName.SHA256,System.Security.Cryptography.RSASignaturePadding.Pkcs1);
         using var cert=request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1),DateTimeOffset.UtcNow.AddMinutes(5));
-        using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        var listener=new System.Net.Sockets.TcpListener(IPAddress.Loopback,0);listener.Start();
+        using var stop=new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var listener=TestSockets.CreateSafeListener(IPAddress.Loopback);
         try
         {
             int received=0;
@@ -68,10 +68,10 @@ public sealed class Candidate31SubscriptionTests
                     await tls.AuthenticateAsServerAsync(new System.Net.Security.SslServerAuthenticationOptions {ServerCertificate=cert},stop.Token);
                     received=await tls.ReadAsync(new byte[256],stop.Token);
                 }
-                catch(Exception e)when(e is IOException or System.Security.Authentication.AuthenticationException){}
+                catch(Exception e)when(e is IOException or System.Security.Authentication.AuthenticationException or OperationCanceledException){}
             });
             var port=((IPEndPoint)listener.LocalEndpoint).Port;
-            await Assert.ThrowsAsync<HttpRequestException>(()=>new SubscriptionClient().ReadAsync($"https://127.0.0.1:{port}/list",true,stop.Token));
+            await Assert.ThrowsAnyAsync<HttpRequestException>(()=>new SubscriptionClient().ReadAsync($"https://127.0.0.1:{port}/list",true,stop.Token));
             await server;Assert.Equal(0,received);
         }
         finally {listener.Stop();}

@@ -1,0 +1,15 @@
+﻿
+
+LogonInteractive : True
+LogonNetwork     : True
+LocalUser        : Name            : astra
+                   Enabled         : True
+                   PrincipalSource : Local
+                   LastLogon       : 13.12.2026 5:34:21
+BadPassword      : {12-13 05:00:54 user=astra, 12-13 05:00:18 user=astra, 12-13 04:59:31 user=astra, 12-13 04:59:18 use
+                   r=astra...}
+PSComputerName   : localhost
+RunspaceId       : d60f1914-87d7-46e0-8f18-3a3685194ce4
+
+
+

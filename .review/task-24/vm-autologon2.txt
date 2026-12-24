@@ -1,0 +1,11 @@
+﻿
+
+Explorer       : 1
+CSUser         : WIN-7I3AC7OTADD\astra
+AAL            : 1
+UptimeMin      : 2,5
+PSComputerName : localhost
+RunspaceId     : b570b81e-8bff-46e8-9465-d1c30fe262b1
+
+
+

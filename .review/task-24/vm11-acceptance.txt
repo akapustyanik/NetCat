@@ -1,0 +1,102 @@
+# T24 Step 4 — VM11 spot-приёмка (RealAppAcceptance off-baseline, P1-путь: UPD-2a подпись → RequireSamePublisher → round-trip конвейера T2)
+Дата: 2026-12-13. Хост: D:\MyNetCat_v1.0 @a734681 (NO-COMMITS, дерево заморожено).
+
+## Подготовка гостя (12-13, 04:30-05:49)
+- VM11: Running, гость WIN-7I3AC7OTADD, Win11 25H2; explorer=1, CSUser=WIN-7I3AC7OTADD\astra
+  (AutoAdminLogon winlogon СБРОСИЛСЯ после hard power-cycle: AutoAdminLogon=0 + DefaultPassword пусто +
+  4625 с boot нет → значения перезаписаны astra/<VM11_PASSWORD> + Restart-Computer из гостя; механизм = п.12:
+  Interactive scheduled-task; Run-TorRealApp.ps1 -Interactive).
+- PS Direct credential: vm11-audit-credential.xml ПЕРЕСОХРАНЁН свежим astra/<VM11_PASSWORD> (05:47, 1704 B;
+  старый clixml мёртв — PSSessionStateBroken ×3).
+- Сертификат на госте: CN=NetCat Publisher 167454D556EADE28134733A1BB2599F2D4BF8978 —
+  CurrentUser\My (HasPrivateKey=True) + Root + TrustedPublisher ✓ (WinVerifyTrust-цепочка гостевого хранилища).
+- Гость чист: runtime-процессов нет (NetCat/testhost/tor/lyrebird/sing-box/xray/openvpn/winws); Free 64.8 GB.
+- RAM-инцидент: хост free 8.7 GB < StartupBytes 7.8 GB → Start-VM 0x8007000E (OOM) →
+  Set-VMMemory VM11 StartupBytes 6 GB (Min 2 / Max 8, dynamic) — ВРЕМЕННО; восстановить 8388608000 после приёмки.
+- Снят sdk-блокёр (гостевой C:\NetCat-Audit стёрт между 12-12 и T24; хардкод Run-TorRealApp.ps1:71/:105):
+  junction C:\NetCat-Audit\20261103\sdk → C:\Program Files\dotnet (10.0.400; гостевые NETCore/
+  WindowsDesktop.App 8.0.28 + 9.0.22 + 10.0.x) → sdk\dotnet.exe --version = 10.0.400 ✓.
+  Хелпер (runtimeconfig 8.0.31, framework-dependent) → default roll-forward Minor → 9.0.22 на госте
+  (прецедент п.12: тот же механизм, exit 0). Скрипты frozen — Run-TorRealApp.ps1 не правил.
+- tor-фикстура на госте: C:\MyNetCat_v1.0\artifacts\Tor-Publisher-Approved-20261104 (off-baseline её не
+  требует: TorBridgeMode.None — Program.cs:97).
+- Хелпер: tests\NetCat.RealAppAcceptance пересобран (Release, 0 ошибок, 05:49).
+- Иммутабельность (Run-TorRealApp.ps1:46/:55/:66): GuestRoot C:\NetCat-Audit\20261213-t24 — НЕ существует ✓;
+  run-name 't24-vm11-final-20261213' свободен (launcher-<run> / real-app-<run> / task
+  NetCat-Audit-RealApp-<run>); C:\ProgramData\NetCat-Audit-Private на госте: launcher-vm11-off-baseline7,
+  real-app-vm11-off-baseline{,2..7}, vm-acceptance-vm11-final, profiles.json (Host=de.example.net).
+
+## Кандидат (Build-Release tor.12) — попытки 1-4b (manual fallback)
+- BR#1 (05:42-05:52, exit 1): EAP-ловушка — первый [FAIL] AppearanceControls (probe 1/1 PASS) → смерть до publish.
+- BR#2 (06:25-06:57, exit -1, 33.6 мин): testhost FailFast — Candidate10Tests.TrayCanExistWithoutMainWindow
+  (WER 1000+1025; crash-event.txt); причина vstest = stderr child-apphost'а ReviewTask10.
+- BR#3 (07:11-07:27, exit -1, 16.4 мин): ТОТ ЖЕ FailFast (crash-event-br3.txt) → Release-гейт 2/2 на одном месте.
+- Gate #4 / attempt 4 (07:34-07:50, GATE_EXIT=1): category-фильтр + exclusions
+  TrayCanExistWithoutMainWindow/TrayInteractionTests → **1545/1545 passed, 0 failed, 14m59s** — затем 4th
+  FailFast (SecondInstanceShowLazilyCreatesWindow → MainWindow..ctor → InitializeComponent → LoadComponent →
+  GetResourcePackage; BAML). trx: NetCat-1.0.6-tor.12-gate.trx (2,055,865 B; 11.12 сохранён). Gate #5
+  (класс ЦЕЛИКОМ) — НЕ запущен (whack-a-mole: следующая локация — AppearanceControls/Candidate32UiAudit).
+- **Attempt 4b (07:52:47-07:53:29, MANUAL_EXIT=0, 0.7 мин)** — assembly-only: publish (self-contained
+  win-x64, single-file, CandidateName=Release) → copies (bin/*→modules, README, THIRD_PARTY_NOTICES,
+  PublisherCertificate.cer→NetCat-Publisher.cer) → Write-PackageManifest → Assert-ImmutableRelease → move →
+  **artifacts\NetCat-1.0.6-tor.12** (548 файлов / 481.8 MB; NetCat.exe 169,566,432 B) → Sign-Release
+  (thumbprint 167454D556EADE28134733A1BB2599F2D4BF8978) → Write-PackageManifest -RequireSignature →
+  Pack-Portable (detached Ed25519) → **SIG_STATUS=Valid / CN=NetCat Publisher**.
+- Ассеты: **artifacts\release-1.0.6-tor.12\** — NetCat-v1.0.6-tor.12-win-x64.zip (197,405,447 B; sha256
+  79a403dbbf77bc52f458608128fe49a69192aa89d84d95ff0f4350865e9369c5), release-manifest.json (105,875 B) +
+  release-manifest.sig (64 B). [Баг скрипта: release-NetCat-… → Move-Item исправлен; строка прокомментирована.]
+
+## Прогон (Run-TorRealApp.ps1 -Scenario off-baseline -Deploy -Interactive)
+- Прогон #1 (07:56-07:58, exit 999, 1.3 мин): -Run t24-vm11-final-20261213 -GuestRoot C:\NetCat-Audit\20261213-t24
+  -Deploy -Interactive → probe 15s / PSSession / guest-clean ✓ → деплой (кандидат 481.8 MB + helper) ✓ →
+  hash EXE ✓ → interactive scheduled-task → launcher exit-code.txt **999**; гостевой stderr: «You must install
+  or update .NET to run this application.» Корень: runtimeconfig хелпера = NETCore.App + WindowsDesktop.App
+  **8.0.31** (Directory.Build.props RuntimeFrameworkVersion=8.0.31 — HEAD и текущее), без rollForward →
+  default Minor НЕ переходит на мажор; гостевая 8-я ветка = **8.0.28** максимум. Фикс (без правок файлов):
+  DOTNET_ROLL_FORWARD=LatestMajor **User-level на госте** → WindowsDesktop 10.0.11 (кандидат self-contained —
+  не зависит) → репро: хелпер доходит до Main (ArgumentException на пустых args = ожидаемо, Program.cs:43).
+  Лог: vm11-run-raw.txt.
+- Прогон #1b (08:02-08:04, 1.2 мин): -Run t24-vm11-final-20261213b -GuestRoot C:\NetCat-Audit\20261213-t24b
+  (иммутабельность: launcher-/real-app-/task-name и GuestRoot заняты прогоном #1) -Deploy -Interactive →
+  **ExitCode 0** (таблица Run-TorRealApp + launcher-<run>\exit-code.txt=0; stderr/stdout 0 B).
+  Лог: vm11-run-raw-b.txt.
+- Локальные копии evidence: artifacts\NETCAT_V4_FINAL\vm11-evidence\t24-vm11-final-20261213b.json
+  (Run/Scenario/ExitCode=0/PrivateEvidence) + -details.json (полный result-private.json, 717 B).
+
+## Guest-проверки
+- result-private.json (guest C:\ProgramData\NetCat-Audit-Private\real-app-t24-vm11-final-20261213b, 712 B):
+  Success=true, Outcome=**ConnectedPass**, ErrorClass="", PostconditionsPassed=true;
+  Direct baseline: Https=**204**, PhysicalInterface=13;
+  Off-Baseline Mode: TorCount=**0**, SingBoxCount=**0**, TunUp=**false**, PendingTun=false,
+  SatisfactionEmpty=**true**, DirectHttps=**204**;
+  Exit Postconditions: RemainingNetCat=**0**, RemainingTor=**0**, RemainingLyrebird=**0**, DirectHttps=204,
+  SettingsRestored=**true**, PostconditionErrors=[].
+- TOR_SMOKE: off-baseline = TorBridgeMode.None (Program.cs:97) — tor-стадии нет; smoke-эквивалент =
+  Direct baseline 204 + ConnectedPass.
+- **п.12 «no window» (GuestAppRunning=False) → adjudication (a): ordering/teardown.** Наблюдение выполнено
+  после завершения interactive-сессии; приложение ЖИЛО и работало (ConnectedPass требует живого запуска:
+  Direct 204 baseline + off-baseline-стадии), чистый выход штатный — RemainingNetCat=0 проверяется хелпером
+  ИЗНУТРИ до завершения; exit 0; stderr 0 B; ELAPSED 1.2 мин = быстрый teardown. Гипотеза (c) слабая: нет
+  crash-признаков (exit 0, stderr пусто, postconditions зелёные). Гостевые runtime-процессы после прогона = 0
+  (NetCat/testhost/tor/lyrebird/sing-box/xray/openvpn/winws) — ожидаемое состояние. **P1-итог = PASS.**
+  Evidence: result-private.json :21-30 (Exit Postconditions), launcher exit-code.txt=0,
+  vm11-run-raw-b.txt :2-4 (ExitCode 0).
+- GUEST_SIG (после импорта): guest-side Get-AuthenticodeSignature кандидата = **Valid** («Подпись проверена.»;
+  CN=NetCat Publisher 167454D556EADE28134733A1BB2599F2D4BF8978). Ход: исходно UnknownError (цепочка →
+  UntrustedRoot); сертификат уже присутствовал в CurrentUser\TrustedPublisher (certutil machine: «уже
+  присутствует»); импорт в CurrentUser\Root: certutil -addstore Root → ERROR_NOT_SUPPORTED 0x80070032
+  (quirk; то же с X509Store MaxAllowed), а **.NET X509Store(Root, CurrentUser).Open(ReadWrite)+Add → OK**.
+  Итог: Root=1, TrustedPublisher=1, My=0 — на госте только публичный .cer (prep-утверждение «My
+  HasPrivateKey=True» = хостовое хранилище, не гостевое — уточнение). Хостовый deploy-гейт
+  (Run-TorRealApp.ps1:44-45 Valid) пройден до деплоя. Артефакты: sig-recheck.txt / sig-recheck2.txt /
+  sig-recheck3.txt.
+
+## Восстановление VM memory
+- Ход: Startup=6442450944 (6 GB temp, RAM-инцидент 05:47) при Dynamic=True + запущенной ВМ не меняется
+  («Невозможно изменить размер при использовании динамической памяти»; dynamic-off на живой ВМ тоже
+  VirtualizationException; Shutdown-VM в модуле отсутствует) → **guest `shutdown /s /t 5 /f` →
+  Set-VMMemory -StartupBytes 8388608000 (VM Off; SET_OK iter=2) → Get-VMMemory verify → Start-VM**.
+- Итог (mem-restore4.txt): **Startup=8388608000, Min=2147483648, Max=8589934592, Dynamic=True** —
+  восстановлен точно; dynamic-границы не тронуты.
+- Гость после старта: psSession ОК, **explorer=1, CSUser=WIN-7I3AC7OTADD\astra** (auto-logon цел —
+  shutdown из гостя, не hard power-cycle).

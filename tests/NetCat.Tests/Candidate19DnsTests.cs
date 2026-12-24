@@ -19,7 +19,8 @@ public sealed class Candidate19DnsTests
         public int Queries;
         public int Port => ((IPEndPoint)Socket.Client.LocalEndPoint!).Port;
         public Resolver(string address, byte response, int port = 0)
-        { Socket = new(new IPEndPoint(IPAddress.Parse(address), port)); _ = Answer(response); }
+        { Socket = CreateSocket(address, port); _ = Answer(response); }
+        public static UdpClient CreateSocket(string address, int port) { if (port > 0) return new(new IPEndPoint(IPAddress.Parse(address), port)); return TestSockets.CreateSafeUdpClient(IPAddress.Parse(address)); }
         private async Task Answer(byte response)
         {
             try
@@ -42,14 +43,14 @@ public sealed class Candidate19DnsTests
         try
         {
             using var a = new Resolver("127.0.0.1", 1); using var b = new Resolver("127.0.0.2", 2, a.Port); using var ordinary = new Resolver("127.0.0.3", 3);
-            var exe = Path.Combine(RoutingTests.FindRoot(), "bin", "sing-box", "sing-box.exe");
+            var exe = Path.Combine(RoutingTests.ModuleRoot, "sing-box", "sing-box.exe");
             using var gateway = new OpenVpnSidecar(exe, Path.Combine(root, "gateway"));
             var pa = new Profile { Protocol = "openvpn" }; var pb = new Profile { Protocol = "openvpn" };
             var settings = new AppSettings { Profiles = [pa, pb], OpenVpnProfileId = pa.Id, OpenVpnDomains = "corp.test" };
             var nic = NetworkInterface.GetAllNetworkInterfaces().First(n => n.NetworkInterfaceType == NetworkInterfaceType.Loopback);
             var physical = new NetworkSnapshot(nic.Name, nic.GetIPProperties().GetIPv4Properties()!.Index, "127.0.0.1", "127.0.0.3", []);
             var link = new OpenVpnLink(nic.Name, physical.Index, "127.0.0.1", "127.0.0.1", "127.0.0.1", []) { ProfileId = pa.Id, Generation = 1, DnsPort = OpenVpnPushParser.Parse(new[] { "dns server 0 address 127.0.0.1:" + a.Port }, false).Dns[0].Port };
-            using var ct = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            using var ct = new CancellationTokenSource(TimeSpan.FromSeconds(45));
             await gateway.ApplyAsync(settings, link, ct.Token);
             int mainPort = OpenVpnService.FreePort(), dnsPort = OpenVpnService.FreeTcpUdpPort();
             var config = SingBoxConfig.Build(settings, physical, null, null, false, mainPort, openVpnGateway: gateway.Gateway);
@@ -60,9 +61,24 @@ public sealed class Candidate19DnsTests
             var query = new byte[] { 0x18, 0x01, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 4, 99, 111, 114, 112, 4, 116, 101, 115, 116, 0, 0, 1, 0, 1 };
             async Task<byte[]?> Query(int timeout = 2000)
             {
-                using var client = new UdpClient(); client.Connect(IPAddress.Loopback, dnsPort); await client.SendAsync(query, ct.Token);
-                using var deadline = new CancellationTokenSource(timeout);
-                try { return (await client.ReceiveAsync(deadline.Token)).Buffer; } catch (OperationCanceledException) { return null; }
+                for (int attempt = 0; attempt < 15; attempt++)
+                {
+                    try
+                    {
+                        using var client = TestSockets.CreateSafeUdpClient();
+                        client.Connect(IPAddress.Loopback, dnsPort);
+                        await client.SendAsync(query, ct.Token);
+                        using var deadline = new CancellationTokenSource(timeout);
+                        try { return (await client.ReceiveAsync(deadline.Token)).Buffer; }
+                        catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+                        {
+                            if (attempt == 14) return null;
+                            await Task.Delay(100, ct.Token);
+                        }
+                    }
+                    catch (SocketException) when (attempt < 14) { await Task.Delay(50); }
+                }
+                return null;
             }
             Assert.Equal(1, (await Query())![^1]);
             gateway.Invalidate(); await gateway.ApplyAsync(settings, null, ct.Token);

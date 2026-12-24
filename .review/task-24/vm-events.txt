@@ -1,0 +1,10 @@
+﻿
+
+Boot           : 05:17:26
+Events         : {05:24:47 id=4634 type= user=, 05:24:44 id=4634 type= user=, 05:24:44 id=4624 type=2 user=astra, 05:24
+                 :44 id=4624 type=2 user=astra...}
+PSComputerName : localhost
+RunspaceId     : 182ef865-1b42-4a08-a934-bba1243577a9
+
+
+

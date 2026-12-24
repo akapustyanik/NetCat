@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 $repoRoot = 'd:\MyNetCat_v1.0'
 $credPath = "$env:LOCALAPPDATA\NetCat-Test\vm_win11_credential.xml"
 $cred = Import-Clixml $credPath
@@ -11,12 +11,18 @@ Write-Host "Expected Candidate26 SHA256: $expectedHash"
 $s = New-PSSession -VMName VM_win11 -Credential $cred
 try {
     Invoke-Command -Session $s -ScriptBlock {
+        # Terminate any running acceptance NetCat processes first
+        # UPD-4a: шаг скопирован из Deploy-Candidate28.ps1:14-16 — запущенный NetCat.exe держит
+        # image-хэш, и Copy-Item -Force поверх работающего файла падает с IOException.
+        Get-Process -Name "NetCat", "sing-box", "openvpn", "xray", "winws", "TgWsProxy_windows" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 2
+
         $targetDir = 'C:\NetCat-C26-acceptance'
         $workDir = Join-Path $targetDir 'work'
         $evidenceDir = Join-Path $targetDir 'evidence'
         New-Item -ItemType Directory -Force $workDir | Out-Null
         New-Item -ItemType Directory -Force $evidenceDir | Out-Null
-        
+
         # Check if site-a exists in older acceptance folder
         $oldSiteA = 'C:\NetCat-C25-acceptance\site-a.txt'
         $newSiteA = Join-Path $targetDir 'site-a.txt'

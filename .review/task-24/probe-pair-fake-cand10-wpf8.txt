@@ -1,0 +1,53 @@
+﻿  ╨Ю╨┐╤А╨╡╨┤╨╡╨╗╨╡╨╜╨╕╨╡ ╨┐╤А╨╛╨╡╨║╤В╨╛╨▓ ╨┤╨╗╤П ╨▓╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜╨╕╤П...
+  ╨Т╤Б╨╡ ╨┐╤А╨╛╨╡╨║╤В╤Л ╨╛╨▒╨╜╨╛╨▓╨╗╨╡╨╜╤Л ╨┤╨╗╤П ╨▓╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜╨╕╤П.
+  NetCat.Core -> D:\MyNetCat_v1.0\src\NetCat.Core\bin\Release\net8.0-windows\NetCat.Core.dll
+  NetCat.Engine -> D:\MyNetCat_v1.0\src\NetCat.Engine\bin\Release\net8.0-windows\NetCat.Engine.dll
+  NetCat.Updater -> D:\MyNetCat_v1.0\src\NetCat.Updater\bin\Release\net8.0-windows\NetCat.Updater.dll
+  NetCat.Network -> D:\MyNetCat_v1.0\src\NetCat.Network\bin\Release\net8.0-windows\NetCat.Network.dll
+  NetCat.UI -> D:\MyNetCat_v1.0\src\NetCat.UI\bin\Release\net8.0-windows\NetCat.dll
+  NetCat.LifetimeProbe -> D:\MyNetCat_v1.0\tests\NetCat.LifetimeProbe\bin\Release\net8.0-windows\NetCat.LifetimeProbe.dll
+  NetCat.Tests -> D:\MyNetCat_v1.0\tests\NetCat.Tests\bin\Release\net8.0-windows\NetCat.Tests.dll
+╨в╨╡╤Б╤В╨╛╨▓╤Л╨╣ ╨╖╨░╨┐╤Г╤Б╨║ ╨┤╨╗╤П D:\MyNetCat_v1.0\tests\NetCat.Tests\bin\Release\net8.0-windows\NetCat.Tests.dll (.NETCoreApp,Version=v8.0)
+╨Ю╨▒╤Й╨╡╨╡ ╨║╨╛╨╗╨╕╤З╨╡╤Б╤В╨▓╨╛ ╤В╨╡╤Б╤В╨╛╨▓╤Л╤Е ╤Д╨░╨╣╨╗╨╛╨▓ (1), ╤Б╨╛╨╛╤В╨▓╨╡╤В╤Б╤В╨▓╤Г╤О╤Й╨╕╤Е ╤Г╨║╨░╨╖╨░╨╜╨╜╨╛╨╝╤Г ╤И╨░╨▒╨╗╨╛╨╜╤Г.
+dotnet : ╨Р╨║╤В╨╕╨▓╨╜╤Л╨╣ ╤В╨╡╤Б╤В╨╛╨▓╤Л╨╣ ╨╖╨░╨┐╤Г╤Б╨║ ╨┐╤А╨╡╤А╨▓╨░╨╜. ╨Я╤А╨╕╤З╨╕╨╜╨░: ╨б╨▒╨╛╨╣ ╤Е╨╛╤Б╤В-╨┐╤А╨╛╤Ж╨╡╤Б╤
+Б╨░ ╤В╨╡╤Б╤В╨░ : Process terminated. я┐╜я┐╜я┐╜я┐╜я┐╜раня┐╜я┐╜я┐╜я┐╜ я┐╜я┐╜темя┐╜я┐╜я┐╜ я┐╜шибя┐╜я┐╜.
+строка:1 знак:60
++ ... ate; $out = dotnet test tests\NetCat.Tests\NetCat.Tests.csproj -c Rel ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (╨Р╨║╤В╨╕╨▓╨╜╤Л╨...╜ я┐╜шибя┐╜я┐╜.:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+   at System.Environment.FailFast(System.String)
+   at System.Windows.Application.GetResourcePackage(System.Uri)
+   at System.Windows.Application.GetResourceOrContentPart(System.Uri)
+   at System.Windows.Application.GetResourceStream(System.Uri)
+   at NetCat.UI.TrayIconService..ctor(System.Action, System.Action, System.Func`1<System.Collections.Generic.IEnumerabl
+e`1<NetCat.UI.TrayCommand>>, System.Action`1<System.String>, System.Action`1<Boolean>, System.Func`2<UInt32,Boolean>, S
+ystem.TimeSpan[])
+   at NetCat.Tests.Candidate10Tests+<>c.<TrayCanExistWithoutMainWindow>b__49_0()
+   at System.Windows.Threading.DispatcherOperation.InvokeDelegateCore()
+   at System.Windows.Threading.DispatcherOperation.InvokeImpl()
+   at MS.Internal.CulturePreservingExecutionContext.CallbackWrapper(System.Object)
+   at System.Threading.ExecutionContext.RunInternal(System.Threading.ExecutionContext, System.Threading.ContextCallback
+, System.Object)
+   at MS.Internal.CulturePreservingExecutionContext.Run(MS.Internal.CulturePreservingExecutionContext, System.Threading
+.ContextCallback, System.Object)
+   at System.Windows.Threading.DispatcherOperation.Invoke()
+   at System.Windows.Threading.Dispatcher.ProcessQueue()
+   at System.Windows.Threading.Dispatcher.WndProcHook(IntPtr, Int32, IntPtr, IntPtr, Boolean ByRef)
+   at MS.Win32.HwndWrapper.WndProc(IntPtr, Int32, IntPtr, IntPtr, Boolean ByRef)
+   at MS.Win32.HwndSubclass.DispatcherCallbackOperation(System.Object)
+   at System.Windows.Threading.ExceptionWrapper.InternalRealCall(System.Delegate, System.Object, Int32)
+   at System.Windows.Threading.ExceptionWrapper.TryCatchWhen(System.Object, System.Delegate, System.Object, Int32, Syst
+em.Delegate)
+   at System.Windows.Threading.Dispatcher.LegacyInvokeImpl(System.Windows.Threading.DispatcherPriority, System.TimeSpan
+, System.Delegate, System.Object, Int32)
+   at MS.Win32.HwndSubclass.SubclassWndProc(IntPtr, Int32, IntPtr, IntPtr)
+   at MS.Win32.UnsafeNativeMethods.DispatchMessage(System.Windows.Interop.MSG ByRef)
+   at MS.Win32.UnsafeNativeMethods.DispatchMessage(System.Windows.Interop.MSG ByRef)
+   at System.Windows.Threading.Dispatcher.PushFrameImpl(System.Windows.Threading.DispatcherFrame)
+   at NetCat.Tests.Candidate10Tests+StaRunner+<>c.<.cctor>b__2_0()
+
+
+╨Я╤А╨╛╨╣╨┤╨╡╨╜!   : ╨╜╨╡ ╨┐╤А╨╛╨╣╨┤╨╡╨╜╨╛     0, ╨┐╤А╨╛╨╣╨┤╨╡╨╜╨╛    21, ╨┐╤А╨╛╨┐╤Г╤Й╨╡╨╜╨╛     0, ╨▓╤Б╨╡╨│╨╛    21, ╨┤╨╗╨╕╤В╨╡╨╗╤М╨╜╨╛╤Б╤В╤М 1 m 39 s. - NetCat.Tests.dll (net8.0)
+╨в╨╡╤Б╤В╨╛╨▓╤Л╨╣ ╨╖╨░╨┐╤Г╤Б╨║ ╨┐╤А╨╡╤А╨▓╨░╨╜.

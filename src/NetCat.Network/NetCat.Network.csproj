@@ -1,1 +1,1 @@
-<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><ProjectReference Include="../NetCat.Core/NetCat.Core.csproj" /><ProjectReference Include="../NetCat.Engine/NetCat.Engine.csproj" /></ItemGroup></Project>
+<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><ProjectReference Include="../NetCat.Core/NetCat.Core.csproj" /><ProjectReference Include="../NetCat.Engine/NetCat.Engine.csproj" /></ItemGroup><ItemGroup><EmbeddedResource Include="tor-webtunnel-bridges.json" LogicalName="NetCat.TorWebTunnelBridges" /></ItemGroup></Project>

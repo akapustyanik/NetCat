@@ -1,0 +1,62 @@
+# Setup done — этап 0 ревью NetCat
+
+Дата: 2026-12-11. Оркестратор: build-агент OpenCode.
+
+## Версии и источники
+
+- OpenCode: **v2.4.2** → документация V2: https://opencode.ai/docs/agents/ и https://opencode.ai/docs/skills/ (формат прав: markdown-frontmatter, `permissions: [{action, resource, effect}]`, последнее правило выигрывает).
+- trailofbits/skills: клон в `%TEMP%\opencode\trailofbits-skills`, commit **c8b882174a4a67ef0ff56ea9eb1f02fd62e764e5**.
+
+## Skills — `.opencode/skills/` (5)
+
+| Skill | Версия плагина | Источник | Примечание |
+|---|---|---|---|
+| audit-context-building | 2.0.2 | plugins/audit-context-building/skills/audit-context-building | копия + секция «Адаптация к OpenCode» |
+| fp-check | 1.0.5 | plugins/fp-check/skills/fp-check | копия + адаптация |
+| variant-analysis | 2.0.4 | plugins/variant-analysis/skills/variant-analysis | копия + адаптация |
+| sharp-edges | 1.1.3 | plugins/sharp-edges/skills/sharp-edges | копия + адаптация |
+| insecure-defaults | 2.0.3 | plugins/insecure-defaults (commands/audit.md + workflows/audit.js + references/) | у плагина НЕТ skills/-папки; SKILL.md собран заново по команде и pipeline, references/ скопированы (6 пар md+json) |
+
+Скрипты и хуки не запускались. Прочитаны все файлы плагинов кроме evals/fixtures и test-харнессов (score.py, harness.js, seed-coverage.js, evals/*) — это инфраструктура тестов плагинов, в skill не входит.
+
+## Агенты — `.opencode/agents/` (9, mode: subagent, модель наследуется)
+
+| Агент | Роль | Правки | Shell | Субагенты |
+|---|---|---|---|---|
+| mapper | карта проекта и точек входа (orient, audit-context-building) | deny | deny | deny |
+| rev-security | границы доверия, elevation, бинарники модулей, архивы, TOCTOU, P/Invoke, IPC (+ skills sharp-edges, insecure-defaults) | deny | deny | deny |
+| rev-concurrency | async, гонки, жизненный цикл процессов/служб, отмена, утечки, блокировки, UI-поток | deny | deny | deny |
+| rev-updates | установка, обновление, откат, журнал транзакций, восстановление после сбоя | deny | deny | deny |
+| rev-network | sing-box, DNS, пробы, туннели, подписки, ложная диагностика | deny | deny | deny |
+| rev-errors-tests | проглоченные исключения, логи, UI-состояния, пробелы тестов | deny | deny | deny |
+| skeptic | опровергает находки (fp-check) | deny | deny | deny |
+| judge | вердикт по доказательствам (fp-check gates) | deny | deny | deny |
+| verifier | падающие тесты в git worktree вне репозитория + варианты ошибки | **allow** | **allow** (+external_directory) | deny |
+
+## Запрет чтения секретов (все 9 агентов)
+
+Deny read: `**/configs.txt` (ссылки подписок), `**/gateway.json`, `**/*.ovpn`, `**/*.nckey`, `**/*.pfx`, `**/.env*`, `**/NetCat-Key-Backup/**`, `**/artifacts/**`; deny grep: configs.txt, gateway.json, NetCat-Key-Backup/, artifacts/. Пароли и ссылки подписок не цитировать — правило в системных промптах. Секретов на диске: configs.txt, NetCat-Key-Backup/*.nckey, artifacts/**/gateway.json (~280 шт.), certifi cacert.pem в artifacts; *.ovpn/.env не нашлось.
+
+## Замена агентов/команд/инструментов Claude Code → свои
+
+| Claude Code | OpenCode (это ревью) |
+|---|---|
+| fp-check: data-flow-analyzer | профильный rev-* агент |
+| fp-check: exploitability-verifier | skeptic |
+| fp-check: poc-builder | verifier |
+| fp-check: hooks Stop/SubagentStop (полнота фаз) | аналога нет — контролирует оркестратор |
+| sharp-edges: sharp-edges-analyzer | rev-security |
+| audit-context-building: workflow + function-analyzer (Write на диск) | mapper (orient) + rev-* (анализ; проза возвращается отчётом, оркестратор пишет .review/) |
+| variant-analysis: workflow /variants | оркестратор гоняет 5 шагов субагентами; triage — skeptic |
+| insecure-defaults: Workflow audit-pipeline | оркестратор: recon → 6 sweep-агентов → skeptic-верификация → отчёт |
+| Task / Workflow / Bash / Write / AskUserQuestion | subagent tool / отчёты / shell (у verifier) / question |
+
+## Известные пробелы
+
+- CodeQL/Semgrep-шаблоны variant-analysis покрывают только python/js/java/go/cpp — для C# поиск через grep (шаблоны как образцы формулировок).
+- Hooks fp-check не переносимы — полноту фаз держит оркестратор.
+- Субагенты кроме verifier не пишут файлы — все артефакты складывает оркестратор в `.review/`.
+
+## Что дальше (этап 1)
+
+`git rev-parse HEAD` → mapper строит карту → `.review/coverage.md` → сборка с анализаторами (вывод вне репозитория) → `dotnet list package --vulnerable --include-transitive`.

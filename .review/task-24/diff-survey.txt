@@ -1,0 +1,154 @@
+# T24 Step 2 — Diff-обзор: файл → задача → якорь FIX-LOG
+Дата: 2026-12-13. HEAD a734681 (no-commits, дерево заморожено).
+
+Метод:
+- Таблица A: `git diff --no-index .review\fix-baseline\files\<rel> <rel>` по 58 файлам «Files» T1-манифеста
+  (59-я строка MANIFEST.sha256 = внешний ref `refs\ReviewFakeUpdateTests-source.cs`, диффлится отдельно).
+  Вердикты: 42 CHANGED / 15 IDENTICAL / 1 MISSING-CUR. Сырьё: diff-baseline-raw.txt.
+- Таблица B: файлы ВНЕ baseline, приписанные задачам по «Правки»-секциям FIX-LOG + pre-snapshot'ам
+  (.superpowers\sdd\FIX-PLAN\snapshots\task-N-pre\) + task-N-report.md. Числа pre/post-диффов сверены
+  с FIX-LOG (SingBoxConfig +2/−2, StuckDialDetector +118, NetworkRecovery T26 +97, RouterService T26 ~16,
+  RuntimeCoordinator T26 +8, App.xaml.cs T22 +32, PortableUpdate/UpdateJournal/ComponentInstallJournal T23,
+  ReviewFakeUpdateTests vs refs +74 строк).
+- Таблица C: остаток M/?? = user WIP. Правило атрибуции: «focused»/citation-упоминания в отчётах задач
+  НЕ атрибутируются как правки; WIP-файл приписывается задаче только по «Правки» FIX-LOG либо pre/post-диффу.
+- git status --porcelain: 433 строки = 178 M / 254 ?? / 1 D (на старте T1: 167 M / 266 ?? —
+  сдвиг = правки задач + удаление TrayIntegration.cs (T20) + схлопывание .review/ в одну строку).
+  Сырьё: git-status.txt, attribution-raw.txt (шумная механическая скан-атрибуция), ambig-check.txt,
+  fl-contexts.txt, attr-grep2.txt.
+
+================================================================
+## Таблица A — baseline-файлы (58 вердиктов + 1 ref)
+================================================================
+
+### A.1 CHANGED (42) — правки задач видны против T1-снимка
+| # | Файл | diff vs baseline | Задача | Якорь FIX-LOG |
+|---|---|---|---|---|
+| 1 | scripts\Build-Release.ps1 | 29 ++ | T2 | :49 (UPD-2a подпись между Build-Test и Pack-Portable; UPD-2e -Clean; резолв серт/signtool) |
+| 2 | scripts\Build-Test.ps1 | 3 +- | T2 | :49 (UPD-2c 4-я предпроверка bin/tor) |
+| 3 | scripts\Fetch-TelegramHeadless.ps1 | 6 ++- | T2 | :49 |
+| 4 | scripts\Pack-Portable.ps1 | 15 ++- | T2 | :49 (UPD-2a Authenticode Valid-guard non-TestBuild) |
+| 5 | scripts\Write-PackageManifest.ps1 | 5 ++- | T2 | :49 (UPD-2c tor-skip throw + guard версии) |
+| 6 | scripts\verification\Deploy-Candidate26.ps1 | 8 ++- | T3 | :50 (UPD-4a шаг остановки = C28:14-16 дословно) |
+| 7 | scripts\verification\Measurements.ps1 | 3 +- | T6 | :53 (ReleaseHash → 2671DB7C… single source) |
+| 8 | scripts\verification\Run-Candidate30-Acceptance.ps1 | 32 +++- | T3 | :50 (UPD-4b/ERR-11a $childExitCode + exit 1) |
+| 9 | scripts\verification\Run-PreFlight.ps1 | 8 ++- | T3 | :50 (UPD-4r список + winws/tor/lyrebird/TgWsProxy) |
+| 10 | scripts\verification\Test-Candidate26-Startup.ps1 | 10 ++- | T3 | :50 (UPD-4q OpenVpnReady; UPD-4i openvpn-route.json; UPD-4r) |
+| 11 | scripts\verification\Test-OpenVpnStandaloneProbe.ps1 | 5 ++- | T3 | :50 (UPD-4r список) |
+| 12 | src\NetCat.Core\AutostartService.cs | 93 ++- | T4 | :51 (SEC-1d+SEC-7c /XML-маршрут PT0S+StartWhenAvailable; dren pipe; Wait+kill tree) |
+| 13 | src\NetCat.Core\ProfileSettingsMerge.cs | 21 ++- | T21 | :526-530 (SEC-1j; pre==baseline SHA EE4AEF06…) |
+| 14 | src\NetCat.Core\SettingsStore.cs | 2 ++ | T4 | :51 (SEC-1c клэмп TestTimeoutSeconds 2..60) |
+| 15 | src\NetCat.Engine\PackageStagingValidator.cs | 23 ++- | T4 | :51 (SEC-2c пустой инвентарь → throw; approved-оверлоады; расширенный allowlist) |
+| 16 | src\NetCat.Engine\ProcessHost.cs | 18 ++- | T10 | :398+ (T10; T11 — read-only) |
+| 17 | src\NetCat.Network\AssemblyInfo.cs | 2 ++ | T5 | :52 (SEC-1f DefaultDllImportSearchPaths.System32) |
+| 18 | src\NetCat.Network\CorporateDnsGuard.cs | 56 ++- | T14+T15 | :463-468 (T14), :497,:500-501 (T15) |
+| 19 | src\NetCat.Network\GuardedDirectGateway.cs | 24 ++- | T15 | :495,:501 |
+| 20 | src\NetCat.Network\NetworkRecovery.cs | 184 ++- | T12+T25+T26 | :437 (T12 +17/−7 TunTracker), :556+ (T25), :615+ (T26 +97) |
+| 21 | src\NetCat.Network\OpenVpnRetryController.cs | 34 ++- | T16 | :481 (T16-дифф +32/−2) |
+| 22 | src\NetCat.Network\OpenVpnService.cs | 8 ++- | T11 | :414,:419 |
+| 23 | src\NetCat.Network\OpenVpnSidecar.cs | 1 + | T11/T14/T15 | :414,:421,:425 / :465,:468-469 / :497 |
+| 24 | src\NetCat.Network\PhysicalNetworkMonitor.cs | 5 ++- | T12 | :437,:441 (+4/−1: TunTracker property + call-site; T25 — только citation) |
+| 25 | src\NetCat.Network\RouterService.cs | 44 ++- | T11/T12/T14/T15/T25/T26 | :412+/:431+/:463+/:493+/:556+/:615+ (T26 ~16 строк) |
+| 26 | src\NetCat.Network\RuntimeCoordinator.cs | 105 ++- | T12/T16/T25/T26 | :437 (T12 +10/−4), :481 (T16 +6/−5), :556+ (T25), :615+ (T26 +8) |
+| 27 | src\NetCat.Network\SubscriptionScheduler.cs | 32 ++- | T13 | :449-454 |
+| 28 | src\NetCat.Network\TelegramService.cs | 49 ++- | T8/T11/T18 | :544 (T18 +39/−2 NET-6a ResolveSecret + гейт T8-minor(3); T11 LogObserverErrors :21) |
+| 29 | src\NetCat.Network\TorService.cs | 52 ++- | T11/T15/T17 | :412+ (T11), :493+ (T15), :512+ (T17) |
+| 30 | src\NetCat.Network\ZapretService.cs | 6 ++- | T10/T11/T18 | :544 (T18 +3/−1 NET-6b best==null; T11 :76) |
+| 31 | src\NetCat.ReleaseTool\Program.cs | 17 ++- | T2 | :49 (UPD-2b якорь «пять ..» @:12 — substance через SEC-6c) |
+| 32 | src\NetCat.UI\App.xaml.cs | 64 ++- | T8/T19/T22 | :574 (T19 SEC-4a), :604 (T22 +32 last-update.txt), T8 :365+ |
+| 33 | src\NetCat.UI\AssemblyInfo.cs | 2 ++ | T5 | :52 (SEC-1f) |
+| 34 | src\NetCat.UI\JournalActionFeedback.cs | 2 +- | T4 | :51 (SEC-4g Win32Exception в фильтр Open) |
+| 35 | src\NetCat.UI\MainViewModel.cs | 11 ++- | T9/T13 | :380+ (T9), :449+ (T13); прочее — citation (T16 :489, T21, T18, T19, T22 :604) |
+| 36 | src\NetCat.UI\MainWindow.xaml.cs | 9 ++- | T8/T9/T13/T20 | :367,:382-387 (T9 exit-дренаж :1165-1170), :459 (T13), :589-593 (T20 CreateMenu токен :1248) |
+| 37 | src\NetCat.Updater\ComponentInstallJournal.cs | 10 ++- | T23 | :633-643 |
+| 38 | src\NetCat.Updater\PortableUpdate.cs | 26 ++- | T22/T23 | :602+ (T22), :635 (T23; pre SHA 25C9EB74…) |
+| 39 | src\NetCat.Updater\RecoveryChannel.cs | 32 ++- | T4/T10 | :51 (T4 SEC-3c catch-зеркало), :398+ (T10) |
+| 40 | src\NetCat.Updater\UpdateJournal.cs | 20 ++- | T23 | :635 (pre SHA A01256F0…) |
+| 41 | tests\NetCat.Tests\Candidate32FinalAuditTests.cs | 16 ++- | T7 | :54 (ERR-3h ResolveProbePath sibling-layout) |
+| 42 | tests\NetCat.Tests\VerificationModel.cs | 22 ++- | T6 | :53 (ReadReleaseHash из Measurements.ps1) |
+
+### A.2 IDENTICAL (15) — файлы плановых «Files» без правок (решения/citation)
+RELEASE_GUIDE.md; .review\findings\ERR-11.md; .review\findings\ERR-7.md; .review\stage3\verifier.md;
+scripts\Sign-Release.ps1; scripts\verification\Deploy-Candidate28.ps1 (T3: прецедент-зеркало, не правил);
+scripts\verification\Invoke-GuestStage.ps1 (ERR-11b/11m — backlog ОТЛОЖИТЬ);
+src\NetCat.Core\NetCat.Core.csproj; src\NetCat.Engine\PackageComponentAllowlist.json;
+src\NetCat.Network\LocalListener.cs (T15 — решение: 0 правок); src\NetCat.Network\NetCat.Network.csproj;
+src\NetCat.Network\TcpListenerRecovery.cs (ERR-2o — backlog); src\NetCat.UI\NetCat.UI.csproj;
+src\NetCat.Updater\ModuleUpdater.cs (T23 снапшотил pre SHA C3494FB4…, но 0 правок);
+src\NetCat.Updater\PublisherTrust.cs (P1-якорь RequireSamePublisher — не менялся).
+
+### A.3 MISSING-CUR (1)
+src\NetCat.UI\TrayIntegration.cs — УДАЛЁН (T20, 77 строк: мёртвый дубль CreateMenu/NotifyIcon; FIX-LOG :587-593).
+git status: D. Единственный D в дереве.
+
+### A.4 REF (59-я строка манифеста)
+refs\ReviewFakeUpdateTests-source.cs (34665 B, 528 строк, 13 [Fact]) → tests\NetCat.Tests\ReviewFakeUpdateTests.cs
+(37495 B): +74 строки. T9 — импорт пары CONC-3a (:479-513 + :517-527); T23 — до-импорт RED-тройки до 13 тестов
+(FIX-LOG :633-643; CRLF-only 548/0, no BOM).
+
+================================================================
+## Таблица B — файлы ВНЕ baseline, принадлежащие задачам
+================================================================
+
+### B.1 Новые файлы (??; созданы задачами; в T1-снимке отсутствовали)
+| Файл | Задача | Якорь/примечание |
+|---|---|---|
+| src\NetCat.Core\AssemblyInfo.cs | T4 | :51 (IVT NetCat.Tests; паттерн Updater/Engine/Network/UI) |
+| src\NetCat.Engine\ProcessHostObserverError.cs | T11 | :412+ (observer-error канал) |
+| src\NetCat.Network\LoopSupervisor.cs | T15 | :493+ |
+| src\NetCat.Network\ManagedTorGateway.cs | T15 | ?? +18/−4 (pre-snapshot task-15-pre) |
+| src\NetCat.Network\SocketStartup.cs | T26 | :615+ |
+| src\NetCat.UI\DiscordVoiceNudger.cs | T26 | ?? mtime 12-13 04:43 — T26-fix loop; Minor-1 nudge ~3 строк/мин (наблюдать) |
+| tests\NetCat.Tests\ReviewFixesTask4Tests.cs | T4 | 10259 B, 11 тестов |
+| tests\NetCat.Tests\ReviewFixesTask8Tests.cs | T8 | 3609 B |
+| tests\NetCat.Tests\ReviewFixesTask10Tests.cs | T10 | 9196 B |
+| tests\NetCat.Tests\ReviewFixesTask11Tests.cs | T11 | 5817 B |
+| tests\NetCat.Tests\ReviewFixesTask12Tests.cs | T12 | 10902 B |
+| tests\NetCat.Tests\ReviewFixesTask13Tests.cs | T13 | 13400 B |
+| tests\NetCat.Tests\ReviewFixesTask14Tests.cs | T14 | 9275 B |
+| tests\NetCat.Tests\ReviewFixesTask15Tests.cs | T15 | 14189 B (xUnit2031 :63 — прецедентный warning) |
+| tests\NetCat.Tests\ReviewFixesTask16Tests.cs | T16 | 9138 B, 156 строк / 5 тестов |
+| tests\NetCat.Tests\ReviewFixesTask17Tests.cs | T17 | 11169 B |
+| tests\NetCat.Tests\ReviewFixesTask18Tests.cs | T18 | 13049 B, 200 строк / 5 тестов |
+| tests\NetCat.Tests\ReviewFixesTask19Tests.cs | T19 | 8849 B, 130 строк / 6 (xUnit1031 :128 — прецедентный warning) |
+| tests\NetCat.Tests\ReviewFixesTask20Tests.cs | T20 | 7307 B, 127 строк / 6 |
+| tests\NetCat.Tests\ReviewFixesTask21Tests.cs | T21 | 7967 B |
+| tests\NetCat.Tests\ReviewFixesTask22Tests.cs | T22 | 5449 B, 90 строк / 5 |
+| tests\NetCat.Tests\ReviewFixesTask25Tests.cs | T25 | 19654 B |
+| tests\NetCat.Tests\ReviewFixesTask26Tests.cs | T26 | 18174 B, mtime 12-13 04:44 (T26-fix) |
+| tests\NetCat.Tests\ReviewFakeUpdateTests.cs | T9+T23 | импорт + до-импорт (см. A.4) |
+
+Примечание: T5, T23, T24 своих тест-файлов не имеют — T5 верифицировался фильтром
+Candidate31RuntimeTrustTests (18/18), T23 — ReviewFakeUpdateTests (RED-тройка GREEN), T24 — отчёты.
+
+### B.2 Изменённые файлы вне baseline (правки задач видны только по pre-snapshot/FIX-LOG)
+| Файл | git | Задача | diff |
+|---|---|---|---|
+| src\NetCat.Network\RuntimeInterfaces.cs | M | T12 + T25 | +6/−0 (T12), +7/−0 (T25) |
+| src\NetCat.Engine\SingBoxConfig.cs | M | T25 | +2/−2 (Engine!) |
+| src\NetCat.Network\StuckDialDetector.cs | M | T26 | +118 (task-25-pre снапшотил файл, но T25 не правил) |
+| src\NetCat.Network\PortStartup.cs | M | T26 | :615+ |
+| tests\NetCat.Tests\Candidate32RetryOwnershipTests.cs | ?? | T16 | +4/−1 (:59-64 recheck-asserт; файл pre-T16, вне baseline/snapshots) |
+| tests\NetCat.Tests\VerificationHarnessTests.cs | M | T6 | +1 тест ReleaseHashMatchesCandidate25ArtifactReference |
+
+================================================================
+## Таблица C — user WIP (остаток M/?? без атрибуции задачам)
+================================================================
+433 строки git status: 178 M / 254 ?? / 1 D. За вычетом Таблиц A/B — пользовательский WIP
+(167 M на старте T1 уже contenal WIP-слой). Заметные примеры и решения атрибуции:
+- src\NetCat.UI\MainWindow.xaml — M 230+/35− vs HEAD — UIA/ComboBox YouTubeIndex-работа (:248 —
+  описание находки, не правка задачи); правки задач шли в MainWindow.xaml.cs (A.1 #36).
+- tests\NetCat.Tests\NetCat.Tests.csproj — M 1+/1− (+ItemGroup Content xunit.runner.json) и
+  tests\NetCat.Tests\xunit.runner.json — ?? (148 B, mtime 11.12 — ДО фазы фиксов;
+  parallelizeTestCollections=false, maxParallelThreads=1) — user WIP, в FIX-LOG не упоминается.
+- src\NetCat.Network\GuardedVpnGateway.cs — M: T26 C4 SKIP («hash == pre») — diff vs task-26-pre
+  подтвердил IDENTICAL → правка не T26; user WIP.
+- src\NetCat.UI\BufferedLog.cs, Models.cs, OwnedProcess.cs, VpnEndpointCircuit.cs,
+  CorporateDomainGuard.cs, SmoothScroll.cs, WindowFrame.cs, NetworkOwner.cs (T19 — только citation
+  NET-1o), SubscriptionMerge.cs (T13 — только citation NET-1o) — user WIP.
+- Все Candidate*-тесты M (Candidate32TrafficAndDisplayTests и пр. — baseline-43 семья),
+  scripts\Fetch-Geodata* и пр. — user WIP.
+- .review\ целиком untracked (схлопнут в одну строку) — артефакты фазы, не WIP.
+
+Итого контроль: A(58+1) + B(24+6) + C(остаток) = 433 строки status; пересечений B∩A нет
+(B — строго вне baseline-списка), C = status − A − B.

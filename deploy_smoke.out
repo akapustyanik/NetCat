@@ -1,0 +1,19 @@
+﻿== NetCat ==
+@{Id=97316; StartTime=12/12/2026 05:30:19; Path=D:\MyNetCat_v1.0\src\NetCat.UI\bin\Release\net8.0-windows\win-x64\publish\NetCat.exe}
+== sing-box ==
+ 
+== winws ==
+@{ProcessId=97992; CreationDate=12/12/2026 05:30:22}
+== log tail ==
+05:30:32.253  sing-box: +0300 2026-12-12 05:30:32 ERROR [4209795485 49ms] inbound/socks[vpn-return]: process connection from 127.0.0.1:60743: socks5: listen udp: listen udp 127.0.0.1:0: bind: An attempt was made to access a socket in a way forbidden by its access permissions.
+05:30:32.253  sing-box: +0300 2026-12-12 05:30:32 ERROR [1480821785 61ms] connection: listen packet connection using  using outbound/socks[vpn]: EOF
+05:30:32.253  sing-box: +0300 2026-12-12 05:30:32 ERROR [1122363410 51ms] connection: listen packet connection using  using outbound/socks[vpn]: EOF
+05:30:32.256  UPDATE_CHECK module=sing-box result=blocked reason=publisher-manifest-unavailable
+05:30:32.256  UPDATE_CHECK module=sing-box provider=SagerNet/sing-box versionStatus=UpdateAvailable installability=PublisherManifestRequired result=auto-update-unsupported httpStatus=200 errorClass=none duration=1259ms
+05:30:32.392  UPDATE_CHECK module=openvpn provider=OpenVPN/openvpn versionStatus=Current installability=Supported result=current httpStatus=200 errorClass=none duration=1393ms
+05:30:33.344  sing-box: +0300 2026-12-12 05:30:33 ERROR [2645331391 0ms] router: process DNS packet: unpack request: bad header bits: dns: overflow unpacking uint16
+05:30:33.345  sing-box: +0300 2026-12-12 05:30:33 WARN [3635669360 0ms] dns: bad question size: 0
+05:30:33.345  sing-box: +0300 2026-12-12 05:30:33 ERROR [4046089224 0ms] router: process DNS packet: unpack request: bad header bits: dns: overflow unpacking uint16
+05:30:33.346  sing-box: +0300 2026-12-12 05:30:33 WARN [1172426706 1ms] dns: bad question size: 0
+05:30:33.346  sing-box: +0300 2026-12-12 05:30:33 ERROR [2180346448 0ms] router: process DNS packet: unpack request: bad question name: dns: bad rdata
+vpn: С‚СЂР°РЅСЃРїРѕСЂС‚ Р·Р°РєСЂС‹С‚ Р±РµР· РѕС‚РІРµС‚Р°; РїСЂРёС‡РёРЅР° СѓС‚РѕС‡РЅСЏРµС‚СЃСЏ (РїРѕРІС‚РѕСЂРµРЅРѕ 5 СЂР°Р· Р·Р° 0.0 СЃ)

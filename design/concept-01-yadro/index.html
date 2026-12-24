@@ -1,0 +1,1363 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>NetCat — концепт «ЯДРО» · интерактивный прототип</title>
+  <!-- Каркас оконного хрома — общий для всех концептов; не изменяется -->
+  <link rel="stylesheet" href="../framework/base.css">
+  <!-- Стиль концепта «ЯДРО» -->
+  <link rel="stylesheet" href="theme.css">
+  <!-- Реальные раскладки вкладок «Подключение»/«Профили»/«Маршрутизация»:
+       только раскладка, подключается поверх theme.css -->
+  <link rel="stylesheet" href="theme-layout.css">
+</head>
+<body data-state="connected">
+
+  <!-- ==================================================
+       ОКНО ПРИЛОЖЕНИЯ 1120×890. Хром: «NetCat» слева,
+       семь вкладок по центру (как TabControl в WPF),
+       −/□/× справа. Тело переключается на месте,
+       подвал — баннер обновлений и статус-бар.
+       ================================================== -->
+  <div class="app-window" id="appWindow">
+
+    <div class="app-titlebar">
+      <span class="app-title">NetCat</span>
+
+      <div class="titlebar-nav">
+        <div class="tablist" role="tablist" aria-label="Разделы NetCat" id="tablist">
+          <button class="tab-btn" role="tab" id="tab-home" aria-selected="true" aria-controls="panel-home" data-tab="home">Подключение</button>
+          <button class="tab-btn" role="tab" id="tab-profiles" aria-selected="false" aria-controls="panel-profiles" data-tab="profiles" tabindex="-1">Профили</button>
+          <button class="tab-btn" role="tab" id="tab-routes" aria-selected="false" aria-controls="panel-routes" data-tab="routes" tabindex="-1">Маршрутизация</button>
+          <button class="tab-btn" role="tab" id="tab-zapret" aria-selected="false" aria-controls="panel-zapret" data-tab="zapret" tabindex="-1">Zapret</button>
+          <button class="tab-btn" role="tab" id="tab-modules" aria-selected="false" aria-controls="panel-modules" data-tab="modules" tabindex="-1">Модули</button>
+          <button class="tab-btn" role="tab" id="tab-settings" aria-selected="false" aria-controls="panel-settings" data-tab="settings" tabindex="-1">Настройки</button>
+          <button class="tab-btn" role="tab" id="tab-journal" aria-selected="false" aria-controls="panel-journal" data-tab="journal" tabindex="-1">Журнал</button>
+        </div>
+      </div>
+
+      <div class="win-buttons">
+        <button class="win-btn" id="btnMin" aria-label="Свернуть в трей">−</button>
+        <button class="win-btn" id="btnMax" aria-label="Развернуть">□</button>
+        <button class="win-btn close" id="btnClose" aria-label="Закрыть">✕</button>
+      </div>
+    </div>
+
+    <div class="app-body">
+      <div class="tab-host" id="tabHost">
+
+        <!-- Фоновые переливы: слой под панелями вкладок, тон по состоянию -->
+        <div class="aura-layer" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+
+        <!-- ================= ВКЛАДКА «ПОДКЛЮЧЕНИЕ» =================
+             Структура как в программе (инвентаризация §1):
+             кнопка-ядро, статус, профиль, режим, скорость,
+             карточки модулей 2×2, локальный эндпоинт. -->
+        <section class="tab-panel is-active" id="panel-home" role="tabpanel" aria-labelledby="tab-home" tabindex="0">
+          <div class="home-grid">
+          <div class="home-main">
+
+            <div class="home-hero">
+              <button class="core core--home core--connected" id="coreBtn"
+                      aria-label="VPN подключён: Финляндия, 28 миллисекунд. Нажмите, чтобы отключить.">
+                <span class="core-glow"></span>
+                <span class="core-fill"></span>
+                <span class="core-ring"></span>
+                <span class="core-arc"></span>
+                <span class="core-glyph" id="coreGlyph">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"
+                       stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 3l7 2.9v5.2c0 4.4-2.9 7.4-7 8.9-4.1-1.5-7-4.5-7-8.9V5.9L12 3z"/>
+                    <path d="M9 12.1l2.1 2.1 4-4.2"/>
+                  </svg>
+                </span>
+              </button>
+              <p class="core-label" id="coreLabel">Отключить VPN</p>
+            </div>
+
+            <div class="home-status">
+              <p class="vpn-status status--ok" id="vpnStatus">VPN подключён</p>
+              <p class="health-details" id="healthDetails">Профиль: Доступен · 28 мс</p>
+              <p class="profile-details" id="profileDetails">VLESS · sing-box · прямое подключение к VPN</p>
+            </div>
+
+            <div class="profile-row">
+              <select class="sel" id="profileSelect" aria-label="VPN-профиль">
+                <option selected>Finland · VLESS WebSocket · vless</option>
+                <option>Amsterdam №1 · VLESS · sing-box</option>
+                <option>Frankfurt №2 · Trojan · Xray</option>
+                <option>Stockholm №4 · VLESS · sing-box</option>
+                <option>Corp-OSVPN · OpenVPN</option>
+              </select>
+              <button class="btn" data-open="dlg-import">＋ Импорт</button>
+            </div>
+
+            <div class="mode-row">
+              <div class="switch-row">
+                <span class="name" id="tunLabel">VPN / TUN</span>
+                <button class="switch is-on" id="tunSwitch" role="switch" aria-checked="true"
+                        aria-labelledby="tunLabel"
+                        title="Для всего компьютера. Без TUN приложения настраиваются на локальный прокси вручную."></button>
+              </div>
+              <div class="fld" style="width:290px;">
+                <select class="sel" id="modeSelect" aria-label="Режим маршрутизации">
+                  <option selected>Весь трафик</option>
+                  <option>По правилам</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="stat-grid">
+              <div class="stat"><span class="stat-label">↓ Загрузка</span><span class="stat-value" id="spdDown">12,41 Мбит/с</span></div>
+              <div class="stat"><span class="stat-label">↑ Отдача</span><span class="stat-value" id="spdUp">3,10 Мбит/с</span></div>
+              <div class="stat"><span class="stat-label">HTTP-пинг</span><span class="stat-value" id="spdPing"
+                    title="Время HTTP-ответа через VPN после прогрева соединения. Это не ICMP-пинг до сервера.">28 мс</span></div>
+            </div>
+            <p class="endpoint">HTTP / SOCKS5 · 127.0.0.1:10808</p>
+          </div><!-- /home-main -->
+
+          <div class="home-side">
+            <div class="module-grid">
+              <div class="module-card">
+                <div class="set-row" style="border-top:0; padding-top:0;">
+                  <div>
+                    <span class="module-name">Zapret</span>
+                    <span class="set-sub" id="zapretStatus">Запущен: tls13-split · валидация пройдена</span>
+                  </div>
+                  <button class="switch switch--lg is-on" data-module="zapret" role="switch" aria-checked="true"
+                          aria-label="Включить или выключить Zapret"></button>
+                </div>
+                <div class="fld-row">
+                  <div class="fld">
+                    <label for="zapYouTube">YouTube</label>
+                    <select class="sel" id="zapYouTube" data-scenario="YouTube">
+                      <option>Через VPN</option><option selected>Через Zapret</option>
+                    </select>
+                  </div>
+                  <div class="fld">
+                    <label for="zapDiscord">Discord</label>
+                    <select class="sel" id="zapDiscord" data-scenario="Discord">
+                      <option selected>Через VPN</option><option>Через Zapret</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              <div class="module-card">
+                <div class="set-row" style="border-top:0; padding-top:0;">
+                  <div>
+                    <span class="module-name">Telegram</span>
+                    <span class="set-sub" id="telegramStatus">Работает · 127.0.0.1:1443</span>
+                  </div>
+                  <button class="switch switch--lg is-on" data-module="telegram" role="switch" aria-checked="true"
+                          aria-label="Включить или выключить Telegram WS proxy"></button>
+                </div>
+                <p class="panel-cap">WS proxy · Flowseal</p>
+                <div><button class="btn" id="tgConnectBtn">Подключить Telegram →</button></div>
+              </div>
+
+              <div class="module-card">
+                <div class="set-row" style="border-top:0; padding-top:0;">
+                  <div>
+                    <span class="module-name">OpenVPN</span>
+                    <span class="set-sub" id="openvpnStatus">OpenVPN отключён</span>
+                  </div>
+                  <button class="switch switch--lg" data-module="openvpn" role="switch" aria-checked="false"
+                          aria-label="Включить или выключить выбранный OpenVPN"></button>
+                </div>
+                <div class="fld">
+                  <label for="ovpnHomeSelect" title="Выбранный OpenVPN-профиль. Доменные маршруты на вкладке Маршрутизация.">OpenVPN-профиль</label>
+                  <select class="sel" id="ovpnHomeSelect">
+                    <option selected>Выберите OpenVPN-профиль…</option>
+                    <option>Corp-OSVPN</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="module-card">
+                <div class="set-row" style="border-top:0; padding-top:0;">
+                  <div>
+                    <span class="module-name">Tor</span>
+                    <span class="set-sub" id="torStatus">Tor выключен</span>
+                  </div>
+                  <button class="switch switch--lg" data-module="tor" role="switch" aria-checked="false"
+                          aria-label="Tor: самостоятельно без основного VPN или как транспорт до VPN"></button>
+                </div>
+                <p class="panel-cap" id="torMode">Tor не используется</p>
+                <div class="item-meta">
+                  <span id="torExit">Tor Exit IP: Не определён</span>
+                  <span id="torCountry">Страна: Не определена</span>
+                </div>
+                <div><button class="btn btn--link" data-tab-goto="settings">Настройки и диагностика →</button></div>
+              </div>
+            </div>
+          </div><!-- /home-side -->
+          </div><!-- /home-grid -->
+        </section>
+        <!-- ================= ВКЛАДКА «ПРОФИЛИ» ================= -->
+        <section class="tab-panel" id="panel-profiles" role="tabpanel" aria-labelledby="tab-profiles" tabindex="0" hidden>
+          <div class="panel-col">
+            <header class="tab-head">
+              <h2>Профили</h2>
+              <p class="tab-cap">Подписки, серверы и OpenVPN. Выберите профиль для редактирования или теста.</p>
+            </header>
+
+            <div class="btn-row">
+              <button class="btn btn--primary" data-open="dlg-import">＋ Импорт</button>
+              <button class="btn" data-open="dlg-profile-edit">Настроить</button>
+              <button class="btn btn--danger" id="btnDeleteProfile">Удалить</button>
+              <button class="btn" data-test="Тест выбранного">Тест выбранного</button>
+              <button class="btn" data-test="Тест всех">Тест всех</button>
+              <button class="btn" data-test="Трафик выбранного" title="Загрузка 128 КиБ, отправка 16 КиБ с проверкой эхо и 8 UDP STUN запросов через отдельный прокси профиля; для активного профиля также проверяется текущий TUN">Трафик выбранного</button>
+              <button class="btn" data-test="Трафик всех">Трафик всех</button>
+              <button class="btn" data-open="dlg-subscriptions">Подписки</button>
+            </div>
+
+            <!-- Список профилей — на всю ширину вкладки; выбранная
+                 карточка (текущий профиль) подсвечена акцентом.
+                 Структура карточки — Grid из MainWindow.xaml:
+                 имя+протокол | метка автосмены | колонка тестов. -->
+            <div class="card-list">
+              <div class="item-card profile-card is-selected">
+                <div class="prof-id">
+                  <span class="item-name">Finland · VLESS WebSocket</span>
+                  <div class="item-sub">vless · sing-box</div>
+                  <div class="item-sub">Моя подписка</div>
+                </div>
+                <div class="prof-mark"><span class="autoswitch-mark autoswitch-mark--on">↻ Автосмена</span></div>
+                <div class="prof-tests">
+                  <span class="item-sub">Последний HTTP-тест</span>
+                  <span class="prof-result t-ok">Доступен · 28 мс</span>
+                  <span class="item-sub">Последний тест SOCKS профиля</span>
+                  <span class="prof-result">ПРОЙДЕН · TCP ↓ ✓ ↑ ✓ · UDP 8/8</span>
+                  <div class="prof-actions">
+                    <button class="btn btn--sm" data-open="dlg-test-result">Подробности</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="item-card profile-card">
+                <div class="prof-id">
+                  <span class="item-name">Amsterdam №1</span>
+                  <div class="item-sub">VLESS · sing-box</div>
+                  <div class="item-sub">Моя подписка</div>
+                </div>
+                <div class="prof-mark"><span class="autoswitch-mark autoswitch-mark--on">↻ Автосмена</span></div>
+                <div class="prof-tests">
+                  <span class="item-sub">Последний HTTP-тест</span>
+                  <span class="prof-result t-ok">Доступен · 38 мс</span>
+                  <span class="item-sub">Последний тест SOCKS профиля</span>
+                  <span class="prof-result">ПРОЙДЕН · TCP ↓ ✓ ↑ ✓ · UDP 7/8</span>
+                  <div class="prof-actions">
+                    <button class="btn btn--sm" data-open="dlg-test-result">Подробности</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="item-card profile-card">
+                <div class="prof-id">
+                  <span class="item-name">Stockholm №4</span>
+                  <div class="item-sub">VLESS · sing-box</div>
+                  <div class="item-sub">Моя подписка</div>
+                </div>
+                <div class="prof-mark"><span class="autoswitch-mark autoswitch-mark--on">↻ Автосмена</span></div>
+                <div class="prof-tests">
+                  <span class="item-sub">Последний HTTP-тест</span>
+                  <span class="prof-result t-warn">Сервер не ответил вовремя</span>
+                  <span class="item-sub">Последний тест SOCKS профиля</span>
+                  <span class="prof-result">Не проверен</span>
+                  <div class="prof-actions">
+                    <button class="btn btn--sm" data-open="dlg-test-result">Подробности</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="item-card profile-card">
+                <div class="prof-id">
+                  <span class="item-name">Corp-OSVPN</span>
+                  <div class="item-sub">OpenVPN · OpenVPN</div>
+                  <div class="item-warn">Безопасность: старый OpenVPN-профиль без проверки подлинности сервера. Требуется миграция; исходный профиль не изменён.</div>
+                </div>
+                <div class="prof-mark"><span class="autoswitch-mark">Ручной выбор</span></div>
+                <div class="prof-tests">
+                  <span class="item-sub">Последний HTTP-тест</span>
+                  <span class="prof-result">Не проверен</span>
+                  <span class="item-sub">Последний тест SOCKS профиля</span>
+                  <span class="prof-result">Не проверен</span>
+                  <div class="prof-actions">
+                    <button class="btn btn--sm" data-open="dlg-test-result">Подробности</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Панель автотеста/автосмены — под списком, на всю ширину -->
+            <div class="panel">
+              <span class="panel-title">Автотест и автосмена</span>
+              <div class="auto-controls">
+                <label class="chk-row"><input type="checkbox" checked id="autoTestChk"> Автотест профилей</label>
+                <label class="chk-row"><input type="checkbox" checked id="autoSwitchChk"> Автоматическая смена</label>
+                <label for="autoInterval" title="Минимум 1 секунда; по умолчанию 15. Интервал отсчитывается после завершения предыдущей проверки.">Интервал, с (от 1)</label>
+                <input class="inp" id="autoInterval" type="text" inputmode="numeric" value="15" style="width:65px;">
+                <label for="autoFails">Ошибок подряд</label>
+                <input class="inp" id="autoFails" type="text" inputmode="numeric" value="3" style="width:50px;">
+              </div>
+              <p class="panel-cap">Автосмена: минимум две ошибки подряд, два успешных теста резервного профиля и пауза 2 минуты между переключениями. Скачок пинга сам по себе не вызывает смену. При выключенной автосмене профили не переключаются.</p>
+              <div class="btn-row" style="margin-top:12px;">
+                <button class="btn btn--primary" id="btnAutoSave">Сохранить настройки автопроверки и автосмены</button>
+              </div>
+            </div>
+          </div>
+        </section>
+        <!-- ================= ВКЛАДКА «МАРШРУТИЗАЦИЯ» ================= -->
+        <section class="tab-panel" id="panel-routes" role="tabpanel" aria-labelledby="tab-routes" tabindex="0" hidden>
+          <div class="panel-col">
+            <header class="tab-head">
+              <h2>Маршрутизация</h2>
+              <p class="tab-cap">По правилам: VPN только для заданных маршрутов, остальное напрямую. Весь трафик: VPN по умолчанию, правила задают исключения. Первое совпадение побеждает. Ваши правила выше встроенных маршрутов сервисов и доменов OpenVPN.</p>
+            </header>
+
+            <div class="panel-grid">
+              <div class="panel">
+                <div class="fld">
+                  <label for="commonMode">Общий режим</label>
+                  <select class="sel" id="commonMode">
+                    <option>По правилам</option>
+                    <option selected>Весь трафик</option>
+                  </select>
+                </div>
+                <p class="panel-cap">Весь трафик: VPN по умолчанию, «Напрямую» — обход VPN. По правилам: напрямую по умолчанию. Zapret и Telegram proxy сохраняют свои маршруты в обоих режимах. Ваши явные правила имеют приоритет.</p>
+              </div>
+              <div class="panel">
+                <div class="fld">
+                  <label for="physAdapter">Физический адаптер для прямого трафика</label>
+                  <select class="sel" id="physAdapter">
+                    <option selected>Автоматически</option>
+                    <option>Wi-Fi</option>
+                    <option>Ethernet</option>
+                  </select>
+                </div>
+                <p class="panel-cap">Без выбора адаптер определяется автоматически до запуска TUN.</p>
+              </div>
+            </div>
+
+            <div class="panel">
+              <span class="panel-title">Встроенные правила сервисов · оба режима</span>
+              <p class="panel-cap" style="color:var(--text-primary); margin-top:8px;">YouTube → Zapret; Discord → VPN</p>
+              <p class="panel-cap">Telegram: внешний SOCKS5, если выбран; иначе VPN или прямое подключение по галочке на вкладке «Модули». Если Zapret остановлен, выбранные для него сервисы идут напрямую. Ваше правило для приложения или домена имеет приоритет над этими настройками.</p>
+            </div>
+
+            <div class="panel">
+              <label class="chk-row"><input type="checkbox" checked id="prioChk"> <strong style="font-weight:600;">Приоритизация трафика</strong></label>
+              <p class="panel-cap">Первое совпадение в списке определяет приоритет. Явные маршруты и встроенные правила сервисов применяются раньше. Для ограничения скорости задайте лимит в Мбит/с.</p>
+              <div class="fld-row" style="margin-top:12px;">
+                <div class="fld" style="width:150px;">
+                  <label for="prioType" title="Тип элемента приоритета">Тип</label>
+                  <select class="sel" id="prioType"><option selected>Домен</option><option>Процесс</option></select>
+                </div>
+                <div class="fld" style="flex:1; min-width:110px;">
+                  <label for="prioValue" title="Домен или имя приложения, например youtube.com или chrome">Значение</label>
+                  <input class="inp" id="prioValue" type="text" placeholder="youtube.com или chrome">
+                </div>
+                <button class="btn btn--primary" id="btnPrioAdd">＋ Добавить</button>
+              </div>
+              <div class="card-list" id="prioList" style="margin-top:12px;">
+                <div class="item-card">
+                  <div class="item-main" style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+                    <span class="tag">Домен</span>
+                    <span class="item-name" style="font-size:13px;">youtube.com</span>
+                    <select class="sel" style="width:150px;" aria-label="Целевая скорость защищённого трафика. При заданном лимите цель не используется.">
+                      <option>720p · 8 Мбит/с</option>
+                      <option selected>1080p · 16 Мбит/с</option>
+                      <option>1440p · 32 Мбит/с</option>
+                    </select>
+                    <input class="inp" style="width:110px;" type="text" placeholder="Лимит, Мбит/с" aria-label="Лимит, Мбит/с. Пустое поле включает защиту трафика. Лимит от 1 Мбит/с ограничивает суммарную скорость в обе стороны.">
+                  </div>
+                  <div class="item-side" style="flex-direction:row;">
+                    <button class="btn prio-up" aria-label="Выше в списке — выше приоритет">↑</button>
+                    <button class="btn prio-down" aria-label="Ниже в списке — ниже приоритет">↓</button>
+                    <button class="btn prio-del" aria-label="Удалить элемент">✕</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="panel-grid">
+              <div class="panel">
+                <span class="panel-title">Домены напрямую через физическую сеть</span>
+                <textarea class="ta mono" rows="3" style="margin-top:8px;" aria-label="Домены напрямую через физическую сеть">router.lan
+nas.local</textarea>
+                <p class="panel-cap">Имена разрешаются через DNS физического адаптера, без FakeIP и публичной подмены DNS.</p>
+                <div class="fld" style="margin-top:10px;">
+                  <label for="directDns">DNS прямого трафика (пусто = DNS адаптера)</label>
+                  <input class="inp mono" id="directDns" type="text" placeholder="1.1.1.1">
+                </div>
+              </div>
+              <div class="panel">
+                <span class="panel-title">Домены через OpenVPN</span>
+                <textarea class="ta mono" rows="3" style="margin-top:8px;" aria-label="Домены через OpenVPN">intranet.corp</textarea>
+                <p class="panel-cap">При включённом VPN / TUN корпоративные домены работают через OpenVPN независимо от основного VPN. При выключенном OpenVPN эти домены обрабатываются обычными правилами маршрутизации NetCat и Windows. При выключенном TUN доступны только IP-маршруты OpenVPN; системный DNS не изменяется.</p>
+                <div class="fld" style="margin-top:10px;">
+                  <label for="ovpnDns">DNS OpenVPN (пусто = переданный сервером)</label>
+                  <input class="inp mono" id="ovpnDns" type="text" placeholder="10.10.0.1">
+                </div>
+              </div>
+            </div>
+
+            <div class="banner banner--danger banner--stack" id="conflictBanner">
+              <span><strong>Конфликт правил доменов</strong><br>Конфликт маршрутов: домен «site.example» указан одновременно для прямого выхода и через OpenVPN. Удалите дублирование перед применением.</span>
+            </div>
+
+            <div class="btn-row">
+              <button class="btn btn--primary" id="btnApplyRules">Применить правила</button>
+              <button class="btn" data-open="dlg-explain">Проверить маршрут</button>
+              <button class="btn" data-open="dlg-config">Показать конфигурацию</button>
+            </div>
+
+            <!-- Управление правилами: порядок = приоритет -->
+            <div class="btn-row">
+              <button class="btn btn--primary" data-open="dlg-rule">＋ Правило</button>
+              <button class="btn" data-confirm="exe">Добавить EXE</button>
+              <button class="btn" data-open="dlg-processes">Из запущенных</button>
+              <button class="btn" data-open="dlg-domains">Список доменов</button>
+              <button class="btn" id="btnPreset" title="Добавить в конец списка: блокировка рекламы, RU-сайты напрямую. Существующие правила сохраняются.">Добавить стандартный пресет</button>
+              <button class="btn" data-open="dlg-rule">Изменить</button>
+              <button class="btn btn--danger" data-confirm="rule-delete">Удалить</button>
+              <button class="btn" data-rule-move="up" aria-label="Поднять правило выше">↑</button>
+              <button class="btn" data-rule-move="down" aria-label="Опустить правило ниже">↓</button>
+            </div>
+
+            <!-- Список правил: перетаскивание за grip у левого края
+                 (мышь/тач) или стрелки ↑/↓ в focus на ручке. -->
+            <div class="rule-scroll">
+            <div class="card-list" id="ruleList">
+              <div class="item-card rule-card" data-rule>
+                <button class="rule-grip" type="button"><svg viewBox="0 0 10 16" fill="currentColor" aria-hidden="true"><circle cx="3" cy="3" r="1.4"/><circle cx="7" cy="3" r="1.4"/><circle cx="3" cy="8" r="1.4"/><circle cx="7" cy="8" r="1.4"/><circle cx="3" cy="13" r="1.4"/><circle cx="7" cy="13" r="1.4"/></svg></button>
+                <span class="rule-prio">№1</span>
+                <span class="sdot" aria-hidden="true"></span>
+                <div class="item-main">
+                  <span class="item-name">discord.com</span>
+                  <div class="item-sub">Домен и поддомены</div>
+                </div>
+                <span class="tag">Напрямую</span>
+                <button class="btn" data-open="dlg-rule">Изменить</button>
+              </div>
+              <div class="item-card rule-card" data-rule>
+                <button class="rule-grip" type="button"><svg viewBox="0 0 10 16" fill="currentColor" aria-hidden="true"><circle cx="3" cy="3" r="1.4"/><circle cx="7" cy="3" r="1.4"/><circle cx="3" cy="8" r="1.4"/><circle cx="7" cy="8" r="1.4"/><circle cx="3" cy="13" r="1.4"/><circle cx="7" cy="13" r="1.4"/></svg></button>
+                <span class="rule-prio">№2</span>
+                <span class="sdot" aria-hidden="true"></span>
+                <div class="item-main">
+                  <span class="item-name">Telegram</span>
+                  <div class="item-sub">Имя приложения</div>
+                </div>
+                <span class="tag tag--vpn">Через VPN</span>
+                <button class="btn" data-open="dlg-rule">Изменить</button>
+              </div>
+              <div class="item-card rule-card" data-rule>
+                <button class="rule-grip" type="button"><svg viewBox="0 0 10 16" fill="currentColor" aria-hidden="true"><circle cx="3" cy="3" r="1.4"/><circle cx="7" cy="3" r="1.4"/><circle cx="3" cy="8" r="1.4"/><circle cx="7" cy="8" r="1.4"/><circle cx="3" cy="13" r="1.4"/><circle cx="7" cy="13" r="1.4"/></svg></button>
+                <span class="rule-prio">№3</span>
+                <span class="sdot" aria-hidden="true"></span>
+                <div class="item-main">
+                  <span class="item-name">192.168.0.0/24</span>
+                  <div class="item-sub">IP-адрес / подсеть · Протокол: tcp · Порт: 445</div>
+                </div>
+                <span class="tag">Напрямую</span>
+                <button class="btn" data-open="dlg-rule">Изменить</button>
+              </div>
+              <div class="item-card rule-card" data-rule>
+                <button class="rule-grip" type="button"><svg viewBox="0 0 10 16" fill="currentColor" aria-hidden="true"><circle cx="3" cy="3" r="1.4"/><circle cx="7" cy="3" r="1.4"/><circle cx="3" cy="8" r="1.4"/><circle cx="7" cy="8" r="1.4"/><circle cx="3" cy="13" r="1.4"/><circle cx="7" cy="13" r="1.4"/></svg></button>
+                <span class="rule-prio">№4</span>
+                <span class="sdot" aria-hidden="true"></span>
+                <div class="item-main">
+                  <span class="item-name">category-ru</span>
+                  <div class="item-sub">GeoSite · группа доменов</div>
+                </div>
+                <span class="tag">Напрямую</span>
+                <button class="btn" data-open="dlg-rule">Изменить</button>
+              </div>
+              <div class="item-card rule-card" data-rule>
+                <button class="rule-grip" type="button"><svg viewBox="0 0 10 16" fill="currentColor" aria-hidden="true"><circle cx="3" cy="3" r="1.4"/><circle cx="7" cy="3" r="1.4"/><circle cx="3" cy="8" r="1.4"/><circle cx="7" cy="8" r="1.4"/><circle cx="3" cy="13" r="1.4"/><circle cx="7" cy="13" r="1.4"/></svg></button>
+                <span class="rule-prio">№5</span>
+                <span class="sdot sdot--off" title="Правило отключено" aria-hidden="true"></span>
+                <div class="item-main">
+                  <span class="item-name">C:\Program Files\Launcher\game.exe</span>
+                  <div class="item-sub">Путь к приложению · Правило отключено</div>
+                </div>
+                <span class="tag tag--vpn">Через VPN</span>
+                <button class="btn" data-open="dlg-rule">Изменить</button>
+              </div>
+            </div>
+            </div><!-- /rule-scroll -->
+          </div>
+        </section>
+        <!-- ================= ВКЛАДКА «ZAPRET» ================= -->
+        <section class="tab-panel" id="panel-zapret" role="tabpanel" aria-labelledby="tab-zapret" tabindex="0" hidden>
+          <div class="panel-col">
+            <header class="tab-head">
+              <h2>Zapret</h2>
+              <p class="tab-cap" id="zapretTabStatus">Запущен: tls13-split · валидация пройдена</p>
+            </header>
+
+            <div class="panel">
+              <div class="fld-row">
+                <div class="fld" style="width:180px;">
+                  <label for="zapYouTube2">YouTube</label>
+                  <select class="sel" id="zapYouTube2" data-scenario="YouTube">
+                    <option>Через VPN</option><option selected>Через Zapret</option>
+                  </select>
+                </div>
+                <div class="fld" style="width:180px;">
+                  <label for="zapDiscord2">Discord</label>
+                  <select class="sel" id="zapDiscord2" data-scenario="Discord">
+                    <option selected>Через VPN</option><option>Через Zapret</option>
+                  </select>
+                </div>
+                <button class="btn" id="btnApplyScenario">Применить сценарий</button>
+              </div>
+            </div>
+
+            <div class="btn-row">
+              <button class="btn" data-zap="Сделать активным">Сделать активным</button>
+              <button class="btn btn--primary" data-zap="Запустить выбранную">Запустить выбранную</button>
+              <button class="btn" data-zap="Остановить">Остановить</button>
+              <button class="btn" data-zap="Тест выбранной">Тест выбранной</button>
+              <button class="btn" data-zap="Автовыбор">Автовыбор</button>
+              <button class="btn" data-zap="Полная проверка всех стратегий">Полная проверка всех стратегий</button>
+              <button class="btn" id="btnAbortTest" disabled>Прервать тест</button>
+            </div>
+
+            <!-- Карточки стратегий — Grid из MainWindow.xaml:
+                 имя+метки+глубина+«История проверок» | YouTube | Discord.
+                 Свежие (не проверенные в текущем сценарии) — зелёной
+                 подсветкой, пока не выбраны. -->
+            <div class="card-list">
+              <div class="item-card strat-card">
+                <div class="strat-id">
+                  <div class="strat-nameline">
+                    <span class="item-name">tls13-split</span>
+                    <span class="strat-mark">★ Активный</span>
+                    <span class="strat-mark strat-mark--running">● Работает</span>
+                  </div>
+                  <div class="item-sub">Глубина проверки: HTTPS</div>
+                  <button class="btn btn--sm strat-history" data-open="dlg-test-result">История проверок</button>
+                </div>
+                <div class="strat-col"><span class="strat-label">YouTube</span><span class="strat-value">✓</span></div>
+                <div class="strat-col"><span class="strat-label">Discord</span><span class="strat-value">✓</span></div>
+              </div>
+              <div class="item-card strat-card">
+                <div class="strat-id">
+                  <div class="strat-nameline">
+                    <span class="item-name">general</span>
+                  </div>
+                  <div class="item-sub">Глубина проверки: HTTPS</div>
+                  <button class="btn btn--sm strat-history" data-open="dlg-test-result">История проверок</button>
+                </div>
+                <div class="strat-col"><span class="strat-label">YouTube</span><span class="strat-value">✓</span></div>
+                <div class="strat-col"><span class="strat-label">Discord</span><span class="strat-value">✓</span></div>
+              </div>
+              <div class="item-card strat-card strat-card--fresh">
+                <div class="strat-id">
+                  <div class="strat-nameline">
+                    <span class="item-name">fake</span>
+                  </div>
+                  <div class="item-sub">Глубина проверки: HTTPS</div>
+                  <button class="btn btn--sm strat-history" data-open="dlg-test-result">История проверок</button>
+                </div>
+                <div class="strat-col"><span class="strat-label">YouTube</span><span class="strat-value">—</span></div>
+                <div class="strat-col"><span class="strat-label">Discord</span><span class="strat-value">—</span></div>
+              </div>
+            </div>
+
+            <p class="panel-cap">Автовыбор проверяет стратегии по приоритету и останавливается на первой подтверждённой. Полная проверка проверяет все стратегии без переключения активной. HTTPS-тест не проверяет голос Discord и фактическое воспроизведение видео.</p>
+            <p class="panel-cap strat-scenario">YouTube → Через Zapret; Discord → Через VPN</p>
+            <p class="panel-cap">Лучший HTTPS результат: tls13-split</p>
+          </div>
+        </section>
+        <!-- ================= ВКЛАДКА «МОДУЛИ» ================= -->
+        <section class="tab-panel" id="panel-modules" role="tabpanel" aria-labelledby="tab-modules" tabindex="0" hidden>
+          <div class="panel-col">
+            <header class="tab-head">
+              <h2>Модули</h2>
+              <p class="tab-cap">Скачивание доступно через работающий VPN. Остановить компоненты нужно только перед установкой; повторное скачивание не потребуется.</p>
+            </header>
+
+            <div class="panel">
+              <div class="set-row" style="border-top:0; padding-top:0;">
+                <div>
+                  <span class="panel-title">Центр обновлений</span>
+                  <span class="set-sub" id="updateStatus">Выберите доступные обновления.</span>
+                </div>
+                <button class="btn btn--primary" id="btnCheckUpdates">Проверить обновления</button>
+              </div>
+              <label class="chk-row" style="margin-top:8px;"><input type="checkbox" checked id="autoCheckChk"> Проверять автоматически при запуске и каждые 6 часов</label>
+
+              <div class="card-list mod-list" style="margin-top:10px;">
+                <div class="mod-row">
+                  <input type="checkbox" checked title="Выбрать обновление" aria-label="Выбрать обновление sing-box">
+                  <div class="item-main">
+                    <span class="item-name">sing-box</span>
+                    <div class="item-sub">Маршрутизация · VPN-core</div>
+                  </div>
+                  <div class="mod-cell"><span class="mod-cell-label">Установлен</span><span class="mod-cell-value">1.12.0</span></div>
+                  <div class="mod-cell"><span class="mod-cell-label">Доступен</span><span class="mod-cell-value">1.12.3</span></div>
+                  <div class="mod-right"><span class="tag">Доступно обновление: 1.12.3</span></div>
+                </div>
+                <div class="mod-row">
+                  <input type="checkbox" checked title="Выбрать обновление" aria-label="Выбрать обновление Xray">
+                  <div class="item-main">
+                    <span class="item-name">Xray</span>
+                    <div class="item-sub">VPN-core</div>
+                  </div>
+                  <div class="mod-cell"><span class="mod-cell-label">Установлен</span><span class="mod-cell-value">26.2.5</span></div>
+                  <div class="mod-cell"><span class="mod-cell-label">Доступен</span><span class="mod-cell-value">26.2.6</span></div>
+                  <div class="mod-right"><span class="tag">Доступно обновление: 26.2.6</span></div>
+                </div>
+                <div class="mod-row">
+                  <input type="checkbox" disabled aria-label="NetCat: обновление не требуется">
+                  <div class="item-main">
+                    <span class="item-name">NetCat</span>
+                    <div class="item-sub">Программа · перезапуск после обновления</div>
+                  </div>
+                  <div class="mod-cell"><span class="mod-cell-label">Установлен</span><span class="mod-cell-value">1.14.2</span></div>
+                  <div class="mod-cell"><span class="mod-cell-label">Доступен</span><span class="mod-cell-value">1.14.2</span></div>
+                  <div class="mod-right">
+                    <span class="tag">Установлена актуальная версия</span>
+                    <button class="btn" id="btnGitHub">GitHub →</button>
+                  </div>
+                </div>
+                <div class="mod-row">
+                  <input type="checkbox" disabled aria-label="Обновление не требуется">
+                  <div class="item-main">
+                    <span class="item-name">Zapret</span>
+                    <div class="item-sub">Обход DPI</div>
+                  </div>
+                  <div class="mod-cell"><span class="mod-cell-label">Установлен</span><span class="mod-cell-value">2.9</span></div>
+                  <div class="mod-cell"><span class="mod-cell-label">Доступен</span><span class="mod-cell-value">2.9</span></div>
+                  <div class="mod-right"><span class="tag">Установлена актуальная версия</span></div>
+                </div>
+                <div class="mod-row">
+                  <input type="checkbox" disabled aria-label="Обновление не требуется">
+                  <div class="item-main">
+                    <span class="item-name">Telegram WS proxy</span>
+                    <div class="item-sub">Telegram · WS proxy</div>
+                  </div>
+                  <div class="mod-cell"><span class="mod-cell-label">Установлен</span><span class="mod-cell-value">1.7</span></div>
+                  <div class="mod-cell"><span class="mod-cell-label">Доступен</span><span class="mod-cell-value">1.7</span></div>
+                  <div class="mod-right"><span class="tag">Установлена актуальная версия</span></div>
+                </div>
+                <div class="mod-row">
+                  <input type="checkbox" disabled aria-label="Обновление не требуется">
+                  <div class="item-main">
+                    <span class="item-name">OpenVPN</span>
+                    <div class="item-sub">Корпоративный VPN · обновляется отдельно</div>
+                  </div>
+                  <div class="mod-cell"><span class="mod-cell-label">Установлен</span><span class="mod-cell-value">2.6_12</span></div>
+                  <div class="mod-cell"><span class="mod-cell-label">Доступен</span><span class="mod-cell-value">2.6_12</span></div>
+                  <div class="mod-right"><span class="tag">Установлена актуальная версия</span></div>
+                </div>
+                <div class="mod-row">
+                  <input type="checkbox" disabled aria-label="Обновление не требуется">
+                  <div class="item-main">
+                    <span class="item-name">Wintun</span>
+                    <div class="item-sub">Сетевой адаптер</div>
+                  </div>
+                  <div class="mod-cell"><span class="mod-cell-label">Установлен</span><span class="mod-cell-value">0.14.1</span></div>
+                  <div class="mod-cell"><span class="mod-cell-label">Доступен</span><span class="mod-cell-value">0.14.1</span></div>
+                  <div class="mod-right"><span class="tag">Установлена актуальная версия</span></div>
+                </div>
+                <div class="mod-row">
+                  <input type="checkbox" disabled aria-label="Обновление не требуется">
+                  <div class="item-main">
+                    <span class="item-name">Tor</span>
+                    <div class="item-sub">Встроенный Tor · TCP-транспорт до VPN</div>
+                  </div>
+                  <div class="mod-cell"><span class="mod-cell-label">Установлен</span><span class="mod-cell-value">15.0.5</span></div>
+                  <div class="mod-cell"><span class="mod-cell-label">Доступен</span><span class="mod-cell-value">15.0.5</span></div>
+                  <div class="mod-right"><span class="tag">Установлена актуальная версия</span></div>
+                </div>
+                <div class="mod-row">
+                  <input type="checkbox" disabled aria-label="Обновление не требуется">
+                  <div class="item-main">
+                    <span class="item-name">GeoIP</span>
+                    <div class="item-sub">Геоданные · страны и сети · Loyalsoldier</div>
+                  </div>
+                  <div class="mod-cell"><span class="mod-cell-label">Установлен</span><span class="mod-cell-value">2026.12.1</span></div>
+                  <div class="mod-cell"><span class="mod-cell-label">Доступен</span><span class="mod-cell-value">2026.12.1</span></div>
+                  <div class="mod-right"><span class="tag">Установлена актуальная версия</span></div>
+                </div>
+                <div class="mod-row">
+                  <input type="checkbox" disabled aria-label="Обновление не требуется">
+                  <div class="item-main">
+                    <span class="item-name">GeoSite</span>
+                    <div class="item-sub">Геоданные · группы доменов · Loyalsoldier</div>
+                  </div>
+                  <div class="mod-cell"><span class="mod-cell-label">Установлен</span><span class="mod-cell-value">2026.12.1</span></div>
+                  <div class="mod-cell"><span class="mod-cell-label">Доступен</span><span class="mod-cell-value">2026.12.1</span></div>
+                  <div class="mod-right"><span class="tag">Установлена актуальная версия</span></div>
+                </div>
+              </div>
+
+              <div class="btn-row" style="margin-top:12px;">
+                <button class="btn btn--primary" id="btnUpdateSelected" title="Скачать, проверить и установить выбранные обновления. Для обновления NetCat подключения будут остановлены и восстановлены автоматически.">Обновить выбранные</button>
+                <button class="btn" data-open="dlg-version" title="Zapret, Telegram WS proxy, sing-box и Xray">Выбрать версию…</button>
+                <button class="btn" disabled>Откат недоступен</button>
+                <button class="btn" id="btnPin">Закрепить текущую версию</button>
+              </div>
+              <p class="panel-cap">Проверка и скачивание не останавливают соединения. Для Zapret, Telegram WS proxy, sing-box и Xray можно выбрать конкретную версию. При установке сохраняется только одна предыдущая версия для отката. Неподтверждённый sing-box/Xray устанавливается только после отдельного предупреждения и явного подтверждения.</p>
+            </div>
+
+            <div class="panel">
+              <div class="set-row" style="border-top:0; padding-top:0;">
+                <span class="panel-title">Telegram · WS / MTProto-прокси</span>
+                <button class="switch switch--lg is-on" data-module="telegram" role="switch" aria-checked="true"
+                        aria-label="Включить или выключить Telegram WS proxy"></button>
+              </div>
+              <p class="panel-cap">Встроенный прокси работает на этом компьютере. Его адрес всегда 127.0.0.1; порт ниже используется и в службе, и в ссылке для Telegram.</p>
+              <div class="fld-row" style="margin-top:10px; align-items:flex-end;">
+                <div class="fld">
+                  <label>Локальный адрес</label>
+                  <span class="static-val mono">127.0.0.1</span>
+                </div>
+                <div class="fld" style="width:140px;">
+                  <label for="tgPort">Порт WS proxy</label>
+                  <input class="inp" id="tgPort" type="text" inputmode="numeric" value="1443">
+                </div>
+                <button class="btn" id="btnApplyTgPort">Применить порт</button>
+              </div>
+              <p class="panel-cap" id="telegramModulesStatus">Работает · 127.0.0.1:1443</p>
+              <div class="btn-row" style="margin-top:10px;">
+                <button class="btn btn--primary" id="tgConnectBtn2">Подключить Telegram →</button>
+                <button class="btn" id="btnCopyTgLink">Скопировать ссылку</button>
+              </div>
+              <p class="panel-cap" style="margin-top:10px;">Выбран внешний SOCKS5: 127.0.0.1:1080. Галочка ниже переключает на VPN и отключает внешний SOCKS5.</p>
+              <label class="chk-row"><input type="checkbox" checked id="tgVpnDefault"> Использовать VPN для Telegram по умолчанию, когда WS proxy выключен</label>
+              <p class="panel-cap">Без галочки — напрямую. Выбор галочки отключает внешний SOCKS5. Ваши правила имеют приоритет. После остановки WS отключите локальный прокси также в настройках самого Telegram: NetCat не может изменить настройки Telegram за вас.</p>
+
+              <details class="dlg-expander" id="tgSocksExpander">
+                <summary>Внешний SOCKS5 · отдельный сервер</summary>
+                <div class="dlg-expander-inner">
+                  <p class="panel-cap">Эти настройки относятся к вашему внешнему SOCKS5-серверу, а не к встроенному WS proxy. Они определяют маршрут Telegram в обоих режимах. При недоступности сервера автоматического перехода на VPN нет.</p>
+                  <label class="chk-row"><input type="checkbox" checked id="tgSocksChk"> Использовать внешний SOCKS5 вместо маршрута по умолчанию</label>
+                  <div class="fld-row">
+                    <div class="fld">
+                      <label for="tgSocksHost">SOCKS5-сервер</label>
+                      <input class="inp mono" id="tgSocksHost" type="text" value="127.0.0.1">
+                    </div>
+                    <div class="fld" style="width:140px;">
+                      <label for="tgSocksPort">Порт SOCKS5</label>
+                      <input class="inp" id="tgSocksPort" type="text" inputmode="numeric" value="1080">
+                    </div>
+                  </div>
+                  <button class="btn" id="btnApplySocksRoute">Применить маршрут SOCKS5</button>
+                </div>
+              </details>
+            </div>
+
+            <div class="panel">
+              <span class="panel-title">OpenVPN и Wintun</span>
+              <p class="panel-cap">OpenVPN и Wintun проверяются вместе с остальными модулями. Для совместимости используется ветка OpenVPN 2.6. Системная служба OpenVPN не требуется.</p>
+              <div class="btn-row" style="margin-top:10px;">
+                <button class="btn" id="btnOpenModulesFolder">Открыть папку модулей</button>
+              </div>
+            </div>
+          </div>
+        </section>
+        <!-- ================= ВКЛАДКА «НАСТРОЙКИ» ================= -->
+        <section class="tab-panel" id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" tabindex="0" hidden>
+          <div class="panel-col">
+            <header class="tab-head">
+              <h2>Настройки</h2>
+            </header>
+
+            <div class="panel">
+              <span class="panel-title">Обновления NetCat</span>
+              <p class="panel-cap" style="margin-top:8px;" id="publisherTrust">Сертификат NetCat ещё не добавлен в доверенные.</p>
+              <p class="panel-cap mono" style="font-size:10.5px;">SHA256: 3FA2 9C11 D470 856E 0B9D 44F7 AA13 5C28 61E0 90DB 7745 F302 8E6C D154 72AB</p>
+              <div class="btn-row" style="margin-top:10px;">
+                <button class="btn" id="btnTrustCert">Доверять сертификату NetCat</button>
+                <button class="btn" id="btnSaveCert">Сохранить сертификат…</button>
+                <button class="btn" id="btnRemoveTrust" disabled>Удалить доверие</button>
+              </div>
+              <label class="chk-row" style="margin-top:12px;"><input type="checkbox" id="autoUpdateChk"> Автоматически устанавливать обновления NetCat</label>
+              <p class="panel-cap">После добавления сертификата NetCat проверяет обновления при запуске и каждые 6 часов. Установка ждёт завершения текущих операций, автоматически останавливает подключения и восстанавливает их после перезапуска. Закреплённая версия NetCat не обновляется. Нужен запуск с правами администратора.</p>
+            </div>
+
+            <div class="panel">
+              <span class="panel-title">Tor</span>
+              <p class="panel-cap" style="margin-top:8px;">Tor включается одним переключателем на главном экране. С основным VPN — транспорт до сервера, без него — самостоятельная маршрутизация через тот же TUN. Глобальный Tor имеет приоритет над индивидуальным front proxy; выключение восстанавливает внешний SOCKS/HTTP или прямой транспорт. OpenVPN остаётся независимым.</p>
+              <p class="panel-cap">Самостоятельный Tor передаёт TCP и защищённый DNS. UDP, ICMP и другие протоколы для маршрута Proxy блокируются; явные Direct-правила сохраняются. Hysteria2/TUIC через Tor не поддерживаются.</p>
+              <div class="set-row" style="margin-top:10px;">
+                <div style="display:flex; align-items:baseline; gap:14px;">
+                  <span class="item-name" id="torSettingsStatus">Выключен</span>
+                  <span class="set-sub" id="torBootstrap">Bootstrap: 0%</span>
+                </div>
+              </div>
+              <div class="progress" role="progressbar" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100" aria-label="Bootstrap Tor"><span id="torProgress" style="width:0%;"></span></div>
+              <p class="panel-cap" id="torProcessDetails">Tor 15.0.5 · процесс остановлен</p>
+              <p class="panel-cap" id="torDiagnosticDetails">Этап: Выключен · Control: ожидание · SOCKS: ожидание<br>Прошло с запуска: 0 с.</p>
+              <div class="fld" style="margin-top:12px; max-width:420px;">
+                <label for="torBridges">Мосты Tor</label>
+                <select class="sel" id="torBridges">
+                  <option>Без мостов</option>
+                  <option>Комплектные мосты obfs4</option>
+                  <option>Собственные мосты</option>
+                  <option selected>Автоматически: напрямую, затем obfs4, Snowflake и Meek</option>
+                </select>
+              </div>
+              <textarea class="ta mono" rows="3" style="margin-top:10px;" title="Один мост (IP:порт, obfs4, snowflake или meek_lite) на строку; значения хранятся в защищённых настройках NetCat" placeholder="Один мост (IP:порт, obfs4, snowflake или meek_lite) на строку" aria-label="Собственные мосты Tor"></textarea>
+              <div class="btn-row" style="margin-top:12px;">
+                <button class="btn" id="btnFetchBridges">Получить obfs4-мосты Tor Project</button>
+                <button class="btn" id="btnApplyBridges">Применить мосты</button>
+                <button class="btn" id="btnStartTor">Запустить Tor</button>
+                <button class="btn" id="btnRestartTor" disabled>Перезапустить Tor</button>
+                <button class="btn" id="btnStopTor" disabled>Остановить Tor</button>
+                <button class="btn" disabled>Проверить VPN через Tor</button>
+              </div>
+              <p class="panel-cap" style="margin-top:10px;">Tor готовность и реальная передача VPN проверяются отдельно.</p>
+              <p class="panel-cap">Диагностика Tor записывается в общий журнал без cookie, паролей и адресов собственных мостов.</p>
+            </div>
+            <div class="panel">
+              <span class="panel-title">Оформление</span>
+              <div class="set-row" style="margin-top:10px;">
+                <span>Размер интерфейса</span>
+                <div style="display:flex; align-items:center; gap:12px;">
+                  <input type="range" min="70" max="130" step="5" value="100" id="scaleSlider" aria-label="Размер интерфейса">
+                  <span style="font-size:13px; font-variant-numeric:tabular-nums; width:44px;" id="scaleLabel">100%</span>
+                </div>
+              </div>
+              <p class="panel-cap">70–130% относительно масштаба Windows. Размер меняется сразу и сохраняется автоматически для следующего запуска.</p>
+              <p class="panel-cap">Выберите фон и акцент. Панели сохраняют оттенок фона без резкого переключения темы; подписи автоматически подстраиваются для читаемости.</p>
+              <div class="panel-grid" style="margin-top:12px;">
+                <div class="fld">
+                  <label>Основной цвет</label>
+                  <div class="color-preview" style="background:#0A0D13;"></div>
+                  <span class="panel-cap mono" style="font-size:11px;">#0A0D13</span>
+                  <button class="btn" data-open="dlg-color">Выбрать фон…</button>
+                </div>
+                <div class="fld">
+                  <label>Акцентный цвет</label>
+                  <div class="color-preview" style="background:#5B8CFF;"></div>
+                  <span class="panel-cap mono" style="font-size:11px;">#5B8CFF</span>
+                  <button class="btn" data-open="dlg-color">Выбрать акцент…</button>
+                </div>
+              </div>
+              <div class="set-row" style="margin-top:6px;">
+                <span>Яркость панелей относительно фона</span>
+                <div style="display:flex; align-items:center; gap:12px;">
+                  <input type="range" min="-20" max="20" step="1" value="0" id="brightSlider" aria-label="Яркость панелей относительно фона" title="Влево — темнее фона, вправо — светлее. Контраст подписей сохраняется автоматически.">
+                  <span style="font-size:13px; font-variant-numeric:tabular-nums; width:44px;" id="brightLabel">±0%</span>
+                </div>
+              </div>
+              <div class="set-row">
+                <span>Повышенная контрастность подписей</span>
+                <button class="switch switch--lg" id="contrastSwitch" role="switch" aria-checked="false" aria-label="Повышенная контрастность подписей"></button>
+              </div>
+              <p class="panel-cap">Акцент в заливках сохраняется. Цвет текста на кнопках и вкладках корректируется отдельно, чтобы бледный акцент оставался читаемым.</p>
+              <p class="panel-cap">Все изменения оформления сохраняются автоматически.</p>
+              <div class="btn-row" style="margin-top:12px;">
+                <button class="btn">Светлая основа</button>
+                <button class="btn">Тёмная основа</button>
+                <button class="btn">Сбросить оформление</button>
+              </div>
+            </div>
+
+            <div class="panel">
+              <span class="panel-title">Поведение</span>
+              <div class="set-row" style="margin-top:10px;">
+                <span>При закрытии сворачивать в трей</span>
+                <button class="switch switch--lg is-on" id="traySwitch" role="switch" aria-checked="true" aria-label="При закрытии сворачивать в трей"></button>
+              </div>
+              <div class="set-row">
+                <span>Восстанавливать подключения при запуске</span>
+                <button class="switch switch--lg is-on" role="switch" aria-checked="true" aria-label="Восстанавливать подключения при запуске"></button>
+              </div>
+              <div class="set-row">
+                <span>Запускать NetCat при входе в Windows</span>
+                <button class="switch switch--lg" id="autostartSwitch" role="switch" aria-checked="false" aria-label="Запускать NetCat при входе в Windows"></button>
+              </div>
+              <p class="panel-cap" id="autostartStatus">Автозапуск выключен</p>
+              <div class="fld" style="margin-top:12px;">
+                <label for="testUrl">Адрес HTTP-теста</label>
+                <input class="inp mono" id="testUrl" type="text" value="https://www.gstatic.com/generate_204">
+              </div>
+              <div class="fld-row">
+                <div class="fld" style="width:110px;">
+                  <label for="testTimeout">Таймаут, секунд</label>
+                  <input class="inp" id="testTimeout" type="text" inputmode="numeric" value="10">
+                </div>
+                <div class="fld" style="width:150px;">
+                  <label for="socksPort">Локальный HTTP/SOCKS порт NetCat</label>
+                  <input class="inp" id="socksPort" type="text" inputmode="numeric" value="10808">
+                </div>
+              </div>
+              <div><button class="btn" id="btnSaveSettings">Сохранить</button></div>
+            </div>
+
+            <div class="demo-panel">
+              <div class="demo-head">
+                <span class="panel-title">Состояния ядра</span>
+                <span class="demo-tag">Демо прототипа</span>
+              </div>
+              <p class="panel-cap">В программе состояния приходят от движка; в прототипе переключите их вручную.</p>
+              <div class="btn-row" style="margin-top:10px;">
+                <button class="btn btn--sm" data-set-state="idle">Выключено</button>
+                <button class="btn btn--sm" data-set-state="connecting">Подключение</button>
+                <button class="btn btn--sm" data-set-state="connected">Подключено</button>
+                <button class="btn btn--sm" data-set-state="error">Ошибка</button>
+                <button class="btn btn--sm" data-set-state="offline">Нет сети</button>
+              </div>
+            </div>
+          </div>
+        </section>
+        <!-- ================= ВКЛАДКА «ЖУРНАЛ» ================= -->
+        <section class="tab-panel" id="panel-journal" role="tabpanel" aria-labelledby="tab-journal" tabindex="0" hidden>
+          <div class="panel-col">
+            <header class="tab-head">
+              <h2>Диагностика</h2>
+              <p class="tab-cap">Сетевые состояния и результаты проверок. Ссылки с параметрами доступа и секреты скрываются.</p>
+            </header>
+
+            <div class="btn-row">
+              <button class="btn" data-journal="Физический адаптер: Wi-Fi; DNS: 1.1.1.1, 8.8.8.8. Прямые локальные домены используют этот DNS.">Проверить физический DNS</button>
+              <button class="btn" data-confirm="cleanup">Очистить временные ресурсы</button>
+              <button class="btn" data-journal="Повторная попытка восстановления сети запущена.">Повторить восстановление сети</button>
+              <button class="btn" data-journal="Все подключения остановлены">Остановить все подключения</button>
+              <button class="btn" data-journal="Открыто через обычную оболочку Windows.">Открыть diagnostic.log</button>
+              <button class="btn" data-journal="Папка журнала открыта в Проводнике.">Открыть папку журнала</button>
+            </div>
+
+            <!-- Служебные строки: результат очистки ресурсов и последнее
+                 действие журнала (ResourceCleanupSummary / JournalActionStatus) -->
+            <p class="panel-cap" id="journalCleanupSummary">Результат: успешно.</p>
+            <p class="panel-cap" id="journalActionStatus">Все подключения остановлены.</p>
+
+            <div class="log" id="journalLog" role="log" aria-label="Журнал событий">
+              <div><span class="log-time">14:03:22.114</span>  Профиль: Finland · VLESS WebSocket — доступен, 28 мс</div>
+              <div><span class="log-time">14:03:20.902</span>  Фоновый тест: Amsterdam №1</div>
+              <div><span class="log-time">14:03:11.377</span>  VPN подключён · проверяю TUN…</div>
+              <div><span class="log-time">14:03:09.540</span>  TUN запущен (Wintun)</div>
+              <div><span class="log-time">14:02:58.410</span>  Профиль выбран: Finland · VLESS WebSocket</div>
+              <div><span class="log-time">14:02:41.003</span>  Автотест: Stockholm №4 — сервер не ответил вовремя (2 ошибки подряд)</div>
+              <div><span class="log-time">14:02:30.884</span>  Правило изменено. Применяю маршрутизацию…</div>
+              <div><span class="log-time">14:02:12.251</span>  Запущен: tls13-split</div>
+              <div><span class="log-time">14:01:55.617</span>  Сеть: хост недоступен (повторено 3 раза за 12 с)</div>
+              <div><span class="log-time">14:01:40.002</span>  Готово</div>
+            </div>
+            <p class="log-metrics" id="logMetrics">12 строк/с · пропущено 0</p>
+          </div>
+        </section>
+
+      </div><!-- /tab-host -->
+
+      <!-- Подвал: баннер обновлений (Conditional) и статус-бар -->
+      <div class="win-footer">
+        <div class="banner" id="updateBanner">
+          <span><strong>Доступны обновления: 2.</strong> sing-box и Xray.</span>
+          <button class="btn btn--sm" data-tab-goto="modules">Открыть «Модули»</button>
+        </div>
+        <div class="statusbar">
+          <div class="statusbar-lines">
+            <span class="sb-main" id="statusLine1">Профиль выбран</span>
+            <span class="sb-test" id="statusLine2">Тесты не запущены</span>
+          </div>
+          <button class="btn btn--sm" id="btnCancelOp" disabled>Отменить операцию</button>
+          <button class="btn btn--sm" id="btnStopTest" disabled>Остановить тест</button>
+        </div>
+      </div>
+
+    </div><!-- /app-body -->
+    <!-- ================= ДИАЛОГИ — оверлеи поверх окна =================
+         Затемнение + панель; закрытие по ×, Esc и клику по фону. -->
+    <div class="overlay-root" id="overlayRoot" hidden>
+      <div class="overlay-dim" id="overlayDim"></div>
+
+      <div class="dialog" id="dlg-import" role="dialog" aria-modal="true" aria-labelledby="dlg-import-title" hidden>
+        <div class="dialog-head">
+          <span id="dlg-import-title">Импорт профилей</span>
+          <button class="x-btn" data-close aria-label="Закрыть диалог">✕</button>
+        </div>
+        <div class="dialog-body">
+          <div class="fld">
+            <label for="impName">Название группы / подписки</label>
+            <input class="inp" id="impName" type="text" value="Моя подписка">
+          </div>
+          <div class="fld">
+            <label for="impUrl">URL подписки, ссылки или sing-box JSON</label>
+            <textarea class="ta mono" id="impUrl" rows="4" placeholder="https://…/subscribe…&#10;vless://…&#10;или вставьте JSON"></textarea>
+          </div>
+          <label class="chk-row"><input type="checkbox" checked> Сохранить URL как обновляемую подписку</label>
+          <label class="chk-row"><input type="checkbox"> Дополнительно: разрешить HTTP и локальную сеть для этой подписки (небезопасно)</label>
+          <div class="btn-row">
+            <button class="btn">Выбрать файлы (.ovpn, .json, .txt)</button>
+          </div>
+          <p class="dlg-note">После чтения откроется список найденных профилей. Адрес подписки хранится зашифрованно для текущего пользователя Windows.</p>
+        </div>
+        <div class="dialog-foot">
+          <button class="btn" data-close>Отмена</button>
+          <button class="btn btn--primary" data-close>Прочитать и проверить</button>
+        </div>
+      </div>
+
+      <div class="dialog" id="dlg-profile-edit" role="dialog" aria-modal="true" aria-labelledby="dlg-profile-edit-title" hidden>
+        <div class="dialog-head">
+          <span id="dlg-profile-edit-title">Настройка профиля</span>
+          <button class="x-btn" data-close aria-label="Закрыть диалог">✕</button>
+        </div>
+        <div class="dialog-body">
+          <div class="fld-row">
+            <div class="fld" style="flex:1;">
+              <label for="profName">Название</label>
+              <input class="inp" id="profName" type="text" value="Finland · VLESS WebSocket">
+            </div>
+            <div class="fld" style="flex:2;">
+              <label for="profServer">Сервер</label>
+              <input class="inp mono" id="profServer" type="text" value="fi1.example.net">
+            </div>
+            <div class="fld" style="width:110px;">
+              <label for="profPort">Порт</label>
+              <input class="inp" id="profPort" type="text" inputmode="numeric" value="443">
+            </div>
+          </div>
+          <div class="fld" style="width:180px;">
+            <label for="profCore">Ядро</label>
+            <select class="sel" id="profCore"><option selected>sing-box</option><option>Xray</option></select>
+          </div>
+          <div class="fld">
+            <label for="profJson">Конфигурация outbound (JSON)</label>
+            <textarea class="ta mono" id="profJson" rows="5">{ "type": "vless", "server": "fi1.example.net", "server_port": 443 }</textarea>
+          </div>
+
+          <details class="dlg-expander" open>
+            <summary>Дополнительно</summary>
+            <div class="dlg-expander-inner">
+              <div class="fld">
+                <label for="frontMode">Подключение к VPN-серверу</label>
+                <select class="sel" id="frontMode">
+                  <option>Напрямую</option>
+                  <option selected>SOCKS5</option>
+                  <option>HTTP CONNECT</option>
+                  <option>Встроенный Tor</option>
+                </select>
+              </div>
+              <div class="fld-row">
+                <div class="fld" style="flex:1;">
+                  <label for="frontHost">Адрес промежуточного прокси</label>
+                  <input class="inp mono" id="frontHost" type="text" value="127.0.0.1">
+                </div>
+                <div class="fld" style="width:130px;">
+                  <label for="frontPort">Порт промежуточного прокси</label>
+                  <input class="inp" id="frontPort" type="text" inputmode="numeric" value="10808">
+                </div>
+              </div>
+              <div class="fld-row">
+                <div class="fld" style="flex:1;">
+                  <label for="frontUser">Имя пользователя прокси (необязательно)</label>
+                  <input class="inp" id="frontUser" type="text">
+                </div>
+                <div class="fld" style="flex:1;">
+                  <label for="frontPass">Пароль прокси (пусто — сохранить прежний)</label>
+                  <input class="inp" id="frontPass" type="password">
+                </div>
+              </div>
+              <label class="chk-row"><input type="checkbox"> Удалить сохранённые логин и пароль прокси</label>
+              <div class="fld">
+                <label for="frontExe">EXE локального прокси (пусто — определить по владельцу порта)</label>
+                <input class="inp mono" id="frontExe" type="text" placeholder="C:\...\xray.exe">
+              </div>
+              <div class="btn-row">
+                <button class="btn" id="btnFrontTest">Проверить прокси и TCP до VPN</button>
+              </div>
+              <p class="dlg-note" id="frontTestNote">HTTP CONNECT не шифрует трафик до прокси; TCP-транспорты VLESS/VMess/Trojan работают поверх SOCKS5.</p>
+            </div>
+          </details>
+
+          <label class="chk-row"><input type="checkbox" checked> Участвовать в автосмене основного VPN</label>
+          <p class="dlg-note">Активный VPN-профиль сначала проверяется отдельно. Изменения сохраняются только после успешного переключения. Работающий OpenVPN перед редактированием нужно остановить.</p>
+        </div>
+        <div class="dialog-foot">
+          <button class="btn" data-close>Отмена</button>
+          <button class="btn btn--primary" data-close>Сохранить</button>
+        </div>
+      </div>
+      <div class="dialog" id="dlg-rule" role="dialog" aria-modal="true" aria-labelledby="dlg-rule-title" hidden>
+        <div class="dialog-head">
+          <span id="dlg-rule-title">Правило маршрутизации</span>
+          <button class="x-btn" data-close aria-label="Закрыть диалог">✕</button>
+        </div>
+        <div class="dialog-body">
+          <div class="fld">
+            <label for="ruleWhat">Что направить</label>
+            <select class="sel" id="ruleWhat">
+              <option selected>Домен</option>
+              <option>Приложение</option>
+              <option>IP / подсеть</option>
+              <option>GeoSite · группа доменов</option>
+              <option>GeoIP · страна / сеть</option>
+            </select>
+          </div>
+          <div class="fld">
+            <label for="ruleValue">Домен, приложение, подсеть или категория геоданных</label>
+            <input class="inp mono" id="ruleValue" type="text" value="youtube.com">
+          </div>
+          <p class="dlg-note">GeoSite: youtube, category-ru, category-ads-all. GeoIP: ru, telegram. Также можно вставить geosite:youtube или geoip:ru. Базы обновляются на вкладке «Модули».</p>
+          <div class="fld">
+            <label for="ruleWhere">Куда направлять</label>
+            <select class="sel" id="ruleWhere">
+              <option>Напрямую</option>
+              <option selected>Через VPN</option>
+              <option>Через OpenVPN</option>
+              <option>Заблокировать</option>
+            </select>
+          </div>
+
+          <details class="dlg-expander" open>
+            <summary>Дополнительно</summary>
+            <div class="dlg-expander-inner">
+              <div class="fld">
+                <label for="ruleKind">Точный тип совпадения</label>
+                <select class="sel" id="ruleKind">
+                  <option selected>Домен и поддомены</option>
+                  <option>Точный домен</option>
+                  <option>Имя приложения</option>
+                  <option>Путь к приложению</option>
+                  <option>IP-адрес / подсеть</option>
+                  <option>GeoSite · группа доменов</option>
+                  <option>GeoIP · страна / сеть</option>
+                </select>
+              </div>
+              <div class="fld-row">
+                <div class="fld" style="flex:1;">
+                  <label for="ruleTransport">Транспорт (пусто — любой)</label>
+                  <select class="sel" id="ruleTransport"><option></option><option>tcp</option><option>udp</option></select>
+                </div>
+                <div class="fld" style="flex:1;">
+                  <label for="rulePort">Порт назначения (пусто — любой)</label>
+                  <input class="inp" id="rulePort" type="text" inputmode="numeric">
+                </div>
+              </div>
+              <label class="chk-row"><input type="checkbox" checked> Правило включено</label>
+              <p class="dlg-note">Правило срабатывает, когда все заполненные условия совпадают. Поддомены совпадают автоматически.</p>
+            </div>
+          </details>
+        </div>
+        <div class="dialog-foot">
+          <button class="btn" data-close>Отмена</button>
+          <button class="btn btn--primary" data-close>Сохранить</button>
+        </div>
+      </div>
+
+      <div class="dialog" id="dlg-subscriptions" role="dialog" aria-modal="true" aria-labelledby="dlg-subscriptions-title" hidden>
+        <div class="dialog-head">
+          <span id="dlg-subscriptions-title">Подписки</span>
+          <button class="x-btn" data-close aria-label="Закрыть диалог">✕</button>
+        </div>
+        <div class="dialog-body">
+          <div class="fld">
+            <label for="subPick">Подписка</label>
+            <select class="sel" id="subPick">
+              <option selected>Моя подписка</option>
+              <option>Рабочая (corp)</option>
+            </select>
+          </div>
+          <div class="fld" style="max-width:280px;">
+            <label for="subInterval">Интервал обновления, часов (0 — вручную)</label>
+            <input class="inp" id="subInterval" type="text" inputmode="numeric" value="12">
+          </div>
+          <label class="chk-row"><input type="checkbox"> Дополнительно: разрешить HTTP и локальную сеть (небезопасно)</label>
+          <label class="chk-row"><input type="checkbox"> Сбросить исключения вручную удалённых профилей</label>
+          <p class="dlg-note">Скрытых профилей (удалённых ранее): 3</p>
+          <div class="btn-row">
+            <button class="btn" id="btnRestoreHidden">Восстановить скрытые профили подписки</button>
+            <button class="btn" id="btnUpdateSubNow">Обновить выбранную сейчас</button>
+            <button class="btn" data-confirm="sub-delete">Удалить подписку и её профили</button>
+          </div>
+          <p class="dlg-note">Обновление не удаляет выбранные вами профили; отклонённые и исключённые пользователем записи остаются нетронутыми.</p>
+        </div>
+        <div class="dialog-foot">
+          <button class="btn btn--primary" data-close>Закрыть</button>
+        </div>
+      </div>
+      <div class="dialog dialog--compact" id="dlg-test-result" role="dialog" aria-modal="true" aria-labelledby="dlg-test-result-title" hidden>
+        <div class="dialog-head">
+          <span id="dlg-test-result-title">Результат проверки</span>
+          <button class="x-btn" data-close aria-label="Закрыть диалог">✕</button>
+        </div>
+        <div class="dialog-body">
+          <div class="log">
+            <div><span class="log-time">19.12 14:03:22</span> · sing-box · HTTP-ответ получен за 28 мс</div>
+            <div><span class="log-time">19.12 13:58:10</span> · sing-box · HTTP-ответ получен за 29 мс</div>
+            <div><span class="log-time">19.12 13:52:44</span> · Передача данных: TCP ↓ ✓ ↑ ✓ · UDP 8/8</div>
+          </div>
+        </div>
+        <div class="dialog-foot"><button class="btn btn--primary" data-close>Закрыть</button></div>
+      </div>
+
+      <div class="dialog dialog--compact" id="dlg-processes" role="dialog" aria-modal="true" aria-labelledby="dlg-processes-title" hidden>
+        <div class="dialog-head">
+          <span id="dlg-processes-title">Запущенные приложения</span>
+          <button class="x-btn" data-close aria-label="Закрыть диалог">✕</button>
+        </div>
+        <div class="dialog-body">
+          <div class="fld-row">
+            <input class="inp" type="text" placeholder="Поиск по названию, пути или PID" aria-label="Поиск" style="flex:1;">
+            <button class="btn">Обновить</button>
+          </div>
+          <label class="chk-row"><input type="checkbox"> Показывать фоновые процессы</label>
+          <p class="dlg-note">42 приложения · двойной клик — добавить</p>
+          <div class="item-card" style="padding:9px 12px;"><div class="item-main"><span class="item-name" style="font-size:13px;">Telegram Desktop</span><div class="item-sub">PID 5124</div></div></div>
+          <div class="item-card" style="padding:9px 12px;"><div class="item-main"><span class="item-name" style="font-size:13px;">Discord</span><div class="item-sub">PID 2216</div></div></div>
+          <select class="sel" aria-label="Маршрут"><option>Напрямую</option><option>Через VPN</option><option>Через OpenVPN</option><option>Блокировать</option></select>
+        </div>
+        <div class="dialog-foot">
+          <button class="btn" data-close>Отмена</button>
+          <button class="btn btn--primary" data-close>Добавить выбранные</button>
+        </div>
+      </div>
+
+      <div class="dialog dialog--compact" id="dlg-domains" role="dialog" aria-modal="true" aria-labelledby="dlg-domains-title" hidden>
+        <div class="dialog-head">
+          <span id="dlg-domains-title">Список доменов</span>
+          <button class="x-btn" data-close aria-label="Закрыть диалог">✕</button>
+        </div>
+        <div class="dialog-body">
+          <textarea class="ta mono" rows="3" placeholder="Один домен / URL на строку" aria-label="Один домен / URL на строку"></textarea>
+          <select class="sel" aria-label="Маршрут"><option>Напрямую</option><option>Через VPN</option><option>Через OpenVPN</option><option>Заблокировать</option></select>
+          <button class="btn">Прочитать domains.lst / txt</button>
+          <p class="dlg-note">Можно добавить категории: geosite:youtube, geosite:category-ru, geoip:ru.</p>
+        </div>
+        <div class="dialog-foot">
+          <button class="btn" data-close>Отмена</button>
+          <button class="btn btn--primary" data-close>Добавить</button>
+        </div>
+      </div>
+
+      <div class="dialog dialog--compact" id="dlg-explain" role="dialog" aria-modal="true" aria-labelledby="dlg-explain-title" hidden>
+        <div class="dialog-head">
+          <span id="dlg-explain-title">Проверить правило</span>
+          <button class="x-btn" data-close aria-label="Закрыть диалог">✕</button>
+        </div>
+        <div class="dialog-body">
+          <div class="fld-row">
+            <div class="fld" style="flex:1;"><label for="explainDomain">Домен / IP</label><input class="inp mono" id="explainDomain" type="text" value="youtube.com"></div>
+            <div class="fld" style="width:90px;"><label for="explainTransport">Транспорт</label><select class="sel" id="explainTransport"><option>tcp</option><option>udp</option></select></div>
+            <div class="fld" style="width:80px;"><label for="explainPort">Порт</label><input class="inp" id="explainPort" type="text" value="443"></div>
+          </div>
+          <div class="fld"><label for="explainApp">Приложение / полный путь</label><input class="inp mono" id="explainApp" type="text"></div>
+          <p class="dlg-note" style="color:var(--ok);">Правило #3: category-ru → Напрямую; DNS физического адаптера. Это расчёт правил, не проверка сетевой доступности.</p>
+        </div>
+        <div class="dialog-foot"><button class="btn btn--primary" id="btnExplainRun">Проверить</button></div>
+      </div>
+
+      <div class="dialog dialog--compact" id="dlg-config" role="dialog" aria-modal="true" aria-labelledby="dlg-config-title" hidden>
+        <div class="dialog-head">
+          <span id="dlg-config-title">Предпросмотр конфигурации</span>
+          <button class="x-btn" data-close aria-label="Закрыть диалог">✕</button>
+        </div>
+        <div class="dialog-body">
+          <p class="dlg-note">Конфигурация содержит параметры профиля. Она не записывается в репозиторий и не отправляется в журнал.</p>
+          <div class="log">{ "route": { "rules": [ { "domain": "youtube.com", "action": "block" } ] } }</div>
+        </div>
+        <div class="dialog-foot"><button class="btn btn--primary" data-close>Закрыть</button></div>
+      </div>
+
+      <div class="dialog dialog--compact" id="dlg-version" role="dialog" aria-modal="true" aria-labelledby="dlg-version-title" hidden>
+        <div class="dialog-head">
+          <span id="dlg-version-title">Версия модуля</span>
+          <button class="x-btn" data-close aria-label="Закрыть диалог">✕</button>
+        </div>
+        <div class="dialog-body">
+          <p class="dlg-note">Установлена: 1.12.0</p>
+          <select class="sel" aria-label="Версия из официальных releases"><option>1.12.3 (релиз)</option><option>1.12.2 (релиз)</option><option>1.12.1 (релиз)</option></select>
+          <div class="fld"><label for="versionTag">Точный тег / номер версии</label><input class="inp mono" id="versionTag" type="text" placeholder="v1.12.3"></div>
+          <label class="chk-row"><input type="checkbox"> Закрепить выбранную версию после установки</label>
+          <p class="dlg-note">NetCat хранит текущую и одну предыдущую версию. Старый release при необходимости скачивается заново.</p>
+          <button class="btn btn--link" data-open="dlg-force">Демо: принудительная установка без подписанного пакета</button>
+        </div>
+        <div class="dialog-foot"><button class="btn btn--primary" data-close>Установить</button></div>
+      </div>
+
+      <div class="dialog dialog--compact" id="dlg-force" role="dialog" aria-modal="true" aria-labelledby="dlg-force-title" hidden>
+        <div class="dialog-head">
+          <span id="dlg-force-title">Принудительная установка VPN-core</span>
+          <button class="x-btn" data-close aria-label="Закрыть диалог">✕</button>
+        </div>
+        <div class="dialog-body">
+          <p class="dlg-note">sing-box 1.12.3 получен из официального upstream.</p>
+          <p class="dlg-danger">Для этой версии нет подписанного compatibility-пакета NetCat.</p>
+          <p class="dlg-note">Перед заменой NetCat проверит SHA-256 upstream-архива, состав staging runtime и совместимость с генерируемой конфигурацией. Текущая версия останется единственной предыдущей версией для отката.</p>
+        </div>
+        <div class="dialog-foot"><button class="btn btn--primary" data-close>Установить принудительно</button></div>
+      </div>
+
+      <div class="dialog dialog--compact" id="dlg-color" role="dialog" aria-modal="true" aria-labelledby="dlg-color-title" hidden>
+        <div class="dialog-head">
+          <span id="dlg-color-title">Акцентный цвет</span>
+          <button class="x-btn" data-close aria-label="Закрыть диалог">✕</button>
+        </div>
+        <div class="dialog-body">
+          <p class="dlg-note">Выберите оттенок, затем яркость и насыщенность</p>
+          <div class="color-field" role="application" aria-label="Насыщенность и яркость. Стрелки изменяют цвет."></div>
+          <input type="range" min="0" max="360" step="1" value="222" style="width:100%;" aria-label="Оттенок цвета">
+          <div class="swatch-row">
+            <div class="swatch"><span>Текущий цвет</span><i style="background:#5B8CFF;"></i></div>
+            <div class="swatch"><span>Выбранный цвет</span><i style="background:#5B8CFF;"></i></div>
+          </div>
+          <div class="preset-chips">
+            <button class="chip">Синий</button><button class="chip">Фиолетовый</button><button class="chip">Терракота</button><button class="chip">Зелёный</button><button class="chip">Розовый</button><button class="chip">Золотой</button>
+          </div>
+        </div>
+        <div class="dialog-foot">
+          <button class="btn" data-close>Отмена</button>
+          <button class="btn btn--primary" data-close>Выбрать цвет</button>
+        </div>
+      </div>
+
+      <div class="dialog dialog--compact" id="dlg-confirm" role="alertdialog" aria-modal="true" aria-labelledby="dlg-confirm-title" hidden>
+        <div class="dialog-head">
+          <span id="dlg-confirm-title">Подтверждение</span>
+          <button class="x-btn" data-close aria-label="Закрыть диалог">✕</button>
+        </div>
+        <div class="dialog-body">
+          <p id="dlgConfirmText"></p>
+        </div>
+        <div class="dialog-foot">
+          <button class="btn" data-close>Отмена</button>
+          <button class="btn" data-close>Нет</button>
+          <button class="btn btn--primary" data-close>Да</button>
+        </div>
+      </div>
+
+    </div><!-- /overlay-root -->
+  </div><!-- /app-window -->
+  <!-- ==================================================
+       СИМУЛЯЦИЯ СИСТЕМНОГО ТРЕЯ (демо): значок внизу экрана.
+       Щелчок — открыть окно; правый щелчок или кнопка — меню
+       с переключателями модулей и выходом.
+       ================================================== -->
+  <div class="tray-dock">
+    <div class="tray-menu" id="trayMenu" role="menu" aria-label="Меню трея NetCat" hidden>
+      <div class="tray-item" role="menuitem" tabindex="0" data-tray="open">Открыть NetCat</div>
+      <div class="tray-sep"></div>
+      <div class="tray-item" role="menuitemcheckbox" tabindex="0" data-tray="vpn"><span class="tick">✓</span>VPN</div>
+      <div class="tray-item" role="menuitemcheckbox" tabindex="0" data-tray="openvpn"><span class="tick"></span>OpenVPN</div>
+      <div class="tray-item" role="menuitemcheckbox" tabindex="0" data-tray="tor"><span class="tick"></span>Tor</div>
+      <div class="tray-item" role="menuitemcheckbox" tabindex="0" data-tray="zapret"><span class="tick">✓</span>Zapret</div>
+      <div class="tray-item" role="menuitemcheckbox" tabindex="0" data-tray="telegram"><span class="tick">✓</span>Telegram · WS proxy</div>
+      <div class="tray-sep"></div>
+      <div class="tray-item" role="menuitem" tabindex="0" data-tray="exit">Полностью выйти</div>
+    </div>
+    <button class="tray-pill" id="trayPill" title="NetCat — открыть щелчком" aria-label="NetCat в трее: открыть щелчком, меню — клавишей контекстного вызова">
+      <span class="tray-dot" aria-hidden="true"></span>
+      <span class="tray-name">NetCat</span>
+      <span class="tray-menu-hint" id="trayMenuBtn" role="button" tabindex="0" aria-label="Меню трея">⋯</span>
+    </button>
+  </div>
+
+  <!-- Подпись концепта (класс из base.css) -->
+  <div class="concept-caption">NetCat · концепт A «ЯДРО» — интерактивный прототип, 19.12.2026</div>
+
+  <script src="app.js"></script>
+</body>
+</html>

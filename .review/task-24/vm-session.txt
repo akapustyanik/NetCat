@@ -1,0 +1,17 @@
+﻿
+
+CSUser         : 
+Explorer       : 0
+Qwinsta        : СЕАНС               ПОЛЬЗОВАТЕЛЬ                 ИД  СОСТОЯНИЕ   ТИП        УСТРОЙСТВО 
+                  console                                             1  Подключено
+PSComputerName : localhost
+RunspaceId     : 65ae98e7-7b1e-4ae7-b96c-712a68553b52
+
+
+
+
+Status        
+------        
+Слияние дисков
+
+

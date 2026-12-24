@@ -28,7 +28,7 @@ try {
     & (Join-Path $PSScriptRoot 'Write-PackageManifest.ps1') -Folder $taskOutput
     Move-Item -LiteralPath $taskOutput -Destination $taskDestination
     Write-Host "Created release folder: $taskDestination"
-    
+
     $reviewZip = Join-Path $taskRoot "artifacts/$BuildName-review.zip"
     if (Test-Path -LiteralPath $reviewZip) { Remove-Item -LiteralPath $reviewZip -Force }
     if (Test-Path -LiteralPath ($reviewZip + '.sha256')) { Remove-Item -LiteralPath ($reviewZip + '.sha256') -Force }

@@ -44,6 +44,13 @@ public sealed class OpenVpnRetryController : IOpenVpnRetryController
         TimeSpan.FromSeconds(60)
     ];
 
+    // NET-4a: an exhausted budget keeps a slow recheck deadline instead of
+    // sleeping forever — "the server came back on its own" is the most common
+    // transient recovery and the only one the system could not observe.
+    // Two hours: a maintenance-scale heartbeat, slower than every backoff
+    // step — the recheck supplements the schedule, it does not extend it.
+    public static readonly TimeSpan DefaultExhaustedRecheckDelay = TimeSpan.FromHours(2);
+
     public OpenVpnRetryController(TimeSpan[]? backoffSchedule = null, int maxRetries = 4)
     {
         this.backoffSchedule = (backoffSchedule ?? DefaultBackoffSchedule).ToArray();
@@ -65,7 +72,16 @@ public sealed class OpenVpnRetryController : IOpenVpnRetryController
                 return false;
             }
 
-            if (State is OpenVpnRetryState.SuspendedFatal or OpenVpnRetryState.SuspendedAuth or OpenVpnRetryState.WaitingForRelevantChange)
+            if (State is OpenVpnRetryState.SuspendedFatal or OpenVpnRetryState.SuspendedAuth)
+            {
+                return false;
+            }
+
+            // NET-4a: WaitingForRelevantChange stays sticky (no deadline) for
+            // physical-network and manual-retry waits, but an exhausted budget
+            // leaves a recheck deadline — once it arrives, the attempt is due.
+            if (State == OpenVpnRetryState.WaitingForRelevantChange &&
+                !(NextAttemptAt.HasValue && now >= NextAttemptAt.Value))
             {
                 return false;
             }
@@ -110,6 +126,10 @@ public sealed class OpenVpnRetryController : IOpenVpnRetryController
             NextAttemptAt = null;
             LastError = null;
             LastFailureClass = OpenVpnFailureClass.None;
+            // NET-4b: a successful manual retry consumes the grant — otherwise
+            // one manual success disabled the 5/15/60 schedule for every later
+            // disconnect until the key changes or the VPN is toggled off/on.
+            manualAttempt = false;
             notify = StateChanged;
         }
         notify?.Invoke(OpenVpnRetryState.Connected);
@@ -146,10 +166,20 @@ public sealed class OpenVpnRetryController : IOpenVpnRetryController
                 case OpenVpnFailureClass.RemoteTemporary:
                 case OpenVpnFailureClass.Unknown:
                 default:
-                    if (manualAttempt || AttemptCount >= maxRetries)
+                    if (manualAttempt)
                     {
+                        // A granted manual retry is a one-shot chance: its
+                        // failure returns to the sticky wait without a deadline.
                         State = OpenVpnRetryState.WaitingForRelevantChange;
                         NextAttemptAt = null;
+                    }
+                    else if (AttemptCount >= maxRetries)
+                    {
+                        // NET-4a: budget exhausted — keep a slow recheck deadline
+                        // so a server that returns on its own is eventually
+                        // observed instead of waiting for a user trigger.
+                        State = OpenVpnRetryState.WaitingForRelevantChange;
+                        NextAttemptAt = now + DefaultExhaustedRecheckDelay;
                     }
                     else
                     {
@@ -248,7 +278,7 @@ public static class OpenVpnFailureClassifier
             text.Contains("missing module", StringComparison.OrdinalIgnoreCase) ||
             text.Contains("tampered", StringComparison.OrdinalIgnoreCase) ||
             ex is InvalidDataException ||
-            ex is FileNotFoundException)
+            ex is FileNotFoundException or DirectoryNotFoundException)
         {
             return OpenVpnFailureClass.DeterministicLocalFatal;
         }

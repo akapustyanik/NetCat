@@ -1,0 +1,5 @@
+﻿L374: **Test:** `tests\NetCat.Tests\ReviewFixesTask8Tests.cs` (3 теста, R5 per-task; паттерн ReviewFixesTask4Tests). (a) порт 0 → FormatException до первого await → `await ToggleTelegram
+L392: **Test:** RED-базовая линия (Step 1, до правки): `.review\task-9\red.txt` — `ReentrantExitDuringUpdateDrainLosesShutdownProof` FAIL `IOException «Подключения NetCat не удалось безо
+L581: **Test (новый `tests\NetCat.Tests\ReviewFixesTask19Tests.cs` — 130 строк, 6 тестов, CRLF/без BOM, TDD; паттерны ReviewFixesTask8Tests (internal-хелпер App + wiring по source-text) 
+L596: **Test (новый `tests\NetCat.Tests\ReviewFixesTask20Tests.cs`, 127 строк, 6 тестов, CRLF/без BOM; TDD; паттерны ReviewFixesTask8Tests (c) — source-text ассерты + Candidate10Tests.St
+L611: **Test (новый файл `tests\NetCat.Tests\ReviewFixesTask22Tests.cs` — 90 строк, 5 тестов, CRLF/без BOM, TDD; паттерн ReviewFixesTask19Tests — internal-хелпер App + wiring по source-t

@@ -37,7 +37,7 @@ public sealed class ColorPickerWindow : Window
         void PickHue(MouseEventArgs e)
         {
             var track = hue.Template.FindName("PART_Track", hue) as Track;
-            var inset = (track?.Thumb?.ActualWidth ?? 18) / 2;
+            var inset = (track?.Thumb?.ActualWidth ?? 24) / 2;
             hue.Value = hue.Maximum * Math.Clamp((e.GetPosition(hue).X - inset) / Math.Max(1, hue.ActualWidth - inset * 2), 0, 1);
         }
         hue.PreviewMouseLeftButtonDown += (_, e) => { hue.Focus(); hue.CaptureMouse(); PickHue(e); e.Handled = true; };

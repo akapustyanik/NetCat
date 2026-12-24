@@ -1,0 +1,29 @@
+﻿  ╨Ю╨┐╤А╨╡╨┤╨╡╨╗╨╡╨╜╨╕╨╡ ╨┐╤А╨╛╨╡╨║╤В╨╛╨▓ ╨┤╨╗╤П ╨▓╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜╨╕╤П...
+  ╨Т╤Б╨╡ ╨┐╤А╨╛╨╡╨║╤В╤Л ╨╛╨▒╨╜╨╛╨▓╨╗╨╡╨╜╤Л ╨┤╨╗╤П ╨▓╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜╨╕╤П.
+  NetCat.Core -> D:\MyNetCat_v1.0\src\NetCat.Core\bin\Debug\net8.0-windows\NetCat.Core.dll
+  NetCat.Engine -> D:\MyNetCat_v1.0\src\NetCat.Engine\bin\Debug\net8.0-windows\NetCat.Engine.dll
+  NetCat.Updater -> D:\MyNetCat_v1.0\src\NetCat.Updater\bin\Debug\net8.0-windows\NetCat.Updater.dll
+  NetCat.Network -> D:\MyNetCat_v1.0\src\NetCat.Network\bin\Debug\net8.0-windows\NetCat.Network.dll
+  NetCat.UI -> D:\MyNetCat_v1.0\src\NetCat.UI\bin\Debug\net8.0-windows\NetCat.dll
+  NetCat.LifetimeProbe -> D:\MyNetCat_v1.0\tests\NetCat.LifetimeProbe\bin\Debug\net8.0-windows\NetCat.LifetimeProbe.dll
+  NetCat.Tests -> D:\MyNetCat_v1.0\tests\NetCat.Tests\bin\Debug\net8.0-windows\NetCat.Tests.dll
+╨в╨╡╤Б╤В╨╛╨▓╤Л╨╣ ╨╖╨░╨┐╤Г╤Б╨║ ╨┤╨╗╤П D:\MyNetCat_v1.0\tests\NetCat.Tests\bin\Debug\net8.0-windows\NetCat.Tests.dll (.NETCoreApp,Version=v8.0)
+╨Ю╨▒╤Й╨╡╨╡ ╨║╨╛╨╗╨╕╤З╨╡╤Б╤В╨▓╨╛ ╤В╨╡╤Б╤В╨╛╨▓╤Л╤Е ╤Д╨░╨╣╨╗╨╛╨▓ (1), ╤Б╨╛╨╛╤В╨▓╨╡╤В╤Б╤В╨▓╤Г╤О╤Й╨╕╤Е ╤Г╨║╨░╨╖╨░╨╜╨╜╨╛╨╝╤Г ╤И╨░╨▒╨╗╨╛╨╜╤Г.
+dotnet : [xUnit.net 00:00:02.36]     NetCat.Tests.ReviewFakeUpdateTests.ReentrantExitDuringUpdateDrainLosesShutdownProo
+f [FAIL]
+строка:1 знак:178
++ ... +) { $out = dotnet test tests\NetCat.Tests\NetCat.Tests.csproj --filt ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([xUnit.net 00:0...ownProof [FAIL]:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+  ╨Э╨╡ ╨┐╤А╨╛╨╣╨┤╨╡╨╜ NetCat.Tests.ReviewFakeUpdateTests.ReentrantExitDuringUpdateDrainLosesShutdownProof [890 ms]
+  ╨б╨╛╨╛╨▒╤Й╨╡╨╜╨╕╨╡ ╨╛╨▒ ╨╛╤И╨╕╨▒╨║╨╡:
+   System.IO.IOException : ╨Я╨╛╨┤╨║╨╗╤О╤З╨╡╨╜╨╕╤П NetCat ╨╜╨╡ ╤Г╨┤╨░╨╗╨╛╤Б╤М ╨▒╨╡╨╖╨╛╨┐╨░╤Б╨╜╨╛ ╨╛╤Б╤В╨░╨╜╨╛╨▓╨╕╤В╤М. ╨Ю╨▒╨╜╨╛╨▓╨╗╨╡╨╜╨╕╨╡ ╨╛╤В╨╝╨╡╨╜╨╡╨╜╨╛.
+  ╨в╤А╨░╤Б╤Б╨╕╤А╨╛╨▓╨║╨░ ╤Б╤В╨╡╨║╨░:
+     at NetCat.Updater.PortableUpdate.RequireSuccessfulShutdown(UpdateJob job, Nullable`1 exitCode) in D:\MyNetCat_v1.0\src\NetCat.Updater\PortableUpdate.cs:line 142
+   at NetCat.Tests.ReviewFakeUpdateTests.ReentrantExitDuringUpdateDrainLosesShutdownProof() in D:\MyNetCat_v1.0\tests\NetCat.Tests\ReviewFakeUpdateTests.cs:line 113
+--- End of stack trace from previous location ---
+
+╨Э╨╡ ╨┐╤А╨╛╨╣╨┤╨╡╨╜!: ╨╜╨╡ ╨┐╤А╨╛╨╣╨┤╨╡╨╜╨╛     1, ╨┐╤А╨╛╨╣╨┤╨╡╨╜╨╛     1, ╨┐╤А╨╛╨┐╤Г╤Й╨╡╨╜╨╛     0, ╨▓╤Б╨╡╨│╨╛     2, ╨┤╨╗╨╕╤В╨╡╨╗╤М╨╜╨╛╤Б╤В╤М 1 s. - NetCat.Tests.dll (net8.0)
+

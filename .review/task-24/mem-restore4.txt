@@ -1,0 +1,5 @@
+﻿SHUTDOWN_SENT
+SET_OK iter=2
+verify Startup=8388608000 Min=2147483648 Max=8589934592 Dynamic=True
+START_SENT
+GUEST_UP iter=0 explorer=1 user=WIN-7I3AC7OTADD\astra

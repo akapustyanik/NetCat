@@ -148,7 +148,7 @@ public sealed class Candidate28HandoffTests
         await routes.Start(linkB);
         var profile = new Profile { Id = profileId, Protocol = "openvpn", AllowPublicPushedRoutes = true, LearnedRoutes = linkB.LearnedRoutes.ToList() };
         var settings = new AppSettings { Profiles = [profile], OpenVpnProfileId = profile.Id };
-        using var sidecar = new OpenVpnSidecar(Path.Combine(RoutingTests.FindRoot(), "bin", "sing-box", "sing-box.exe"), Path.Combine(routes.Root, "sidecar"), routes.Leases);
+        using var sidecar = new OpenVpnSidecar(Path.Combine(RoutingTests.ModuleRoot, "sing-box", "sing-box.exe"), Path.Combine(routes.Root, "sidecar"), routes.Leases);
 
         await sidecar.ApplyAsync(settings, linkB, default, () => true);
         Assert.True(sidecar.Active);
@@ -267,4 +267,3 @@ public sealed class Candidate28UpdaterTests
             Assert.Contains("автообновление пока недоступно", check.Status);
     }
 }
-

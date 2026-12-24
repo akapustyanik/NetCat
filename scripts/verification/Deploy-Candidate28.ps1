@@ -20,7 +20,7 @@ try {
         $evidenceDir = Join-Path $targetDir 'evidence'
         New-Item -ItemType Directory -Force $workDir | Out-Null
         New-Item -ItemType Directory -Force $evidenceDir | Out-Null
-        
+
         # Check if site-a exists in older acceptance folder
         $oldSiteA = 'C:\NetCat-C27-acceptance\site-a.txt'
         if (-not (Test-Path $oldSiteA)) { $oldSiteA = 'C:\NetCat-C26-acceptance\site-a.txt' }

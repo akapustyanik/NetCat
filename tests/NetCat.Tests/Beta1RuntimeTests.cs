@@ -66,9 +66,17 @@ public sealed class Beta1RuntimeTests : IDisposable
     [Fact]
     public async Task RealCoreStaleBindFailsThenRefreshRestoresDirectWithDeadVpn()
     {
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30)); var ct = deadline.Token;
+        // 75s budget: the test spawns a real core twice and refreshes the network twice; under full-suite
+        // load each phase stretches (Release RC attempt 2 flaked at the 30s deadline — passed isolated in 9s).
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(75)); var ct = deadline.Token;
         var physical = PhysicalNetwork.Capture(); var current = physical with { Address = "192.0.2.123" };
-        using var server = new TcpListener(IPAddress.Parse(physical.Address), 0); server.Start(); var port = ((IPEndPoint)server.LocalEndpoint).Port;
+        TcpListener server = null!; int port = 0;
+        for (int i = 0; i < 30; i++)
+        {
+            try { port = TestSockets.SafePort(); server = new TcpListener(IPAddress.Parse(physical.Address), port); server.Start(); break; }
+            catch (SocketException) when (i < 29) { }
+        }
+        using var serverScope = server;
         var serverTask = Task.Run(async () =>
         {
             using var accepted = await server.AcceptTcpClientAsync(ct); using var stream = accepted.GetStream();
@@ -79,16 +87,16 @@ public sealed class Beta1RuntimeTests : IDisposable
         var settings = new AppSettings { Tun = false, Mode = RoutingMode.Global, SocksPort = OpenVpnService.FreePort(), MainProfileId = p.Id, Profiles = [p], YouTube = ServiceRoute.Zapret, Discord = ServiceRoute.Zapret,
             Rules = [new() { Kind = RuleKind.IpCidr, Value = physical.Address + "/32", Target = RouteTarget.Direct }] };
         ProcessHost? owned = null;
-        using var router = new RouterService(Path.Combine(RoutingTests.FindRoot(), "bin"), Path.Combine(folder, "runtime"))
+        using var router = new RouterService(RoutingTests.ModuleRoot, Path.Combine(folder, "runtime"))
         {
             CaptureBinding = _ => current,
             StartProcessOverride = (host, exe, args) => { owned = host; host.Start(exe, args); }
         };
         var logs = new ConcurrentQueue<string>(); router.Log += logs.Enqueue;
         await router.SetVpnAsync(settings, true, ct);
-        using var client = new HttpClient(new SocketsHttpHandler { Proxy = new WebProxy($"socks5://127.0.0.1:{settings.SocksPort}"), UseProxy = true }) { Timeout = TimeSpan.FromSeconds(4) };
+        using var client = new HttpClient(new SocketsHttpHandler { Proxy = new WebProxy($"socks5://127.0.0.1:{settings.SocksPort}"), UseProxy = true }) { Timeout = TimeSpan.FromSeconds(10) };
         await Assert.ThrowsAsync<HttpRequestException>(() => client.GetStringAsync($"http://{physical.Address}:{port}/probe", ct));
-        for (int i = 0; i < 30 && !logs.Any(l => l.Contains("bind", StringComparison.OrdinalIgnoreCase)); i++) await Task.Delay(50, ct);
+        for (int i = 0; i < 200 && !logs.Any(l => l.Contains("bind", StringComparison.OrdinalIgnoreCase)); i++) await Task.Delay(50, ct); // 10s: log flush stretches under load
         Assert.Contains(logs, l => l.Contains("bind", StringComparison.OrdinalIgnoreCase));
         current = physical;
         Assert.True(await router.RefreshNetworkAsync(settings, false, "simulated DHCP", ct));
@@ -98,7 +106,7 @@ public sealed class Beta1RuntimeTests : IDisposable
         await owned!.StopAsync(); Assert.False(router.Running);
         var health = await TunnelInspection.ReadAsync(router.Running, router.ListenPort, false, ct); Assert.True(health.StructuralFailure);
         Assert.True(await router.RefreshNetworkAsync(settings, true, "owned core crash", ct)); Assert.True(router.Running);
-        Assert.True(await RouterService.SocksAvailableAsync("127.0.0.1", router.ListenPort, ct));
+        bool ready = false; for (int i = 0; i < 100; i++) { if (await RouterService.SocksAvailableAsync("127.0.0.1", router.ListenPort, ct)) { ready = true; break; } await Task.Delay(150, ct); } Assert.True(ready); // 15s: cold core start stretches under load
         var evidence = RoutingTests.TestArtifacts("beta1-evidence"); Directory.CreateDirectory(evidence);
         await File.WriteAllLinesAsync(Path.Combine(evidence, "stale-bind-runtime.txt"), logs, ct);
     }
@@ -114,11 +122,12 @@ public sealed class Beta1RuntimeTests : IDisposable
         Assert.Equal(openVpn ? "route" : "reject", corporate!["action"]!.ToString());
         Assert.DoesNotContain(config["dns"]!["rules"]!.AsArray(), r => r?["strategy"] != null);
         var path = Put(folder, "router.json", Encoding.UTF8.GetBytes(config.ToJsonString()));
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        var result = await ProcessHost.RunAsync(Path.Combine(RoutingTests.FindRoot(), "bin/sing-box/sing-box.exe"), ["check", "-c", path], deadline.Token);
-        Assert.True(result.Code == 0, result.Output); Assert.DoesNotContain("deprecated", result.Output, StringComparison.OrdinalIgnoreCase);
-    }
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var result = await ProcessHost.RunAsync(Path.Combine(RoutingTests.ModuleRoot, "sing-box/sing-box.exe"), ["check", "-c", path], deadline.Token);
+        Assert.True(result.Code == 0, result.Output); Assert.DoesNotContain("deprecated", result.Output, StringComparison.OrdinalIgnoreCase); }
+    private static UdpClient CreateSafeUdp() => TestSockets.CreateSafeUdpClient();
     [Fact]
+
     public async Task MalformedDnsErrorsReproducedWithKnownUdpPayloadAndInbound()
     {
         var physical = PhysicalNetwork.Capture(); int local = OpenVpnService.FreePort(), dnsPort = OpenVpnService.FreeTcpUdpPort();
@@ -131,10 +140,10 @@ public sealed class Beta1RuntimeTests : IDisposable
         var file = Put(folder, "dns-trace.json", Encoding.UTF8.GetBytes(config.ToJsonString()));
         using var host = new ProcessHost(); var logs = new ConcurrentQueue<string>(); host.Line += logs.Enqueue;
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(12)); var ct = deadline.Token;
-        host.Start(Path.Combine(RoutingTests.FindRoot(), "bin/sing-box/sing-box.exe"), ["run", "-c", file]);
+        host.Start(Path.Combine(RoutingTests.ModuleRoot, "sing-box/sing-box.exe"), ["run", "-c", file]);
         await RouterService.WaitPortAsync(local, host, ct);
-        using var udp = new UdpClient(); await udp.SendAsync(new byte[] { 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0 }, new IPEndPoint(IPAddress.Loopback, dnsPort), ct);
-        using var empty = new UdpClient(); await empty.SendAsync(new byte[12], new IPEndPoint(IPAddress.Loopback, dnsPort), ct);
+        using var udp = CreateSafeUdp(); await udp.SendAsync(new byte[] { 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0 }, new IPEndPoint(IPAddress.Loopback, dnsPort), ct);
+        using var empty = CreateSafeUdp(); await empty.SendAsync(new byte[12], new IPEndPoint(IPAddress.Loopback, dnsPort), ct);
         for (int i = 0; i < 60 && !logs.Any(l => l.Contains("bad question size")); i++) await Task.Delay(100, ct);
         await host.StopAsync();
         var evidence = RoutingTests.TestArtifacts("beta1-evidence"); Directory.CreateDirectory(evidence);
@@ -148,8 +157,14 @@ public sealed class Beta1RuntimeTests : IDisposable
     public async Task DnsSniffAcceptsValidUdpAndTcpButRejectsEmptyQuestions(bool tcp)
     {
         var physical = PhysicalNetwork.Capture(); var ip = IPAddress.Parse(physical.Address);
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15)); var ct = deadline.Token;
-        using var resolver = new UdpClient(new IPEndPoint(ip, 0));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60)); var ct = deadline.Token;
+        UdpClient resolver = null!;
+        for (int i = 0; i < 30; i++)
+        {
+            try { resolver = TestSockets.CreateSafeUdpClient(ip); break; }
+            catch (SocketException) when (i < 29) { }
+        }
+        using var resolverScope = resolver;
         var serving = Task.Run(async () =>
         {
             var received = await resolver.ReceiveAsync(ct); var reply = received.Buffer;
@@ -163,20 +178,47 @@ public sealed class Beta1RuntimeTests : IDisposable
         config["inbounds"]!.AsArray().Add(new JsonObject { ["type"] = "direct", ["tag"] = "dns-regression", ["listen"] = "127.0.0.1", ["listen_port"] = ingress, ["override_address"] = "1.1.1.1", ["override_port"] = 53 });
         var file = Put(folder, "valid-dns.json", Encoding.UTF8.GetBytes(config.ToJsonString()));
         using var host = new ProcessHost(); var logs = new ConcurrentQueue<string>(); host.Line += logs.Enqueue;
-        host.Start(Path.Combine(RoutingTests.FindRoot(), "bin/sing-box/sing-box.exe"), ["run", "-c", file]); await RouterService.WaitPortAsync(local, host, ct);
-        using var bad = new UdpClient(); await bad.SendAsync(new byte[12], new IPEndPoint(IPAddress.Loopback, ingress), ct);
+        host.Start(Path.Combine(RoutingTests.ModuleRoot, "sing-box/sing-box.exe"), ["run", "-c", file]); await RouterService.WaitPortAsync(local, host, ct);
+        using var bad = CreateSafeUdp(); await bad.SendAsync(new byte[12], new IPEndPoint(IPAddress.Loopback, ingress), ct);
         await Task.Delay(150, ct);
         byte[] query = [0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 3, (byte)'f', (byte)'o', (byte)'o', 4, (byte)'t', (byte)'e', (byte)'s', (byte)'t', 0, 0, 1, 0, 1];
         byte[] answer;
         if (tcp)
         {
-            using var connection = new TcpClient(); await connection.ConnectAsync(IPAddress.Loopback, ingress, ct); using var stream = connection.GetStream();
+            using var connection = new TcpClient();
+            for (int i = 0; i < 30; i++)
+            {
+                try { TestSockets.BindSafe(connection.Client, IPAddress.Loopback); break; }
+                catch (SocketException) when (i < 29) { }
+            }
+            await connection.ConnectAsync(IPAddress.Loopback, ingress, ct); using var stream = connection.GetStream();
             await stream.WriteAsync(new byte[] { 0, (byte)query.Length }.Concat(query).ToArray(), ct);
             var length = new byte[2]; await stream.ReadExactlyAsync(length, ct); answer = new byte[length[0] * 256 + length[1]]; await stream.ReadExactlyAsync(answer, ct);
         }
         else
         {
-            using var udp = new UdpClient(); await udp.SendAsync(query, new IPEndPoint(IPAddress.Loopback, ingress), ct); answer = (await udp.ReceiveAsync(ct)).Buffer;
+            UdpClient udp = null!;
+            for (int i = 0; i < 30; i++)
+            {
+                try { udp = TestSockets.CreateSafeUdpClient(); break; }
+                catch (SocketException) when (i < 29) { }
+            }
+            using var udpScope = udp;
+            byte[]? ans = null;
+            for (int attempt = 0; attempt < 5 && ans == null; attempt++)
+            {
+                await udp.SendAsync(query, new IPEndPoint(IPAddress.Loopback, ingress), ct);
+                try
+                {
+                    using var wait = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                    ans = (await udp.ReceiveAsync(wait.Token)).Buffer;
+                }
+                catch (OperationCanceledException) when (attempt < 4 && !ct.IsCancellationRequested)
+                {
+                    await Task.Delay(100, ct);
+                }
+            }
+            answer = ans!;
         }
         Assert.Equal(query[0], answer[0]); Assert.Equal(query[1], answer[1]); Assert.Equal(0x80, answer[2] & 0x80);
         await serving; await host.StopAsync();

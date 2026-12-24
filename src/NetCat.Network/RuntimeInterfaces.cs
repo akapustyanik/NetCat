@@ -16,6 +16,13 @@ public interface IRouterRuntime
     void ResetResourceFailures(){}
     event Action<int>? StuckDialRecovery { add { } remove { } }
     void NotifyWatchdogReconcileCompleted() { }
+    // T25: шов быстрого ретрая — неожиданное завершение ядра sing-box
+    // (MAIN_CORE_EXIT unexpected=true); аргумент — exit code для классификатора
+    // (код + длительность жизни процесса, НЕ парсинг текста). Умолчание тихое.
+    event Action<int>? MainCoreExited { add { } remove { } }
+    // T25: gvisor-fallback — переопределение stack tun-inbound (null = «mixed»,
+    // дефолт не меняется). Применяется координатором по счётчику TUN-failed.
+    string? TunStackOverride { get => null; set { } }
     bool DependenciesHealthy => true;
     bool AwaitingTransport => false;
     Task EnsureTorAsync(AppSettings settings,NetworkSnapshot physical,CancellationToken ct)=>Task.CompletedTask;
@@ -99,9 +106,15 @@ public interface ITunnelHealthInspector
     Task<RouterHealth> InspectAsync(bool running, int port, bool tun, CancellationToken ct);
     Task<RouterHealth> InspectAsync(bool running, int port, bool tun, MainRouterLifecycle lifecycle, CancellationToken ct)
         => InspectAsync(running, port, tun, ct);
+    // Tracker-aware overloads (CONC-5a): observers pass their own TunHealthTracker;
+    // the default keeps the pre-DI behavior for inspectors that do not track.
+    Task<RouterHealth> InspectAsync(bool running, int port, bool tun, MainRouterLifecycle lifecycle, CancellationToken ct, TunHealthTracker? tracker)
+        => InspectAsync(running, port, tun, lifecycle, ct);
     Task<RouterHealth> WaitForTunReadyAsync(Func<bool> isRunning, Func<int> getPort, bool tun, TimeSpan timeout, CancellationToken ct);
     Task<RouterHealth> WaitForTunReadyAsync(Func<bool> isRunning, Func<int> getPort, bool tun, MainRouterLifecycle lifecycle, TimeSpan timeout, CancellationToken ct)
         => WaitForTunReadyAsync(isRunning, getPort, tun, timeout, ct);
+    Task<RouterHealth> WaitForTunReadyAsync(Func<bool> isRunning, Func<int> getPort, bool tun, MainRouterLifecycle lifecycle, TimeSpan timeout, CancellationToken ct, TunHealthTracker? tracker)
+        => WaitForTunReadyAsync(isRunning, getPort, tun, lifecycle, timeout, ct);
 }
 
 public interface IClock

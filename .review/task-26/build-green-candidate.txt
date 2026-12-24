@@ -1,0 +1,23 @@
+﻿  ╨Ю╨┐╤А╨╡╨┤╨╡╨╗╨╡╨╜╨╕╨╡ ╨┐╤А╨╛╨╡╨║╤В╨╛╨▓ ╨┤╨╗╤П ╨▓╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜╨╕╤П...
+  ╨Т╤Б╨╡ ╨┐╤А╨╛╨╡╨║╤В╤Л ╨╛╨▒╨╜╨╛╨▓╨╗╨╡╨╜╤Л ╨┤╨╗╤П ╨▓╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜╨╕╤П.
+  NetCat.Core -> D:\MyNetCat_v1.0\src\NetCat.Core\bin\Debug\net8.0-windows\NetCat.Core.dll
+  NetCat.Engine -> D:\MyNetCat_v1.0\src\NetCat.Engine\bin\Debug\net8.0-windows\NetCat.Engine.dll
+  NetCat.Updater -> D:\MyNetCat_v1.0\src\NetCat.Updater\bin\Debug\net8.0-windows\NetCat.Updater.dll
+C:\Program Files\dotnet\sdk\10.0.400\Microsoft.Common.CurrentVersion.targets(4919,5): warning MSB3026: ╨╜╨╡ ╤Г╨┤╨░╨╗╨╛╤Б╤М ╤Б╨║╨╛╨┐╨╕╤А╨╛╨▓╨░╤В╤М "obj\Debug\net8.0-windows\NetCat.Network.dll" ╨▓ "bin\Debug\net8.0-windows\NetCat.Network.dll". ╨Я╨╛╨▓╤В╨╛╤А╨╜╨░╤П ╨┐╨╛╨┐╤Л╤В╨║╨░ 1 ╨╜╨░╤З╨╜╨╡╤В╤Б╤П ╤З╨╡╤А╨╡╨╖ 1000┬а╨╝╤Б. The process cannot access the file 'D:\MyNetCat_v1.0\src\NetCat.Network\bin\Debug\net8.0-windows\NetCat.Network.dll' because it is being used by another process. ".NET Host (45688)" ╨▒╨╗╨╛╨║╨╕╤А╤Г╨╡╤В ╤Н╤В╨╛╤В ╤Д╨░╨╣╨╗ [D:\MyNetCat_v1.0\src\NetCat.Network\NetCat.Network.csproj]
+  NetCat.Network -> D:\MyNetCat_v1.0\src\NetCat.Network\bin\Debug\net8.0-windows\NetCat.Network.dll
+  NetCat.UI -> D:\MyNetCat_v1.0\src\NetCat.UI\bin\Debug\net8.0-windows\NetCat.dll
+  NetCat.LifetimeProbe -> D:\MyNetCat_v1.0\tests\NetCat.LifetimeProbe\bin\Debug\net8.0-windows\NetCat.LifetimeProbe.dll
+D:\MyNetCat_v1.0\tests\NetCat.Tests\ReviewFixesTask15Tests.cs(63,9): warning xUnit2031: Do not use a Where clause to filter before calling Assert.Single. Use the overload of Assert.Single that accepts a filtering function. (https://xunit.net/xunit.analyzers/rules/xUnit2031) [D:\MyNetCat_v1.0\tests\NetCat.Tests\NetCat.Tests.csproj]
+D:\MyNetCat_v1.0\tests\NetCat.Tests\ReviewFixesTask19Tests.cs(128,32): warning xUnit1031: Test methods should not use blocking task operations, as they can cause deadlocks. Use an async test method and await instead. (https://xunit.net/xunit.analyzers/rules/xUnit1031) [D:\MyNetCat_v1.0\tests\NetCat.Tests\NetCat.Tests.csproj]
+  NetCat.Tests -> D:\MyNetCat_v1.0\tests\NetCat.Tests\bin\Debug\net8.0-windows\NetCat.Tests.dll
+
+╨б╨▒╨╛╤А╨║╨░ ╤Г╤Б╨┐╨╡╤И╨╜╨╛ ╨╖╨░╨▓╨╡╤А╤И╨╡╨╜╨░.
+
+C:\Program Files\dotnet\sdk\10.0.400\Microsoft.Common.CurrentVersion.targets(4919,5): warning MSB3026: ╨╜╨╡ ╤Г╨┤╨░╨╗╨╛╤Б╤М ╤Б╨║╨╛╨┐╨╕╤А╨╛╨▓╨░╤В╤М "obj\Debug\net8.0-windows\NetCat.Network.dll" ╨▓ "bin\Debug\net8.0-windows\NetCat.Network.dll". ╨Я╨╛╨▓╤В╨╛╤А╨╜╨░╤П ╨┐╨╛╨┐╤Л╤В╨║╨░ 1 ╨╜╨░╤З╨╜╨╡╤В╤Б╤П ╤З╨╡╤А╨╡╨╖ 1000┬а╨╝╤Б. The process cannot access the file 'D:\MyNetCat_v1.0\src\NetCat.Network\bin\Debug\net8.0-windows\NetCat.Network.dll' because it is being used by another process. ".NET Host (45688)" ╨▒╨╗╨╛╨║╨╕╤А╤Г╨╡╤В ╤Н╤В╨╛╤В ╤Д╨░╨╣╨╗ [D:\MyNetCat_v1.0\src\NetCat.Network\NetCat.Network.csproj]
+D:\MyNetCat_v1.0\tests\NetCat.Tests\ReviewFixesTask15Tests.cs(63,9): warning xUnit2031: Do not use a Where clause to filter before calling Assert.Single. Use the overload of Assert.Single that accepts a filtering function. (https://xunit.net/xunit.analyzers/rules/xUnit2031) [D:\MyNetCat_v1.0\tests\NetCat.Tests\NetCat.Tests.csproj]
+D:\MyNetCat_v1.0\tests\NetCat.Tests\ReviewFixesTask19Tests.cs(128,32): warning xUnit1031: Test methods should not use blocking task operations, as they can cause deadlocks. Use an async test method and await instead. (https://xunit.net/xunit.analyzers/rules/xUnit1031) [D:\MyNetCat_v1.0\tests\NetCat.Tests\NetCat.Tests.csproj]
+    ╨Я╤А╨╡╨┤╤Г╨┐╤А╨╡╨╢╨┤╨╡╨╜╨╕╨╣: 3
+    ╨Ю╤И╨╕╨▒╨╛╨║: 0
+
+╨Я╤А╨╛╤И╨╗╨╛ ╨▓╤А╨╡╨╝╨╡╨╜╨╕ 00:00:16.73
+

@@ -11,7 +11,7 @@ public sealed class StateTransactionTests
     public async Task InvalidEditLeavesStateRuntimeAndSavedSettingsUntouchedAndCanRetryById()
     {
         var root=Folder();var store=new SettingsStore(root);var old=Settings();await store.SaveAsync(old);
-        using var router=new RouterService(Path.Combine(RoutingTests.FindRoot(),"bin"),Path.Combine(root,"runtime")); await router.SetVpnAsync(old,true);
+        using var router=new RouterService(RoutingTests.ModuleRoot,Path.Combine(root,"runtime")); await router.SetVpnAsync(old,true);
         var port=router.LatencyPort; var next=JsonSettings.Clone(old); next.Profiles[0].Port=0;
         var transaction=new SettingsTransaction();
         Task Validate(AppSettings s,CancellationToken _) {SettingsValidation.Validate(s);return Task.CompletedTask;}
@@ -25,7 +25,7 @@ public sealed class StateTransactionTests
     public async Task SaveFailureRollsBackOrStopsRuntimeWithoutPublishing(bool rollbackFails)
     {
         var root=Folder();var store=new SettingsStore(root);var old=Settings();await store.SaveAsync(old);
-        using var router=new RouterService(Path.Combine(RoutingTests.FindRoot(),"bin"),Path.Combine(root,"runtime")); await router.SetVpnAsync(old,true);
+        using var router=new RouterService(RoutingTests.ModuleRoot,Path.Combine(root,"runtime")); await router.SetVpnAsync(old,true);
         var next=JsonSettings.Clone(old);var newer=ProfileImporter.ParseLink("socks://192.0.2.2:1080");next.Profiles.Add(newer);next.MainProfileId=newer.Id;
         var transaction=new SettingsTransaction(); bool applied=false, rolledBack=false;
         await Assert.ThrowsAnyAsync<Exception>(()=>transaction.ExecuteAsync(old,next,(s,_)=>Task.CompletedTask,
@@ -38,7 +38,7 @@ public sealed class StateTransactionTests
     public async Task FailedNewStartAndFailedRestoreClearAllRuntimeFields()
     {
         int starts=0;var s=Settings();
-        using var router=new RouterService(Path.Combine(RoutingTests.FindRoot(),"bin"),Folder())
+        using var router=new RouterService(RoutingTests.ModuleRoot,Folder())
         {StartProcessOverride=(host,exe,args)=>{if(++starts>1)throw new IOException("injected start failure");host.Start(exe,args);}};
         await router.SetVpnAsync(s,true);await Assert.ThrowsAsync<IOException>(()=>router.ApplyAsync(s));
         Assert.Equal(3,starts);AssertStopped(router);await router.StopAllAsync();await router.StopAllAsync();AssertStopped(router);
@@ -70,7 +70,7 @@ public sealed class StateTransactionTests
     [Fact]
     public async Task OpenVpnIdentityCannotFollowAChangedSelectionOrBeReusedForAnotherTest()
     {
-        var root=Folder();Directory.CreateDirectory(root);var bin=Path.Combine(RoutingTests.FindRoot(),"bin");
+        var root=Folder();Directory.CreateDirectory(root);var bin=RoutingTests.ModuleRoot;
         using var router=new RouterService(bin,root);var service=router.OpenVpn;
         var host=(ProcessHost)typeof(OpenVpnService).GetField("host",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance)!.GetValue(service)!;
         var port=OpenVpnService.FreePort();var file=Path.Combine(root,"stub.json");

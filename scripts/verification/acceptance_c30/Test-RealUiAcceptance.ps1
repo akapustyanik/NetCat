@@ -1,4 +1,4 @@
-﻿$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Stop'
 $repoRoot = 'd:\MyNetCat_v1.0'
 $credPath = "$env:LOCALAPPDATA\NetCat-Test\vm_win11_credential.xml"
 $cred = Import-Clixml $credPath
@@ -8,7 +8,7 @@ try {
     $res = Invoke-Command -Session $s -ScriptBlock {
         Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
         Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
-        
+
         $work = 'C:\NetCat-C30-acceptance\work'
         $evidence = 'C:\NetCat-C30-acceptance\evidence'
         $exe = Join-Path $work 'NetCat.exe'
@@ -41,7 +41,7 @@ try {
         try {
             $p = Start-Process $exe -WindowStyle Hidden -PassThru
             Start-Sleep -Seconds 2
-            
+
             # Signal UI to show via named pipe
             $pipe = [IO.Pipes.NamedPipeClientStream]::new('.', 'NetCat.Show.' + $p.SessionId, [IO.Pipes.PipeDirection]::InOut)
             try {
@@ -79,7 +79,7 @@ try {
                 # Remove owned route from OS table
                 $route | Remove-NetRoute -Confirm:$false -ErrorAction Stop
                 Start-Sleep -Seconds 1
-                
+
                 # Click Apply button via real UI
                 InvokeButton $apply
 
@@ -107,7 +107,7 @@ try {
             $beforePid = (Get-Process openvpn).Id
             $turnOff = Button $window ([regex]::Unescape('\u041E\u0442\u043A\u043B\u044E\u0447\u0438\u0442\u044C OpenVPN'))
             if (!$turnOff) { throw 'OpenVPN OFF UI unavailable' }
-            
+
             Stop-Process -Id $beforePid -Force
             InvokeButton $turnOff
             Start-Sleep -Seconds 5

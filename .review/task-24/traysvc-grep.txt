@@ -1,0 +1,26 @@
+﻿L6: using System.Windows.Threading;
+L14: private readonly HwndSource source;
+L25: private readonly DispatcherTimer retryTimer;
+L47: retryTimer = new DispatcherTimer(DispatcherPriority.Background);
+L49: diagnostic?.Invoke("TRAY state=creating");
+L51: var parameters = new HwndSourceParameters("NetCatTrayListener")
+L57: source = new HwndSource(parameters);
+L60: // Autostart runs elevated; accept only this shell broadcast across UIPI.
+L112: source.Dispatcher.VerifyAccess();
+L115: // After Explorer has actually restarted it fails, and ADD restores the same HWND/ID.
+L119: diagnostic?.Invoke(registered ? "TRAY state=visible" :
+L120: $"TRAY state=unavailable reason=shell-notify-icon attempt={retryIndex + 1}");
+L126: retryTimer.Start();
+L175: public static ContextMenu CreateMenu(Action show, Action exit, IEnumerable<TrayCommand> commands)
+L179: void Add(string label, Action action, bool? state = null, bool enabled = true)
+L181: var item = new MenuItem { Header = label, IsCheckable = state.HasValue, IsChecked = state == true, IsEnabled = enabled };
+L197: source.Dispatcher.VerifyAccess();
+L204: diagnostic?.Invoke("TRAY state=disposed reason=shutdown");
+L210: [DllImport("user32.dll")] private static extern IntPtr CreateIconFromResourceEx(byte[] bits, uint size, bool icon, uint version, int width, int height, uint fla
+L211: [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr icon);
+L217: public uint State, StateMask;
+L223: [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern bool Shell_NotifyIcon(uint message, ref NotifyIcon data);
+L224: [DllImport("user32.dll")] private static extern IntPtr LoadIcon(IntPtr instance, IntPtr id);
+L225: [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
+L226: [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern uint RegisterWindowMessage(string name);
+L227: [DllImport("user32.dll", SetLastError = true)] private static extern bool ChangeWindowMessageFilterEx(IntPtr window, uint message, uint action, IntPtr changeInf

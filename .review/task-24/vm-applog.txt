@@ -1,0 +1,29 @@
+﻿05:23:02 [Microsoft-Windows-Search] id=1003 Сведения: Служба Windows Search запущена.
+
+05:22:33 [SecurityCenter] id=15 Сведения: Состояние Windows Defender успешно изменено на SECURITY_PRODUCT_STATE_ON.
+05:22:31 [SecurityCenter] id=15 Сведения: Состояние Windows Defender успешно изменено на SECURITY_PRODUCT_STATE_ON.
+05:22:27 [SecurityCenter] id=1 Сведения: Служба центра обеспечения безопасности Windows запущена.
+05:22:19 [Microsoft-Windows-Security-SPP] id=903 Сведения: Служба защиты программного обеспечения остановлена.
+
+05:22:18 [Microsoft-Windows-Security-SPP] id=16384 Сведения: Перезапуск службы защиты программного обеспечения успешно запланирован на 2126-11-19T02:22:13Z. Причина: RulesEngine.
+05:21:43 [Microsoft-Windows-Security-SPP] id=902 Сведения: Служба защиты программного обеспечения запущена.
+10.0.26100.10248
+05:21:36 [Microsoft-Windows-Security-SPP] id=1003 Сведения: Служба защиты программного обеспечения завершила проверку состояния лицензирования.
+Идентификатор приложения=55c92734-d682-4d71-983e-d6ec3f
+05:21:33 [Microsoft-Windows-Security-SPP] id=1040 Сведения: Конфигурация оборудования изменилась (по сравнению с последней загрузкой).
+ ИД приложения: 55c92734-d682-4d71-983e-d6ec3f16059f; ИД SKU: 04
+05:21:33 [Microsoft-Windows-Security-SPP] id=1072 Сведения: Сохраненный идентификатор установки соответствует идентификатору подтверждения.
+ИД SKU: 040fa323-92b1-4baf-97a2-5b67feaefddb
+05:21:22 [Microsoft-Windows-Security-SPP] id=1066 Сведения: Состояние инициализации объектов службы.
+C:\Windows\system32\sppwinob.dll, msft:spp/windowsfunctionality/agent/7.0, 0x00000000, 0x00000000
+
+05:21:22 [Microsoft-Windows-Security-SPP] id=16394 Сведения: Миграция прежних версий без подключения к сети прошла успешно.
+05:21:22 [Microsoft-Windows-Security-SPP] id=900 Сведения: Выполняется запуск службы защиты программного обеспечения.
+Параметры:<explicit>
+05:20:55 [edgeupdate] id=0 Сведения: Service stopped.
+05:19:03 [Microsoft-Windows-WMI] id=5617 Сведения: Подсистемы службы инструментария управления Windows успешно инициализированы.
+05:18:47 [Microsoft-Windows-WMI] id=5611 Сведения: Служба инструментария управления Windows столкнулась с некорректным завершением работы системы.
+05:18:43 [Microsoft-Windows-WMI] id=5615 Сведения: Служба инструментария управления Windows запущена успешно
+05:18:34 [Microsoft-Windows-User Profiles Service] id=1531 Сведения: Служба профилей пользователей успешно запущена.  
+
+

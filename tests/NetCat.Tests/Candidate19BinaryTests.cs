@@ -5,14 +5,14 @@ public sealed class Candidate19BinaryTests
 {
     [Theory][InlineData("openvpn")][InlineData("sing-box")][InlineData("xray")]
     public void BundledHashMatchesEmbeddedTrustedManifest(string module)
-    {using var lease=ModuleIntegrity.Acquire(module,Path.Combine(RoutingTests.FindRoot(),"bin",module));}
+    {using var lease=ModuleIntegrity.Acquire(module,Path.Combine(RoutingTests.ModuleRoot,module));}
     [Theory][InlineData("openvpn")][InlineData("sing-box")]
     public void ModifiedBinaryIsRejectedBeforeLaunch(string module)
     {
         var root=Path.Combine(Path.GetTempPath(),"NetCat-C19-integrity-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
         try
         {
-            var source=Path.Combine(RoutingTests.FindRoot(),"bin",module);
+            var source=Path.Combine(RoutingTests.ModuleRoot,module);
             foreach(var file in Directory.GetFiles(source,"*",SearchOption.AllDirectories))
             {var target=Path.Combine(root,Path.GetRelativePath(source,file));Directory.CreateDirectory(Path.GetDirectoryName(target)!);File.Copy(file,target);}
             var executable=Path.Combine(root,module+".exe");using(var stream=File.OpenWrite(executable)){stream.Position=0;stream.WriteByte(0);}

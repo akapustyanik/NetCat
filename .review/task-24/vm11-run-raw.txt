@@ -1,0 +1,11 @@
+﻿
+Real application acceptance failed with exit code 999; private raw evidence preserved in VM.
+D:\MyNetCat_v1.0\scripts\verification\Run-TorRealApp.ps1:139 знак:32
++ ... Code -ne 0){throw "Real application acceptance failed with exit code  ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : OperationStopped: (Real applicatio...reserved in VM.:String) [], RuntimeException
+    + FullyQualifiedErrorId : Real application acceptance failed with exit code 999; private raw evidence preserved in 
+    VM.
+ 
+
+VM_EXIT=-2 ELAPSED_MIN=1.3  07:58:00

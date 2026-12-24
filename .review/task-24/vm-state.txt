@@ -1,0 +1,29 @@
+﻿
+
+Name           : VM11
+State          : Running
+Status         : Работает нормально
+Uptime         : 03:53:14.9350000
+MemoryStartup  : 8388608000
+MemoryAssigned : 1763704832
+ProcessorCount : 10
+
+
+
+
+Name                         Enabled PrimaryStatusDescription
+----                         ------- ------------------------
+Интерфейс гостевой службы      False ОК                      
+Пульс                           True ОК                      
+Обмен парами "ключ-значение"    True ОК                      
+Завершение работы               True ОК                      
+Синхронизация времени           True ОК                      
+VSS                             True ОК                      
+
+
+
+Name                                                              CreateTime State
+----                                                              ---------- -----
+Автоматическая контрольная точка — VM11 - (11.12.2026 - 23:32:32)              Off
+
+

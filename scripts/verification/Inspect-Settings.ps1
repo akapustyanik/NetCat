@@ -11,10 +11,10 @@ try {
         $store = [System.Activator]::CreateInstance($storeType, [object[]]@())
         $loadMethod = $storeType.GetMethod('Load', [Type[]]@())
         $settings = $loadMethod.Invoke($store, @())
-        
+
         Write-Host "OpenVpnDomains: $($settings.OpenVpnDomains)"
         Write-Host "OpenVpnDns: $($settings.OpenVpnDns)"
-        
+
         $profiles = $settings.Profiles
         foreach ($p in $profiles) {
             Write-Host "Profile: Id=$($p.Id), Name=$($p.Name), IsOpenVpn=$($p.IsOpenVpn)"

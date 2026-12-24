@@ -24,6 +24,7 @@ public sealed class Candidate12Tests : IDisposable
         public bool IsRunning { get; set; }
         public bool VpnRunning => IsRunning && DependenciesHealthy;
         public bool DependenciesHealthy { get; set; } = true;
+        public bool AwaitingTransport { get; set; }
         public event Action? DependencyLost;
         public void LoseXray() { DependenciesHealthy = false; DependencyLost?.Invoke(); }
         public bool TunActive { get; set; }
@@ -42,7 +43,7 @@ public sealed class Candidate12Tests : IDisposable
         {
             if (BeforeStart != null) await BeforeStart();
             Starts++; SessionRevision++; Applied = JsonSettings.Clone(s);
-            IsRunning = true; DependenciesHealthy = true; TunActive = s.Tun; ActiveProfileId = s.MainProfileId; ActivePhysical = physical;
+            IsRunning = true; DependenciesHealthy = !AwaitingTransport; TunActive = s.Tun; ActiveProfileId = s.MainProfileId; ActivePhysical = physical;
         }
         public Task EnsureStoppedAsync(CancellationToken ct)
         { Stops++; if (ExitBeforeStopFailure) IsRunning = false; if (FailStop) throw new IOException("stop router"); IsRunning = false; TunActive = false; return Task.CompletedTask; }
@@ -306,7 +307,9 @@ public sealed class Candidate12Tests : IDisposable
         f.Desired.Current = component switch
         {
             ComponentId.Zapret => f.Desired.Current with { ZapretEnabled = false },
-            ComponentId.MainRouter => f.Desired.Current with { MainVpnEnabled = false },
+            // Turning off only the main VPN now retains the OpenVPN carrier.
+            // A router stop test must also relinquish that independent owner.
+            ComponentId.MainRouter => f.Desired.Current with { MainVpnEnabled = false, OpenVpnEnabled = false },
             _ => f.Desired.Current with { OpenVpnEnabled = false }
         };
         var overlays = f.Router.Overlays; var starts = f.Router.Starts;
@@ -410,6 +413,46 @@ public sealed class Candidate12Tests : IDisposable
         Assert.Equal(f.B.Id, f.Desired.Current.SelectedVpnProfileId);
         Assert.Equal(f.B.Id, f.Router.ActiveProfileId); Assert.Equal(2, f.Router.Starts);
         Assert.Equal(1, f.Zapret.Starts);
+    }
+
+    [Fact]
+    public async Task HealthProbeDoesNotReconcileWhileTorTransportIsAwaitingReadiness()
+    {
+        using var f = new Fixture(Store);
+        await f.Reconcile();
+        f.Router.DependenciesHealthy = false;
+        f.Router.AwaitingTransport = true;
+
+        using var monitor = new VpnHealthMonitorService(f.Repo, f.Router, f.Coordinator, () => f.Desired.Current, update => f.Desired.Current = update(f.Desired.Current));
+        await monitor.ProbeOnceAsync();
+
+        Assert.Equal(ConvergencePhase.Converged, f.Coordinator.CurrentConvergenceState.Phase);
+        Assert.Empty(f.Coordinator.CurrentConvergenceState.PendingComponents);
+    }
+
+    [Fact]
+    public async Task HealthProbeDoesNotReconcileWhileTorBootstrapIsRunning()
+    {
+        using var f = new Fixture(Store);
+        await f.Reconcile();
+        f.Router.DependenciesHealthy = false;
+        f.Router.AwaitingTransport = true;
+
+        using var monitor = new VpnHealthMonitorService(f.Repo, f.Router, f.Coordinator, () => f.Desired.Current, update => f.Desired.Current = update(f.Desired.Current))
+        {
+            MeasureLatencyFunc = (_, _, _, _) => Task.FromResult(new DelayResult(false, -1, "timeout")),
+            TestProfileFunc = (_, _, _) => Task.FromResult(new DelayResult(true, 20, ""))
+        };
+        await monitor.ProbeOnceAsync();
+        Assert.Equal(1, f.Router.Starts);
+
+        f.Router.AwaitingTransport = false;
+        f.Router.DependenciesHealthy = true;
+        await monitor.ProbeOnceAsync();
+        await monitor.ProbeOnceAsync();
+        await f.Reconcile(ReconcileReason.VpnFailover);
+
+        Assert.Equal(f.B.Id, f.Desired.Current.SelectedVpnProfileId);
     }
 
     [Theory]

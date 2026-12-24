@@ -11,7 +11,7 @@ namespace NetCat.Tests;
 public sealed class OpenVpnLegacyCryptoTests : IDisposable
 {
     private readonly string root=Path.Combine(Path.GetTempPath(),"NetCat-crypto-"+Guid.NewGuid().ToString("N"));
-    private readonly string bundle=Path.Combine(RoutingTests.FindRoot(),"bin","openvpn");
+    private readonly string bundle=Path.Combine(RoutingTests.ModuleRoot,"openvpn");
     private string Exe=>Path.Combine(bundle,"openvpn.exe");
     private string Ssl=>Path.Combine(bundle,"openssl.exe");
     public OpenVpnLegacyCryptoTests()=>Directory.CreateDirectory(root);

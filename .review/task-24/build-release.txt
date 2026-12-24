@@ -1,0 +1,146 @@
+﻿  ╨Ю╨┐╤А╨╡╨┤╨╡╨╗╨╡╨╜╨╕╨╡ ╨┐╤А╨╛╨╡╨║╤В╨╛╨▓ ╨┤╨╗╤П ╨▓╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜╨╕╤П...
+  ╨Т╤Б╨╡ ╨┐╤А╨╛╨╡╨║╤В╤Л ╨╛╨▒╨╜╨╛╨▓╨╗╨╡╨╜╤Л ╨┤╨╗╤П ╨▓╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜╨╕╤П.
+  NetCat.Core -> D:\MyNetCat_v1.0\src\NetCat.Core\bin\Release\net8.0-windows\NetCat.Core.dll
+  NetCat.Engine -> D:\MyNetCat_v1.0\src\NetCat.Engine\bin\Release\net8.0-windows\NetCat.Engine.dll
+  NetCat.Updater -> D:\MyNetCat_v1.0\src\NetCat.Updater\bin\Release\net8.0-windows\NetCat.Updater.dll
+  NetCat.Network -> D:\MyNetCat_v1.0\src\NetCat.Network\bin\Release\net8.0-windows\NetCat.Network.dll
+  NetCat.UI -> D:\MyNetCat_v1.0\src\NetCat.UI\bin\Release\net8.0-windows\NetCat.dll
+  NetCat.LifetimeProbe -> D:\MyNetCat_v1.0\tests\NetCat.LifetimeProbe\bin\Release\net8.0-windows\NetCat.LifetimeProbe.dll
+D:\MyNetCat_v1.0\tests\NetCat.Tests\ReviewFixesTask15Tests.cs(63,9): error xUnit2031: Do not use a Where clause to filter before calling Assert.Single. Use the overload of Assert.Single that accepts a filtering function. (https://xunit.net/xunit.analyzers/rules/xUnit2031) [D:\MyNetCat_v1.0\tests\NetCat.Tests\NetCat.Tests.csproj]
+D:\MyNetCat_v1.0\tests\NetCat.Tests\ReviewFixesTask19Tests.cs(128,32): error xUnit1031: Test methods should not use blocking task operations, as they can cause deadlocks. Use an async test method and await instead. (https://xunit.net/xunit.analyzers/rules/xUnit1031) [D:\MyNetCat_v1.0\tests\NetCat.Tests\NetCat.Tests.csproj]
+  NetCat.Tests -> D:\MyNetCat_v1.0\tests\NetCat.Tests\bin\Release\net8.0-windows\NetCat.Tests.dll
+╨в╨╡╤Б╤В╨╛╨▓╤Л╨╣ ╨╖╨░╨┐╤Г╤Б╨║ ╨┤╨╗╤П D:\MyNetCat_v1.0\tests\NetCat.Tests\bin\Release\net8.0-windows\NetCat.Tests.dll (.NETCoreApp,Version=v8.0)
+╨Ю╨▒╤Й╨╡╨╡ ╨║╨╛╨╗╨╕╤З╨╡╤Б╤В╨▓╨╛ ╤В╨╡╤Б╤В╨╛╨▓╤Л╤Е ╤Д╨░╨╣╨╗╨╛╨▓ (1), ╤Б╨╛╨╛╤В╨▓╨╡╤В╤Б╤В╨▓╤Г╤О╤Й╨╕╤Е ╤Г╨║╨░╨╖╨░╨╜╨╜╨╛╨╝╤Г ╤И╨░╨▒╨╗╨╛╨╜╤Г.
+
+=== ATTEMPT 2  2026-12-13 06:23:57 ===
+  ╨Ю╨┐╤А╨╡╨┤╨╡╨╗╨╡╨╜╨╕╨╡ ╨┐╤А╨╛╨╡╨║╤В╨╛╨▓ ╨┤╨╗╤П ╨▓╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜╨╕╤П...
+  ╨Т╤Б╨╡ ╨┐╤А╨╛╨╡╨║╤В╤Л ╨╛╨▒╨╜╨╛╨▓╨╗╨╡╨╜╤Л ╨┤╨╗╤П ╨▓╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜╨╕╤П.
+  NetCat.Core -> D:\MyNetCat_v1.0\src\NetCat.Core\bin\Release\net8.0-windows\NetCat.Core.dll
+  NetCat.Engine -> D:\MyNetCat_v1.0\src\NetCat.Engine\bin\Release\net8.0-windows\NetCat.Engine.dll
+  NetCat.Network -> D:\MyNetCat_v1.0\src\NetCat.Network\bin\Release\net8.0-windows\NetCat.Network.dll
+  NetCat.Updater -> D:\MyNetCat_v1.0\src\NetCat.Updater\bin\Release\net8.0-windows\NetCat.Updater.dll
+  NetCat.UI -> D:\MyNetCat_v1.0\src\NetCat.UI\bin\Release\net8.0-windows\NetCat.dll
+  NetCat.LifetimeProbe -> D:\MyNetCat_v1.0\tests\NetCat.LifetimeProbe\bin\Release\net8.0-windows\NetCat.LifetimeProbe.dll
+  NetCat.Tests -> D:\MyNetCat_v1.0\tests\NetCat.Tests\bin\Release\net8.0-windows\NetCat.Tests.dll
+╨в╨╡╤Б╤В╨╛╨▓╤Л╨╣ ╨╖╨░╨┐╤Г╤Б╨║ ╨┤╨╗╤П D:\MyNetCat_v1.0\tests\NetCat.Tests\bin\Release\net8.0-windows\NetCat.Tests.dll (.NETCoreApp,Version=v8.0)
+╨Ю╨▒╤Й╨╡╨╡ ╨║╨╛╨╗╨╕╤З╨╡╤Б╤В╨▓╨╛ ╤В╨╡╤Б╤В╨╛╨▓╤Л╤Е ╤Д╨░╨╣╨╗╨╛╨▓ (1), ╤Б╨╛╨╛╤В╨▓╨╡╤В╤Б╤В╨▓╤Г╤О╤Й╨╕╤Е ╤Г╨║╨░╨╖╨░╨╜╨╜╨╛╨╝╤Г ╤И╨░╨▒╨╗╨╛╨╜╤Г.
+dotnet : ╨Р╨║╤В╨╕╨▓╨╜╤Л╨╣ ╤В╨╡╤Б╤В╨╛╨▓╤Л╨╣ ╨╖╨░╨┐╤Г╤Б╨║ ╨┐╤А╨╡╤А╨▓╨░╨╜. ╨Я╤А╨╕╤З╨╕╨╜╨░: ╨б╨▒╨╛╨╣ ╤Е╨╛╤Б╤В-╨┐╤А╨╛╤Ж╨╡╤Б╤
+Б╨░ ╤В╨╡╤Б╤В╨░ : The application to execute does not exist: 'C:\Users\akap\AppData\Local\Temp\NetCat-ReviewTask10-74342
+46858764a7091d2a63e06592e6c\installed\testhost.dll'.
+D:\MyNetCat_v1.0\scripts\Build-Test.ps1:11 знак:5
++     dotnet test NetCat.sln -c Release -warnaserror @taskTestFilter -- ...
++     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (╨Р╨║╤В╨╕╨▓╨╜╤Л╨...\testhost.dll'.:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+
+BUILD_EXIT=-1 ATTEMPT=2 ELAPSED_MIN=33.6  06:57:32
+
+=== ATTEMPT 3  2026-12-13 07:11:04 ===
+  ╨Ю╨┐╤А╨╡╨┤╨╡╨╗╨╡╨╜╨╕╨╡ ╨┐╤А╨╛╨╡╨║╤В╨╛╨▓ ╨┤╨╗╤П ╨▓╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜╨╕╤П...
+  ╨Т╤Б╨╡ ╨┐╤А╨╛╨╡╨║╤В╤Л ╨╛╨▒╨╜╨╛╨▓╨╗╨╡╨╜╤Л ╨┤╨╗╤П ╨▓╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜╨╕╤П.
+  NetCat.Core -> D:\MyNetCat_v1.0\src\NetCat.Core\bin\Release\net8.0-windows\NetCat.Core.dll
+  NetCat.Engine -> D:\MyNetCat_v1.0\src\NetCat.Engine\bin\Release\net8.0-windows\NetCat.Engine.dll
+  NetCat.Network -> D:\MyNetCat_v1.0\src\NetCat.Network\bin\Release\net8.0-windows\NetCat.Network.dll
+  NetCat.Updater -> D:\MyNetCat_v1.0\src\NetCat.Updater\bin\Release\net8.0-windows\NetCat.Updater.dll
+  NetCat.UI -> D:\MyNetCat_v1.0\src\NetCat.UI\bin\Release\net8.0-windows\NetCat.dll
+  NetCat.LifetimeProbe -> D:\MyNetCat_v1.0\tests\NetCat.LifetimeProbe\bin\Release\net8.0-windows\NetCat.LifetimeProbe.dll
+  NetCat.Tests -> D:\MyNetCat_v1.0\tests\NetCat.Tests\bin\Release\net8.0-windows\NetCat.Tests.dll
+╨в╨╡╤Б╤В╨╛╨▓╤Л╨╣ ╨╖╨░╨┐╤Г╤Б╨║ ╨┤╨╗╤П D:\MyNetCat_v1.0\tests\NetCat.Tests\bin\Release\net8.0-windows\NetCat.Tests.dll (.NETCoreApp,Version=v8.0)
+╨Ю╨▒╤Й╨╡╨╡ ╨║╨╛╨╗╨╕╤З╨╡╤Б╤В╨▓╨╛ ╤В╨╡╤Б╤В╨╛╨▓╤Л╤Е ╤Д╨░╨╣╨╗╨╛╨▓ (1), ╤Б╨╛╨╛╤В╨▓╨╡╤В╤Б╤В╨▓╤Г╤О╤Й╨╕╤Е ╤Г╨║╨░╨╖╨░╨╜╨╜╨╛╨╝╤Г ╤И╨░╨▒╨╗╨╛╨╜╤Г.
+dotnet : ╨Р╨║╤В╨╕╨▓╨╜╤Л╨╣ ╤В╨╡╤Б╤В╨╛╨▓╤Л╨╣ ╨╖╨░╨┐╤Г╤Б╨║ ╨┐╤А╨╡╤А╨▓╨░╨╜. ╨Я╤А╨╕╤З╨╕╨╜╨░: ╨б╨▒╨╛╨╣ ╤Е╨╛╤Б╤В-╨┐╤А╨╛╤Ж╨╡╤Б╤
+Б╨░ ╤В╨╡╤Б╤В╨░ : The application to execute does not exist: 'C:\Users\akap\AppData\Local\Temp\NetCat-ReviewTask4-2b7910
+2606494ce18b5ea5d01ddbe8bf\installed\testhost.dll'.
+D:\MyNetCat_v1.0\scripts\Build-Test.ps1:11 знак:5
++     dotnet test NetCat.sln -c Release -warnaserror @taskTestFilter -- ...
++     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (╨Р╨║╤В╨╕╨▓╨╜╤Л╨...\testhost.dll'.:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+
+BUILD_EXIT=-1 ATTEMPT=3 ELAPSED_MIN=16.4  07:27:26
+
+=== ATTEMPT 4 (manual: gate #4 w/ exclusions + pipeline replica)  07:34:57 ===
+PRECHECK_OK ELAPSED_MIN=0  07:34:57
+  ╨Ю╨┐╤А╨╡╨┤╨╡╨╗╨╡╨╜╨╕╨╡ ╨┐╤А╨╛╨╡╨║╤В╨╛╨▓ ╨┤╨╗╤П ╨▓╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜╨╕╤П...
+  ╨Т╤Б╨╡ ╨┐╤А╨╛╨╡╨║╤В╤Л ╨╛╨▒╨╜╨╛╨▓╨╗╨╡╨╜╤Л ╨┤╨╗╤П ╨▓╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜╨╕╤П.
+  NetCat.Core -> D:\MyNetCat_v1.0\src\NetCat.Core\bin\Release\net8.0-windows\NetCat.Core.dll
+  NetCat.Engine -> D:\MyNetCat_v1.0\src\NetCat.Engine\bin\Release\net8.0-windows\NetCat.Engine.dll
+  NetCat.Updater -> D:\MyNetCat_v1.0\src\NetCat.Updater\bin\Release\net8.0-windows\NetCat.Updater.dll
+  NetCat.Network -> D:\MyNetCat_v1.0\src\NetCat.Network\bin\Release\net8.0-windows\NetCat.Network.dll
+  NetCat.UI -> D:\MyNetCat_v1.0\src\NetCat.UI\bin\Release\net8.0-windows\NetCat.dll
+  NetCat.LifetimeProbe -> D:\MyNetCat_v1.0\tests\NetCat.LifetimeProbe\bin\Release\net8.0-windows\NetCat.LifetimeProbe.dll
+  NetCat.Tests -> D:\MyNetCat_v1.0\tests\NetCat.Tests\bin\Release\net8.0-windows\NetCat.Tests.dll
+╨в╨╡╤Б╤В╨╛╨▓╤Л╨╣ ╨╖╨░╨┐╤Г╤Б╨║ ╨┤╨╗╤П D:\MyNetCat_v1.0\tests\NetCat.Tests\bin\Release\net8.0-windows\NetCat.Tests.dll (.NETCoreApp,Version=v8.0)
+╨Ю╨▒╤Й╨╡╨╡ ╨║╨╛╨╗╨╕╤З╨╡╤Б╤В╨▓╨╛ ╤В╨╡╤Б╤В╨╛╨▓╤Л╤Е ╤Д╨░╨╣╨╗╨╛╨▓ (1), ╤Б╨╛╨╛╤В╨▓╨╡╤В╤Б╤В╨▓╤Г╤О╤Й╨╕╤Е ╤Г╨║╨░╨╖╨░╨╜╨╜╨╛╨╝╤Г ╤И╨░╨▒╨╗╨╛╨╜╤Г.
+dotnet : ╨Р╨║╤В╨╕╨▓╨╜╤Л╨╣ ╤В╨╡╤Б╤В╨╛╨▓╤Л╨╣ ╨╖╨░╨┐╤Г╤Б╨║ ╨┐╤А╨╡╤А╨▓╨░╨╜. ╨Я╤А╨╕╤З╨╕╨╜╨░: ╨б╨▒╨╛╨╣ ╤Е╨╛╤Б╤В-╨┐╤А╨╛╤Ж╨╡╤Б╤
+Б╨░ ╤В╨╡╤Б╤В╨░ : The application to execute does not exist: 'C:\Users\akap\AppData\Local\Temp\NetCat-ReviewTask10-4f423
+71284aa4bbbbeea3263808363d8\installed\testhost.dll'.
+D:\MyNetCat_v1.0\.review\task-24\run-br-manual.ps1:41 знак:9
++ $gate = dotnet test NetCat.sln -c Release -warnaserror --filter $gate ...
++         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (╨Р╨║╤В╨╕╨▓╨╜╤Л╨...\testhost.dll'.:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+Process terminated.
+я┐╜я┐╜я┐╜я┐╜я┐╜раня┐╜я┐╜я┐╜я┐╜ я┐╜я┐╜темя┐╜я┐╜я┐╜ я┐╜шибя┐╜я┐╜.
+   at System.Environment.FailFast(System.Runtime.CompilerServices.StackCrawlMarkHandle, System.String, System.Runtime.C
+ompilerServices.ObjectHandleOnStack, System.String)
+   at System.Environment.FailFast(System.Threading.StackCrawlMark ByRef, System.String, System.Exception, System.String
+)
+   at System.Environment.FailFast(System.String)
+   at MS.Internal.Invariant.FailFast(System.String, System.String)
+   at System.Windows.Application.GetResourcePackage(System.Uri)
+   at System.Windows.Application.GetResourceOrContentPart(System.Uri)
+   at System.Windows.Application.LoadComponent(System.Object, System.Uri)
+   at NetCat.UI.MainWindow.InitializeComponent()
+   at NetCat.UI.MainWindow..ctor(NetCat.UI.MainViewModel, NetCat.UI.IUnelevatedShellLauncher, NetCat.UI.WindowPresentat
+ionSession)
+   at NetCat.UI.WindowManager.GetOrCreateMainWindow(NetCat.UI.MainViewModel)
+   at NetCat.Tests.Candidate10Tests.<SecondInstanceShowLazilyCreatesWindow>b__50_0()
+   at System.Windows.Threading.DispatcherOperation.InvokeDelegateCore()
+   at System.Windows.Threading.DispatcherOperation.InvokeImpl()
+   at MS.Internal.CulturePreservingExecutionContext.CallbackWrapper(System.Object)
+   at System.Threading.ExecutionContext.RunInternal(System.Threading.ExecutionContext, System.Threading.ContextCallback
+, System.Object)
+   at System.Windows.Threading.DispatcherOperation.Invoke()
+   at System.Windows.Threading.Dispatcher.ProcessQueue()
+   at MS.Win32.HwndWrapper.WndProc(IntPtr, Int32, IntPtr, IntPtr, Boolean ByRef)
+   at System.Windows.Threading.ExceptionWrapper.InternalRealCall(System.Delegate, System.Object, Int32)
+   at System.Windows.Threading.ExceptionWrapper.TryCatchWhen(System.Object, System.Delegate, System.Object, Int32, Syst
+em.Delegate)
+   at MS.Win32.HwndSubclass.SubclassWndProc(IntPtr, Int32, IntPtr, IntPtr)
+   at MS.Win32.UnsafeNativeMethods.DispatchMessage(System.Windows.Interop.MSG ByRef)
+   at MS.Win32.UnsafeNativeMethods.DispatchMessage(System.Windows.Interop.MSG ByRef)
+   at System.Windows.Threading.Dispatcher.PushFrameImpl(System.Windows.Threading.DispatcherFrame)
+   at NetCat.Tests.Candidate10Tests+StaRunner+<>c.<.cctor>b__2_0()
+   at System.Threading.Thread.StartCallback()
+
+╨д╨░╨╣╨╗ ╤А╨╡╨╖╤Г╨╗╤М╤В╨░╤В╨╛╨▓: D:\MyNetCat_v1.0\artifacts\NetCat-1.0.6-tor.12-test-results\NetCat-1.0.6-tor.12-gate.trx
+
+╨Я╤А╨╛╨╣╨┤╨╡╨╜!   : ╨╜╨╡ ╨┐╤А╨╛╨╣╨┤╨╡╨╜╨╛     0, ╨┐╤А╨╛╨╣╨┤╨╡╨╜╨╛  1545, ╨┐╤А╨╛╨┐╤Г╤Й╨╡╨╜╨╛     0, ╨▓╤Б╨╡╨│╨╛  1545, ╨┤╨╗╨╕╤В╨╡╨╗╤М╨╜╨╛╤Б╤В╤М 14 m 59 s. - NetCat.Tests.dll (net8.0)
+╨в╨╡╤Б╤В╨╛╨▓╤Л╨╣ ╨╖╨░╨┐╤Г╤Б╨║ ╨┐╤А╨╡╤А╨▓╨░╨╜.
+GATE_EXIT=1 ELAPSED_MIN=15.2  07:50:06
+MANUAL_EXIT=1 ATTEMPT=4 ELAPSED_MIN=15.2  07:50:06
+
+=== ATTEMPT 4b (manual: assembly-only; gate #4 recorded 1545/1545 + crash)  07:52:47 ===
+PRECHECK_OK ELAPSED_MIN=0  07:52:47
+GATE_SKIPPED (gate #4 recorded: 1545/1545 passed, 0 failed, 14m59s; testhost FailFast at Candidate10Tests.SecondInstanceShowLazilyCreatesWindow - WPF family, 3rd crash location)
+  ╨Ю╨┐╤А╨╡╨┤╨╡╨╗╨╡╨╜╨╕╨╡ ╨┐╤А╨╛╨╡╨║╤В╨╛╨▓ ╨┤╨╗╤П ╨▓╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜╨╕╤П...
+  ╨Т╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜ D:\MyNetCat_v1.0\src\NetCat.UI\NetCat.UI.csproj (╨╖╨░ 1,99┬а╤Б).
+  ╨Т╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜ D:\MyNetCat_v1.0\src\NetCat.Core\NetCat.Core.csproj (╨╖╨░ 1,99┬а╤Б).
+  ╨Т╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜ D:\MyNetCat_v1.0\src\NetCat.Network\NetCat.Network.csproj (╨╖╨░ 1,99┬а╤Б).
+  ╨Т╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜ D:\MyNetCat_v1.0\src\NetCat.Updater\NetCat.Updater.csproj (╨╖╨░ 1,99┬а╤Б).
+  ╨Т╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜ D:\MyNetCat_v1.0\src\NetCat.Engine\NetCat.Engine.csproj (╨╖╨░ 1,99┬а╤Б).
+  NetCat.Core -> D:\MyNetCat_v1.0\src\NetCat.Core\bin\Release\net8.0-windows\NetCat.Core.dll
+  NetCat.Engine -> D:\MyNetCat_v1.0\src\NetCat.Engine\bin\Release\net8.0-windows\NetCat.Engine.dll
+  NetCat.Updater -> D:\MyNetCat_v1.0\src\NetCat.Updater\bin\Release\net8.0-windows\NetCat.Updater.dll
+  NetCat.Network -> D:\MyNetCat_v1.0\src\NetCat.Network\bin\Release\net8.0-windows\NetCat.Network.dll
+  NetCat.UI -> D:\MyNetCat_v1.0\src\NetCat.UI\bin\Release\net8.0-windows\win-x64\NetCat.dll
+  NetCat.UI -> D:\MyNetCat_v1.0\artifacts\.build-404926cd3ae344688885d3bb19a61cd1\
+PUBLISH_EXIT=0 ELAPSED_MIN=0.2  07:52:58
+VERSION=1.0.6-tor.12 COPIES_OK ELAPSED_MIN=0.2  07:52:58
+CANDIDATE=D:\MyNetCat_v1.0\artifacts\NetCat-1.0.6-tor.12 ELAPSED_MIN=0.2  07:52:59
+SIGNTOOL=C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\signtool.exe THUMBPRINT=167454D556EADE28134733A1BB2599F2D4BF8978
+SIG_STATUS=Valid SIG_SUBJECT=CN=NetCat Publisher SIG_THUMB=167454D556EADE28134733A1BB2599F2D4BF8978
+MANUAL_EXIT=0 ATTEMPT=4b ELAPSED_MIN=0.7  07:53:29

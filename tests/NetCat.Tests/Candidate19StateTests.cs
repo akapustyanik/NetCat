@@ -39,7 +39,7 @@ public sealed class Candidate19StateTests
                 CaptureRouteTableOverride = () => { lock (Routes) return Routes.ToArray(); },
                 PowerShellOverride = (command, ct) => {
                     lock (Routes) {
-                        var prefix = Regex.Match(command,"-DestinationPrefix '([^']+)'").Groups[1].Value;
+                        var prefix = Regex.Match(command,"(?:-DestinationPrefix|DestinationPrefix -eq) '([^']+)'").Groups[1].Value;
                         var gateway = Regex.Match(command,"(?:-NextHop|NextHop -eq) '([^']+)'").Groups[1].Value;
                         if (command.StartsWith("New-NetRoute")) Routes.Add(new(4242,prefix,gateway,uint.Parse(Regex.Match(command, @"-RouteMetric (\d+)").Groups[1].Value),"NetMgmt","Manual"));
                         else { if(FailCleanup) return Task.FromResult((1,"injected cleanup failure")); Routes.RemoveAll(r=>r.DestinationPrefix==prefix && r.NextHop==gateway); }
@@ -86,7 +86,16 @@ public sealed class Candidate19StateTests
     private sealed class ManualTime : TimeProvider
     {private long ticks;public override long TimestampFrequency=>TimeSpan.TicksPerSecond;public override long GetTimestamp()=>ticks;public void Advance(TimeSpan elapsed)=>ticks+=elapsed.Ticks;}
     [Fact] public async Task LongReconnectBecomesDegradedAndUserOffStopsIt()
-    {var time=new ManualTime();await using var f=new Fixture(time);await f.Start();await f.Reconnect();time.Advance(TimeSpan.FromSeconds(65));Assert.Equal(OpenVpnRuntimePhase.LongReconnect,f.Service.RuntimePhase);await f.Coordinator.ReconcileAsync(ReconcileReason.OpenVpnStateChanged);Assert.Equal(ConvergencePhase.Degraded,f.Coordinator.CurrentConvergenceState.Phase);await f.Off();Assert.Equal(0,f.Service.ProcessId);f.Stable();}
+    {
+        var time=new ManualTime();await using var f=new Fixture(time);await f.Start();await f.Reconnect();
+        // Link invalidation is visible before the asynchronous service callback
+        // installs its reconnect timestamp. Advance virtual time only after
+        // that transition, preserving all lifecycle and cleanup assertions.
+        await Fixture.Until(()=>f.Service.RuntimePhase==OpenVpnRuntimePhase.Reconnecting);
+        time.Advance(TimeSpan.FromSeconds(65));Assert.Equal(OpenVpnRuntimePhase.LongReconnect,f.Service.RuntimePhase);
+        await f.Coordinator.ReconcileAsync(ReconcileReason.OpenVpnStateChanged);Assert.Equal(ConvergencePhase.Degraded,f.Coordinator.CurrentConvergenceState.Phase);
+        await f.Off();Assert.Equal(0,f.Service.ProcessId);f.Stable();
+    }
     [Fact] public async Task DesiredOffAfterUnexpectedExitCompletesResidualCleanup()
     {
         await using var f=new Fixture();await f.Start();f.Base.Desired.Current=f.Base.Desired.Current with{OpenVpnEnabled=false};

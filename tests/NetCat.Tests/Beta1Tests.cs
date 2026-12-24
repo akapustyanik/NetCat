@@ -263,12 +263,58 @@ public sealed class Beta1Tests : IDisposable
         Assert.Throws<InvalidDataException>(() => ReleaseTrust.Verify(bytes, sig, key, fault == "downgrade" ? manifest.Version : "1.0.0-beta.1", fault == "channel" ? "stable" : "beta", fault == "asset" ? "evil.zip" : manifest.Package.Name, manifest.Version));
     }
 
+    [Theory]
+    [InlineData(2, "2.0.0", true)]
+    [InlineData(2, "1.1.0", false)]
+    [InlineData(2, null, false)]
+    [InlineData(0, "2.0.0", false)]
+    [InlineData(1, "invalid", false)]
+    public void SignedFutureSchemaRequiresExplicitNewerUpdater(int schema, string? minimum, bool accepted)
+    {
+        var privateKey = new Ed25519PrivateKeyParameters(RandomNumberGenerator.GetBytes(32), 0);
+        var package = new ReleasePackage("NetCat-v2.0.0-win-x64.zip", new string('a', 64));
+        var manifest = new PackageManifest(schema, "2.0.0", [], "stable", package, [], minimum);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(manifest);
+        var signer = new Ed25519Signer();
+        signer.Init(true, privateKey);
+        signer.BlockUpdate(bytes, 0, bytes.Length);
+        var signature = signer.GenerateSignature();
+        PackageManifest Verify() => ReleaseTrust.Verify(bytes, signature, privateKey.GeneratePublicKey().GetEncoded(),
+            "1.1.0", "stable", package.Name, manifest.Version);
+
+        if (accepted) Assert.Equal(minimum, Verify().MinimumUpdaterVersion);
+        else Assert.Throws<InvalidDataException>(() => Verify());
+    }
+
     [Fact]
     public void BetaDiscoveryIncludesPrereleasesButStableDoesNot()
     {
         var releases = JsonNode.Parse("""[{"tag_name":"v1.0.0","prerelease":false},{"tag_name":"v1.1.0-beta.1","prerelease":true},{"tag_name":"v9.0.0","draft":true}]""")!.AsArray();
         Assert.Equal("v1.1.0-beta.1", ModuleUpdater.SelectNetCatRelease(releases, "beta")["tag_name"]!.ToString());
         Assert.Equal("v1.0.0", ModuleUpdater.SelectNetCatRelease(releases, "stable")["tag_name"]!.ToString());
+    }
+
+    [Fact]
+    public void IntermediateReleaseSelectsFirstTorReleaseFromStableList()
+    {
+        var releases = JsonNode.Parse("""[{"tag_name":"v1.2.0","prerelease":false},{"tag_name":"v1.0.6","prerelease":false},{"tag_name":"v1.1.0","prerelease":false}]""")!.AsArray();
+        Assert.Equal("v1.1.0", ModuleUpdater.SelectNetCatRelease(releases, "stable", "1.0.6")["tag_name"]!.ToString());
+        Assert.Equal("v1.2.0", ModuleUpdater.SelectNetCatRelease(releases, "stable", "1.1.0")["tag_name"]!.ToString());
+    }
+
+    [Fact]
+    public void UpdaterVersionHistoryRejectsDowngradeAndChangedSameVersion()
+    {
+        var first = new UpdaterAsset(1, "1.1.0", "NetCat.Updater-v1.1.0-win-x64.exe", new string('a', 64), 100);
+        var second = first with { Version = "1.2.0", Name = "NetCat.Updater-v1.2.0-win-x64.exe", Sha256 = new string('b', 64) };
+        SeparateUpdater.ValidateAsset(first, "1.1.0");
+        Assert.Throws<InvalidDataException>(() => SeparateUpdater.ValidateAsset(first, "1.2.0"));
+        Assert.Throws<InvalidDataException>(() => SeparateUpdater.ValidateAsset(first with { Name = "../NetCat.Updater.exe" }, "1.1.0"));
+        SeparateUpdater.RememberApprovedVersion(root, first);
+        SeparateUpdater.RequireMonotonicVersion(root, first);
+        Assert.Throws<InvalidDataException>(() => SeparateUpdater.RequireMonotonicVersion(root, first with { Sha256 = second.Sha256 }));
+        SeparateUpdater.RememberApprovedVersion(root, second);
+        Assert.Throws<InvalidDataException>(() => SeparateUpdater.RequireMonotonicVersion(root, first));
     }
 
     [Fact]
@@ -825,7 +871,10 @@ public sealed class Beta1Tests : IDisposable
         var settings = new AppSettings
         {
             OpenVpnProfileId = ovpnProfile.Id,
-            Profiles = [ovpnProfile]
+            Profiles = [ovpnProfile],
+            // Explicit user OpenVPN routes still require that tunnel. Automatic
+            // remembered prefixes are released on intentional OFF separately.
+            Rules = [new() { Kind = RuleKind.IpCidr, Value = "10.0.117.0/24", Target = RouteTarget.OpenVpn }]
         };
 
         var config = SingBoxConfig.Build(settings, physical, null, null, false);

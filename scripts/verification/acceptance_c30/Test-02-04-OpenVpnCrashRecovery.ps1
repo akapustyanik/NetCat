@@ -44,7 +44,7 @@ try {
         # KILL OPENVPN.EXE
         Write-Host ">>> Killing openvpn.exe (PID $oldPid)..."
         Stop-Process -Id $oldPid -Force
-        
+
         # Wait for recovery (up to 45 seconds)
         $deadline = [datetime]::UtcNow.AddSeconds(45)
         $recovered = $false

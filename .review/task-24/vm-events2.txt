@@ -1,0 +1,15 @@
+﻿4634 05:25:06 user=astra logonId=0xb67c0
+4634 05:25:03 user=astra logonId=0xb67f6
+4624 05:25:03 user=astra type=2 logonId=0xb67f6
+4624 05:25:03 user=astra type=2 logonId=0xb67c0
+4634 05:24:47 user=astra logonId=0xb3485
+4634 05:24:44 user=astra logonId=0xb34be
+4624 05:24:44 user=astra type=2 logonId=0xb34be
+4624 05:24:44 user=astra type=2 logonId=0xb3485
+4634 05:23:42 user=astra logonId=0xafad2
+4634 05:23:41 user=astra logonId=0xafb08
+4624 05:23:41 user=astra type=2 logonId=0xafb08
+4624 05:23:41 user=astra type=2 logonId=0xafad2
+4634 05:23:36 user=astra logonId=0xad8b5
+4634 05:23:35 user=astra logonId=0xad8ed
+4624 05:23:35 user=astra type=2 logonId=0xad8ed

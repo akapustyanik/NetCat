@@ -40,6 +40,8 @@ public sealed class Candidate30AdapterTests : IDisposable
                 {
                     if (Application.Current == null)
                     {
+                        // T10 gap fix: restore WPF's preload state before the cold path (see WpfAppStateRepair).
+                        WpfAppStateRepair.Repair();
                         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
                         app.Resources.MergedDictionaries.Add(new ResourceDictionary
                         { Source = new Uri("pack://application:,,,/NetCat;component/Theme.xaml", UriKind.Absolute) });
@@ -47,7 +49,9 @@ public sealed class Candidate30AdapterTests : IDisposable
                     DispatcherTcs.SetResult(System.Windows.Threading.Dispatcher.CurrentDispatcher);
                     System.Windows.Threading.Dispatcher.Run();
                 }
-                catch (Exception error) { DispatcherTcs.TrySetException(error); }
+                // T10 gap fix: a half-constructed app would become Application.Current and hang
+                // every later test's warm-path Invoke; reset so the next test cold-starts fresh.
+                catch (Exception error) { WpfAppStateRepair.Repair(); DispatcherTcs.TrySetException(error); }
             });
             thread.SetApartmentState(ApartmentState.STA);
             thread.IsBackground = true;
@@ -144,7 +148,7 @@ public sealed class Candidate30AdapterTests : IDisposable
             };
             await store.SaveAsync(settings);
 
-            using var router = new RouterService(Path.Combine(RoutingTests.FindRoot(), "bin"), Path.Combine(tempDir, "runtime"));
+            using var router = new RouterService(RoutingTests.ModuleRoot, Path.Combine(tempDir, "runtime"));
             using var vm = new MainViewModel(store, settings, router);
 
             var adapter = new ComboBox
@@ -187,7 +191,7 @@ public sealed class Candidate30AdapterTests : IDisposable
             };
             await store.SaveAsync(settings);
 
-            using var router = new RouterService(Path.Combine(RoutingTests.FindRoot(), "bin"), Path.Combine(tempDir, "runtime"));
+            using var router = new RouterService(RoutingTests.ModuleRoot, Path.Combine(tempDir, "runtime"));
             using var vm = new MainViewModel(store, settings, router);
 
             // Attempting to commit an unavailable adapter via UI State must rollback
@@ -219,7 +223,7 @@ public sealed class Candidate30AdapterTests : IDisposable
             };
             await store.SaveAsync(settings);
 
-            using var router = new RouterService(Path.Combine(RoutingTests.FindRoot(), "bin"), Path.Combine(tempDir, "runtime"))
+            using var router = new RouterService(RoutingTests.ModuleRoot, Path.Combine(tempDir, "runtime"))
             {
                 StartProcessOverride = (host, exe, args) =>
                 {

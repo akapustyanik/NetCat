@@ -1,0 +1,12 @@
+﻿  ╨Ю╨┐╤А╨╡╨┤╨╡╨╗╨╡╨╜╨╕╨╡ ╨┐╤А╨╛╨╡╨║╤В╨╛╨▓ ╨┤╨╗╤П ╨▓╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜╨╕╤П...
+  ╨Т╤Б╨╡ ╨┐╤А╨╛╨╡╨║╤В╤Л ╨╛╨▒╨╜╨╛╨▓╨╗╨╡╨╜╤Л ╨┤╨╗╤П ╨▓╨╛╤Б╤Б╤В╨░╨╜╨╛╨▓╨╗╨╡╨╜╨╕╤П.
+  NetCat.Core -> D:\MyNetCat_v1.0\src\NetCat.Core\bin\Debug\net8.0-windows\NetCat.Core.dll
+  NetCat.Engine -> D:\MyNetCat_v1.0\src\NetCat.Engine\bin\Debug\net8.0-windows\NetCat.Engine.dll
+  NetCat.Network -> D:\MyNetCat_v1.0\src\NetCat.Network\bin\Debug\net8.0-windows\NetCat.Network.dll
+  NetCat.Updater -> D:\MyNetCat_v1.0\src\NetCat.Updater\bin\Debug\net8.0-windows\NetCat.Updater.dll
+  NetCat.UI -> D:\MyNetCat_v1.0\src\NetCat.UI\bin\Debug\net8.0-windows\NetCat.dll
+  NetCat.LifetimeProbe -> D:\MyNetCat_v1.0\tests\NetCat.LifetimeProbe\bin\Debug\net8.0-windows\NetCat.LifetimeProbe.dll
+D:\MyNetCat_v1.0\tests\NetCat.Tests\ReviewFixesTask14Tests.cs(66,15): error CS1061: "CorporateDnsGuard" ╨╜╨╡ ╤Б╨╛╨┤╨╡╤А╨╢╨╕╤В ╨╛╨┐╤А╨╡╨┤╨╡╨╗╨╡╨╜╨╕╤П "Log", ╨╕ ╨╜╨╡ ╤Г╨┤╨░╨╗╨╛╤Б╤М ╨╜╨░╨╣╤В╨╕ ╨┤╨╛╤Б╤В╤Г╨┐╨╜╤Л╨╣ ╨╝╨╡╤В╨╛╨┤ ╤А╨░╤Б╤И╨╕╤А╨╡╨╜╨╕╤П "Log", ╨┐╤А╨╕╨╜╨╕╨╝╨░╤О╤Й╨╕╨╣ ╤В╨╕╨┐ "CorporateDnsGuard" ╨▓ ╨║╨░╤З╨╡╤Б╤В╨▓╨╡ ╨┐╨╡╤А╨▓╨╛╨│╨╛ ╨░╤А╨│╤Г╨╝╨╡╨╜╤В╨░ (╨▓╨╛╨╖╨╝╨╛╨╢╨╜╨╛, ╨┐╤А╨╛╨┐╤Г╤Й╨╡╨╜╨░ ╨┤╨╕╤А╨╡╨║╤В╨╕╨▓╨░ using ╨╕╨╗╨╕ ╤Б╤Б╤Л╨╗╨║╨░ ╨╜╨░ ╤Б╨▒╨╛╤А╨║╤Г). [D:\MyNetCat_v1.0\tests\NetCat.Tests\NetCat.Tests.csproj]
+D:\MyNetCat_v1.0\tests\NetCat.Tests\ReviewFixesTask14Tests.cs(93,15): error CS1061: "CorporateDnsGuard" ╨╜╨╡ ╤Б╨╛╨┤╨╡╤А╨╢╨╕╤В ╨╛╨┐╤А╨╡╨┤╨╡╨╗╨╡╨╜╨╕╤П "Log", ╨╕ ╨╜╨╡ ╤Г╨┤╨░╨╗╨╛╤Б╤М ╨╜╨░╨╣╤В╨╕ ╨┤╨╛╤Б╤В╤Г╨┐╨╜╤Л╨╣ ╨╝╨╡╤В╨╛╨┤ ╤А╨░╤Б╤И╨╕╤А╨╡╨╜╨╕╤П "Log", ╨┐╤А╨╕╨╜╨╕╨╝╨░╤О╤Й╨╕╨╣ ╤В╨╕╨┐ "CorporateDnsGuard" ╨▓ ╨║╨░╤З╨╡╤Б╤В╨▓╨╡ ╨┐╨╡╤А╨▓╨╛╨│╨╛ ╨░╤А╨│╤Г╨╝╨╡╨╜╤В╨░ (╨▓╨╛╨╖╨╝╨╛╨╢╨╜╨╛, ╨┐╤А╨╛╨┐╤Г╤Й╨╡╨╜╨░ ╨┤╨╕╤А╨╡╨║╤В╨╕╨▓╨░ using ╨╕╨╗╨╕ ╤Б╤Б╤Л╨╗╨║╨░ ╨╜╨░ ╤Б╨▒╨╛╤А╨║╤Г). [D:\MyNetCat_v1.0\tests\NetCat.Tests\NetCat.Tests.csproj]
+D:\MyNetCat_v1.0\tests\NetCat.Tests\ReviewFixesTask14Tests.cs(118,15): error CS1061: "CorporateDnsGuard" ╨╜╨╡ ╤Б╨╛╨┤╨╡╤А╨╢╨╕╤В ╨╛╨┐╤А╨╡╨┤╨╡╨╗╨╡╨╜╨╕╤П "Log", ╨╕ ╨╜╨╡ ╤Г╨┤╨░╨╗╨╛╤Б╤М ╨╜╨░╨╣╤В╨╕ ╨┤╨╛╤Б╤В╤Г╨┐╨╜╤Л╨╣ ╨╝╨╡╤В╨╛╨┤ ╤А╨░╤Б╤И╨╕╤А╨╡╨╜╨╕╤П "Log", ╨┐╤А╨╕╨╜╨╕╨╝╨░╤О╤Й╨╕╨╣ ╤В╨╕╨┐ "CorporateDnsGuard" ╨▓ ╨║╨░╤З╨╡╤Б╤В╨▓╨╡ ╨┐╨╡╤А╨▓╨╛╨│╨╛ ╨░╤А╨│╤Г╨╝╨╡╨╜╤В╨░ (╨▓╨╛╨╖╨╝╨╛╨╢╨╜╨╛, ╨┐╤А╨╛╨┐╤Г╤Й╨╡╨╜╨░ ╨┤╨╕╤А╨╡╨║╤В╨╕╨▓╨░ using ╨╕╨╗╨╕ ╤Б╤Б╤Л╨╗╨║╨░ ╨╜╨░ ╤Б╨▒╨╛╤А╨║╤Г). [D:\MyNetCat_v1.0\tests\NetCat.Tests\NetCat.Tests.csproj]
+

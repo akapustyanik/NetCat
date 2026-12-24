@@ -18,7 +18,7 @@ public sealed class Candidate20LifecycleTests
         public AppSettings Settings=>Os.Base.Repo.CurrentSettings;
         public Fixture()
         {
-            Router=new(Path.Combine(RoutingTests.FindRoot(),"bin"),Path.Combine(Os.Root,"owner"));
+            Router=new(RoutingTests.ModuleRoot,Path.Combine(Os.Root,"owner"));
             Gateway=(OpenVpnSidecar)typeof(RouterService).GetProperty("GatewaySidecar",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(Router)!;
             Guard=typeof(RouterService).GetField("guardedDirect",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(Router)!;
             foreach(var name in new[]{"CapturePhysicalPrefixes","CreateAdapterOverride","StartProcessOverride","CaptureLinkOverride","CaptureRouteTableOverride","PowerShellOverride","DataPathProbe","CaptureAddressState"})
@@ -44,7 +44,7 @@ public sealed class Candidate20LifecycleTests
     [Fact] public async Task SuccessfulCandidateBecomesCommittedOwnership()
     {await using var f=new Fixture();var start=await f.Candidate();f.Os.Append("Initialization Sequence Completed");var link=await start.WaitAsync(TimeSpan.FromSeconds(10));var settings=f.Settings;settings.Profiles.First(p=>p.Id==f.Profile.Id).LearnedRoutes=link.LearnedRoutes.ToList();f.Gateway.RememberRoutes(settings,link);await f.Service.StopAsync();Assert.True(f.Blocked("10.9.0.4"));f.Gateway.RememberRoutes(settings);Assert.True(f.Blocked("10.9.0.4"));}
     [Fact] public async Task ApplicationRestartDoesNotChangeDocumentedCandidatePolicy()
-    {await using var f=new Fixture();var start=await f.Candidate();await f.Service.StopAsync();await Assert.ThrowsAnyAsync<Exception>(()=>start);using var restarted=new RouterService(Path.Combine(RoutingTests.FindRoot(),"bin"),Path.Combine(f.Os.Root,"restarted"));var gateway=(OpenVpnSidecar)typeof(RouterService).GetProperty("GatewaySidecar",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(restarted)!;gateway.RememberRoutes(f.Settings);var guard=typeof(RouterService).GetField("guardedDirect",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(restarted)!;var after=(bool)guard.GetType().GetMethod("Blocked",BindingFlags.NonPublic|BindingFlags.Instance)!.Invoke(guard,[IPAddress.Parse("10.9.0.4")])!;Assert.Equal(after,f.Blocked("10.9.0.4"));Assert.False(after);}
+    {await using var f=new Fixture();var start=await f.Candidate();await f.Service.StopAsync();await Assert.ThrowsAnyAsync<Exception>(()=>start);using var restarted=new RouterService(RoutingTests.ModuleRoot,Path.Combine(f.Os.Root,"restarted"));var gateway=(OpenVpnSidecar)typeof(RouterService).GetProperty("GatewaySidecar",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(restarted)!;gateway.RememberRoutes(f.Settings);var guard=typeof(RouterService).GetField("guardedDirect",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(restarted)!;var after=(bool)guard.GetType().GetMethod("Blocked",BindingFlags.NonPublic|BindingFlags.Instance)!.Invoke(guard,[IPAddress.Parse("10.9.0.4")])!;Assert.Equal(after,f.Blocked("10.9.0.4"));Assert.False(after);}
     [Fact] public async Task NewCandidateGenerationCannotClearAnotherProfile()
     {
         await using var f=new Fixture();var settings=f.Settings;var other=new Profile{Protocol="openvpn",LearnedRoutes=["10.8.0.0/16"]};settings.Profiles.Add(other);f.Gateway.RememberRoutes(settings);
@@ -176,8 +176,8 @@ public sealed class Candidate20LifecycleTests
     }
     [Fact] public void DnsGuardPortCollisionCannotRedirectTraffic()
     {
-        using var tcp = new TcpListener(IPAddress.Loopback, 0) { ExclusiveAddressUse = true };
-        tcp.Start();
+        var tcp = TestSockets.CreateSafeListener(); using var tcpScope = tcp;
+
         int busyPort = ((IPEndPoint)tcp.LocalEndpoint).Port;
         using var guard = new CorporateDnsGuard(excludedPorts: [busyPort]);
         Assert.NotEqual(busyPort, guard.DirectPort);
@@ -211,4 +211,3 @@ public sealed class Candidate20LifecycleTests
         Assert.False(domainGuard.IsCorporate("corp.test"));
     }
 }
-

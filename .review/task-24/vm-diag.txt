@@ -1,0 +1,16 @@
+﻿
+
+LogonUserOk    : False
+Err            : 
+BadSinceBoot   : {}
+Winlogon       : AutoAdminLogon    : 0
+                 DefaultUserName   : astra
+                 DefaultDomainName : 
+                 DefaultPassword   : 
+                 AutoLogonCount    : 
+                 ForceAutoLogon    :
+PSComputerName : localhost
+RunspaceId     : 9a5ad836-c252-40e6-b175-125e750cae71
+
+
+

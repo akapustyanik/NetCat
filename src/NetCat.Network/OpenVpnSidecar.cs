@@ -23,6 +23,12 @@ public sealed class OpenVpnSidecar : IDisposable
     private readonly object ownershipGate = new();
     private readonly object publicationGate = new();
     private OpenVpnLink? lastUnscopedLink;
+    private volatile bool routingRequested = true;
+    public bool RoutingRequested
+    {
+        get => routingRequested;
+        set { lock (ownershipGate) { routingRequested = value; if (!value) lastUnscopedLink = null; } }
+    }
     public OpenVpnOwnership Ownership { get; private set; } = new([], []);
     private string? applied;
     private (Guid?, long, Guid)? appliedGeneration;
@@ -35,10 +41,14 @@ public sealed class OpenVpnSidecar : IDisposable
     public Action<string>? Log { get; set; }
     public Action<AppSettings, OpenVpnLink?, OpenVpnOwnership>? OwnershipPrepared { get; set; }
 
-    public OpenVpnSidecar(string executable, string folder, OpenVpnDestinationLeases? destinationLeases = null)
+    public OpenVpnSidecar(string executable, string folder, OpenVpnDestinationLeases? destinationLeases = null, Func<int>? allocateBackendPort = null)
     {
         this.executable = executable; this.folder = folder;
         routeAuthority = destinationLeases;
+        process.LogObserverErrors("OpenVPN sidecar", line => Log?.Invoke(line));
+        if (allocateBackendPort != null) AllocateBackendPort = allocateBackendPort;
+        try
+        {
         OpenVpnRouteJournal.CheckPath(folder);
         PrivateFiles.ProtectDirectory(folder);
         lease = new();
@@ -50,10 +60,17 @@ public sealed class OpenVpnSidecar : IDisposable
             { TransportKey = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
               OwnedRouteKey = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
               ExplicitRouteKey = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)) };
-        var port = PortStartup.Distinct(OpenVpnService.FreeTcpUdpPort, Gateway.SocksPort, Gateway.DnsPort);
+        var port = PortStartup.Distinct(AllocateBackendPort, Gateway.SocksPort, Gateway.DnsPort);
         backend = Gateway with { SocksPort = port };
         process.Exited += (pid, _) => { if (pid == Volatile.Read(ref publishedPid)) Invalidate(); };
         process.Line += line => Log?.Invoke("OpenVPN sidecar: " + line);
+        }
+        catch
+        {
+            try { destination?.Dispose(); }
+            finally { lease?.Dispose(); process.Dispose(); }
+            throw;
+        }
     }
 
     public void RememberRoutes(AppSettings settings, OpenVpnLink? link = null, Func<bool>? stillCurrent = null)
@@ -63,14 +80,14 @@ public sealed class OpenVpnSidecar : IDisposable
             if (stillCurrent?.Invoke() == false) throw new OperationCanceledException("Состояние OpenVPN изменилось.");
             ValidateOwner(link);
 
-            if (link is { ProfileId: null }) lastUnscopedLink = link;
-            Ownership = OpenVpnOwnership.Build(settings, link);
+            if (routingRequested && link is { ProfileId: null }) lastUnscopedLink = link;
+            Ownership = routingRequested ? OpenVpnOwnership.Build(settings, link) : new([], []);
             OwnershipPrepared?.Invoke(settings, link, Ownership);
 
             if (stillCurrent?.Invoke() == false) throw new OperationCanceledException("Состояние OpenVPN изменилось.");
 
             WriteRules(Gateway.DomainsPath, new JsonObject { ["version"] = 3, ["rules"] =
-                string.IsNullOrWhiteSpace(settings.OpenVpnDomains) ? new JsonArray() : new JsonArray(new JsonObject { ["domain_suffix"] = SingBoxConfig.Array(RuleValidation.Domains(settings.OpenVpnDomains)) }) }.ToJsonString());
+                !routingRequested || string.IsNullOrWhiteSpace(settings.OpenVpnDomains) ? new JsonArray() : new JsonArray(new JsonObject { ["domain_suffix"] = SingBoxConfig.Array(RuleValidation.Domains(settings.OpenVpnDomains)) }) }.ToJsonString());
             var knownRoutes = Ownership.Known.Concat(lastUnscopedLink?.LearnedRoutes ?? []).Distinct().Order().ToArray();
             var rules = new JsonObject { ["version"] = 3, ["rules"] = knownRoutes.Length == 0 ? new JsonArray() :
                 new JsonArray(new JsonObject { ["ip_cidr"] = SingBoxConfig.Array(knownRoutes.Order()) }) };
@@ -216,9 +233,11 @@ public sealed class OpenVpnSidecar : IDisposable
             }
             transitioned = true;
             active = false; destination.Invalidate(); lease.SetBackend(null); await process.StopAsync().ConfigureAwait(false); applied = null;
+            var failedBackendPorts = new HashSet<int>();
             await PortStartup.RetryAsync(async attempt =>
             {
-                if (attempt > 0) backend = Gateway with { SocksPort = PortStartup.Distinct(AllocateBackendPort, Gateway.SocksPort, Gateway.DnsPort, backend.SocksPort) };
+                if (attempt > 0) backend = Gateway with { SocksPort = PortStartup.Distinct(AllocateBackendPort,
+                    [Gateway.SocksPort, Gateway.DnsPort, backend.SocksPort, .. failedBackendPorts.Select(port => (int?)port)]) };
                 config = BuildConfig(backend, link, settings.OpenVpnDns, Ownership, dnsPort, destination.Endpoint).ToJsonString();
                 var file = Path.Combine(folder, "gateway.json");
                 OpenVpnRouteJournal.CheckPath(file);
@@ -234,12 +253,14 @@ public sealed class OpenVpnSidecar : IDisposable
                 {
                     bool collision = PortStartup.IsCollision(process.LastOutput) || error is PortCollisionException;
                     await process.StopAsync().ConfigureAwait(false);
-                    if (collision) { reallocateBackend = true; throw new PortCollisionException("Внутренний порт шлюза OpenVPN занят; при локальном повторе будет выбран новый порт."); }
+                    if (collision) { failedBackendPorts.Add(backend.SocksPort); reallocateBackend = true; throw new PortCollisionException("Внутренний порт шлюза OpenVPN занят; при локальном повторе будет выбран новый порт."); }
                     throw;
                 }
                 return true;
-            }, ct, attempts: 1).ConfigureAwait(false);
+            }, ct, attempts: 3).ConfigureAwait(false);
             Publish(revision, link, config, stillCurrent, ct);
+            // A successful start consumed the pending port reallocation.
+            reallocateBackend = false;
             Log?.Invoke($"OPENVPN_SIDECAR state={(Active ? "started" : "rejecting")} pid={ProcessId} {RuntimeIdentityDiagnostic.Owner(link)} appliedOwner={RuntimeIdentityDiagnostic.Alias(appliedGeneration?.Item3)}");
             Log?.Invoke(link == null
                 ? "OPENVPN_OVERLAY_REMOVE dnsDetached=true mainRouterRestart=false tunRestart=false"

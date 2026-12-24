@@ -1,0 +1,23 @@
+﻿diff --git "a/.review\\fix-baseline\\files\\src\\NetCat.Network\\RouterService.cs" "b/src\\NetCat.Network\\RouterService.cs"
+index 0aa6754..329459a 100644
+--- "a/.review\\fix-baseline\\files\\src\\NetCat.Network\\RouterService.cs"
++++ "b/src\\NetCat.Network\\RouterService.cs"
+@@ -13,6 +13,9 @@ public sealed class RouterService : IDisposable, IRouterRuntime
+     public RouterService(string bin, string runtime)
+     {
+         this.bin = bin; this.runtime = runtime;
++        // ERR-10f: observer-╨╛╤И╨╕╨▒╨║╨╕ ╨╛╨▒╨╛╨╕╤Е ╤Е╨╛╤Б╤В╨╛╨▓ (sing-box/xray) тАФ ╨▓ diagnostic.log ╤Б ╨┐╤А╨╕╤З╨╕╨╜╨╛╨╣.
++        core.LogObserverErrors("sing-box", line => Log?.Invoke(line));
++        xray.LogObserverErrors("Xray", line => Log?.Invoke(line));
+         Tor=new(Path.Combine(bin,"tor"),Path.Combine(runtime,"tor"));
+         Tor.Log=line=>Log?.Invoke(line);
+         core.ResourcePressureDetected+=SignalResourcePressure;xray.ResourcePressureDetected+=SignalResourcePressure;
+@@ -204,6 +207,8 @@ public sealed class RouterService : IDisposable, IRouterRuntime
+             // a listener without its accept loop or poison the next attempt.
+             guardedDirect = nextDirect; corporateDns = nextDns; guardedVpn = nextVpn; openVpnSidecar = nextSidecar;
+             openVpnSidecar.Log = line => Log?.Invoke(line);
++            // NET-2a: ╨┐╨╡╤А╨╡╨╖╨░╨┐╤Г╤Б╨║╨╕ ╤Ж╨╕╨║╨╗╨╛╨▓ DNS-╨╖╨░╤Й╨╕╤В╤Л (╤Б ╨┐╤А╨╕╤З╨╕╨╜╨╛╨╣) тАФ ╨▓ ╨╛╨▒╤Й╨╕╨╣ ╨╗╨╛╨│.
++            corporateDns.Log = line => Log?.Invoke(line);
+             openVpnSidecar.OwnershipPrepared = (settings,link,ownership) => { domainGuard.Prepare(settings); corporateDns.Prepare(settings); guardedDirect.Update(settings,link,ownership); };
+             openVpnSidecar.RoutingRequested = openVpnRoutingRequested;
+             OpenVpn.CandidateGenerationPrepared += guardedDirect.Candidate;

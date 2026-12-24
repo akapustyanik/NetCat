@@ -55,8 +55,9 @@ NetCat integrates and interacts with several third-party open-source components 
 
 ### 8. tg-ws-proxy & Embedded Python Runtime
 - **Upstream:** [https://github.com/Flowseal/tg-ws-proxy](https://github.com/Flowseal/tg-ws-proxy) and [https://www.python.org/](https://www.python.org/)
-- **License:** MIT License (tg-ws-proxy) / Python Software Foundation License (Python 3.12 embedded)
+- **License:** MIT License (tg-ws-proxy) / Python Software Foundation License (Python 3.13 embedded)
 - **Usage:** Standalone runtime directory (`modules/tg-runtime/`, `modules/tg-ws-proxy/`). Used as an optional local WebSocket proxy for Telegram MTProto.
+- **HTTP/2 dependencies:** HTTPX, HTTPCore, AnyIO, h11, h2, HPACK, Hyperframe, IDNA and typing_extensions. Their upstream license files are included in the runtime's `Lib/site-packages/*.dist-info` directories.
 ---
 
 ### 9. Bouncy Castle Cryptography (.NET)
@@ -64,3 +65,12 @@ NetCat integrates and interacts with several third-party open-source components 
 - **Package:** `BouncyCastle.Cryptography` 2.6.2
 - **License:** MIT License ([LICENSE.md](https://github.com/bcgit/bc-csharp/blob/master/LICENSE.md))
 - **Usage:** Managed cryptographic library (`BouncyCastle.Cryptography.dll`). Used for Ed25519 detached signature verification of portable update manifests. No private signing keys are bundled.
+
+---
+
+### 10. Tor Expert Bundle (Windows x64)
+- **Upstream:** https://download.torproject.org/tor/
+- **Bundle:** 16.0.4; Tor 0.4.9.18, lyrebird, conjure-client, GeoIP/GeoIPv6 and transport bridge resources.
+- **Verification:** official Tor Browser Developers detached OpenPGP signature; primary fingerprint EF6E286DDA85EA2A4BA7DE684E2C6E8793298290. Runtime uses an embedded SHA-256 inventory or a NetCat Ed25519 approved component package.
+- **Licenses:** Tor's BSD license and bundled component licenses are retained under `modules/tor/docs/`. See the license files shipped in the official Expert Bundle for component-specific terms.
+- **Usage:** owned loopback SOCKS/Control client transport; no external Tor application is required.

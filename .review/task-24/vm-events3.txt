@@ -1,0 +1,104 @@
+﻿4624 05:18:27 user=СИСТЕМА type=0 loid=999
+4624 05:18:29 user=СИСТЕМА type=5 loid=999
+4624 05:18:29 user=UMFD-0 type=2 loid=30128
+4624 05:18:29 user=UMFD-1 type=2 loid=30133
+4624 05:18:29 user=NETWORK SERVICE type=5 loid=996
+4624 05:18:32 user=СИСТЕМА type=5 loid=999
+4624 05:18:32 user=СИСТЕМА type=5 loid=999
+4624 05:18:32 user=СИСТЕМА type=5 loid=999
+4624 05:18:32 user=LOCAL SERVICE type=5 loid=997
+4624 05:18:32 user=DWM-1 type=2 loid=56852
+4624 05:18:32 user=DWM-1 type=2 loid=56982
+4624 05:18:32 user=СИСТЕМА type=5 loid=999
+4624 05:18:32 user=СИСТЕМА type=5 loid=999
+4624 05:18:32 user=СИСТЕМА type=5 loid=999
+4624 05:18:32 user=СИСТЕМА type=5 loid=999
+4624 05:18:32 user=СИСТЕМА type=5 loid=999
+4624 05:18:32 user=СИСТЕМА type=5 loid=999
+4624 05:18:32 user=СИСТЕМА type=5 loid=999
+4624 05:18:32 user=СИСТЕМА type=5 loid=999
+4624 05:18:32 user=СИСТЕМА type=5 loid=999
+4624 05:18:32 user=СИСТЕМА type=5 loid=999
+4624 05:18:32 user=СИСТЕМА type=5 loid=999
+4624 05:18:34 user=СИСТЕМА type=5 loid=999
+4624 05:18:35 user=СИСТЕМА type=5 loid=999
+4624 05:18:39 user=СИСТЕМА type=5 loid=999
+4624 05:18:39 user=СИСТЕМА type=5 loid=999
+4624 05:18:39 user=СИСТЕМА type=5 loid=999
+4624 05:18:41 user=СИСТЕМА type=5 loid=999
+4624 05:18:42 user=СИСТЕМА type=5 loid=999
+4624 05:18:42 user=СИСТЕМА type=5 loid=999
+4624 05:18:42 user=СИСТЕМА type=5 loid=999
+4624 05:18:43 user=СИСТЕМА type=5 loid=999
+4624 05:18:43 user=СИСТЕМА type=5 loid=999
+4624 05:18:43 user=СИСТЕМА type=5 loid=999
+4624 05:18:43 user=СИСТЕМА type=5 loid=999
+4624 05:18:43 user=СИСТЕМА type=5 loid=999
+4624 05:18:43 user=СИСТЕМА type=5 loid=999
+4624 05:18:43 user=СИСТЕМА type=5 loid=999
+4624 05:18:43 user=СИСТЕМА type=5 loid=999
+4624 05:18:43 user=СИСТЕМА type=5 loid=999
+4624 05:18:43 user=СИСТЕМА type=5 loid=999
+4624 05:18:43 user=СИСТЕМА type=5 loid=999
+4624 05:18:46 user=СИСТЕМА type=5 loid=999
+4624 05:18:46 user=СИСТЕМА type=5 loid=999
+4624 05:18:46 user=СИСТЕМА type=5 loid=999
+4624 05:18:46 user=СИСТЕМА type=5 loid=999
+4624 05:18:50 user=СИСТЕМА type=5 loid=999
+4624 05:18:59 user=СИСТЕМА type=5 loid=999
+4624 05:19:01 user=СИСТЕМА type=5 loid=999
+4624 05:19:25 user=СИСТЕМА type=5 loid=999
+4624 05:20:05 user=СИСТЕМА type=5 loid=999
+4624 05:20:06 user=astra type=2 loid=396352
+4624 05:20:06 user=astra type=2 loid=396711
+4634 05:20:06 user=astra loid=396711
+4634 05:20:33 user=astra loid=396352
+4624 05:20:34 user=astra type=2 loid=452972
+4624 05:20:34 user=astra type=2 loid=453026
+4634 05:20:34 user=astra loid=453026
+4634 05:20:40 user=astra loid=452972
+4624 05:20:55 user=СИСТЕМА type=5 loid=999
+4624 05:21:22 user=СИСТЕМА type=5 loid=999
+4624 05:21:45 user=astra type=2 loid=479656
+4624 05:21:45 user=astra type=2 loid=479711
+4634 05:21:45 user=astra loid=479711
+4634 05:21:50 user=astra loid=479656
+4624 05:22:23 user=СИСТЕМА type=5 loid=999
+4624 05:22:24 user=СИСТЕМА type=5 loid=999
+4624 05:22:27 user=СИСТЕМА type=5 loid=999
+4624 05:22:37 user=astra type=2 loid=600105
+4624 05:22:37 user=astra type=2 loid=600160
+4634 05:22:37 user=astra loid=600160
+4634 05:22:39 user=astra loid=600105
+4624 05:22:48 user=astra type=2 loid=613267
+4624 05:22:48 user=astra type=2 loid=613321
+4634 05:22:48 user=astra loid=613321
+4624 05:23:05 user=astra type=2 loid=691560
+4624 05:23:05 user=astra type=2 loid=691616
+4634 05:23:05 user=astra loid=691616
+4634 05:23:08 user=astra loid=691560
+4634 05:23:26 user=astra loid=613267
+4624 05:23:35 user=astra type=2 loid=710837
+4624 05:23:35 user=astra type=2 loid=710893
+4634 05:23:35 user=astra loid=710893
+4634 05:23:36 user=astra loid=710837
+4624 05:23:41 user=astra type=2 loid=719570
+4624 05:23:41 user=astra type=2 loid=719624
+4634 05:23:41 user=astra loid=719624
+4634 05:23:42 user=astra loid=719570
+4624 05:24:44 user=astra type=2 loid=734341
+4624 05:24:44 user=astra type=2 loid=734398
+4634 05:24:44 user=astra loid=734398
+4634 05:24:47 user=astra loid=734341
+4624 05:25:03 user=astra type=2 loid=747456
+4624 05:25:03 user=astra type=2 loid=747510
+4634 05:25:03 user=astra loid=747510
+4634 05:25:06 user=astra loid=747456
+4624 05:25:17 user=astra type=2 loid=782549
+4624 05:25:17 user=astra type=2 loid=782604
+4634 05:25:17 user=astra loid=782604
+4634 05:25:19 user=astra loid=782549
+4624 05:25:35 user=astra type=2 loid=803942
+4624 05:25:35 user=astra type=2 loid=803996
+4634 05:25:35 user=astra loid=803996
+4634 05:25:36 user=astra loid=803942

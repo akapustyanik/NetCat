@@ -1,0 +1,118 @@
+/* ============================================================
+   NetCat design exploration — общий каркас макетов.
+   Намеренно минималистичен: сброс + симуляция окна приложения.
+   Визуальный стиль (палитра, шрифты, компоненты) несёт каждый
+   концепт своим theme.css. Переопределяйте CSS-переменные ниже.
+   ============================================================ */
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body { margin: 0; padding: 0; }
+
+:root {
+  /* Фон за окном (насколько глубоко — решение концепта) */
+  --backdrop: #15171c;
+  /* Окно */
+  --win-bg: #ffffff;
+  --win-fg: #202020;
+  --win-radius: 8px;        /* Win11 DWM rounding (реальный NetCat: DWMWA_WINDOW_CORNER_PREFERENCE=ROUND) */
+  --win-width: 1120px;      /* реальный NetCat: 1120×890 */
+  --win-height: 890px;
+  /* Реальный chrome (WindowFrame.cs): CaptionHeight=38, заголовок слева 12px
+     SemiBold, кнопки −/□/× справа (44px), по центру в той же строке — вкладки. */
+  --titlebar-height: 38px;
+  --titlebar-bg: transparent;
+  --titlebar-fg: inherit;
+}
+
+body {
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  background: var(--backdrop);
+  color: var(--win-fg);
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+/* Симуляция окна приложения (кастомный WindowChrome у реального NetCat) */
+.app-window {
+  width: var(--win-width);
+  max-width: 100%;
+  height: var(--win-height);
+  max-height: calc(100vh - 48px);
+  background: var(--win-bg);
+  color: var(--win-fg);
+  border-radius: var(--win-radius);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Тайтлбар = caption-строка реального chrome: заголовок слева, слот навигации
+   (вкладки/элементы концепта) по центру, кнопки −/□/× справа. */
+.app-titlebar {
+  height: var(--titlebar-height);
+  min-height: var(--titlebar-height);
+  display: flex;
+  align-items: center;
+  background: var(--titlebar-bg);
+  color: var(--titlebar-fg);
+  user-select: none;
+}
+
+.app-titlebar .app-title {
+  padding: 0 18px;
+  font-size: 12px;
+  font-weight: 600;
+  opacity: 0.85;
+  white-space: nowrap;
+}
+
+.app-titlebar .titlebar-nav {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.app-titlebar .win-buttons { display: flex; height: 100%; }
+
+.app-titlebar .win-btn {
+  width: 44px;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  opacity: 0.65;
+  cursor: default;
+}
+
+.app-titlebar .win-btn:hover { background: rgba(128, 128, 128, 0.16); }
+.app-titlebar .win-btn.close:hover { background: #c42b1c; color: #fff; opacity: 1; }
+
+/* Тело окна — концепт заполняет его своей разметкой */
+.app-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* Подпись концепта под окном (на странице макета) */
+.concept-caption {
+  position: fixed;
+  left: 16px;
+  bottom: 12px;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.55);
+  background: rgba(0, 0, 0, 0.35);
+  padding: 4px 10px;
+  border-radius: 6px;
+}

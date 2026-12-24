@@ -201,7 +201,7 @@ public sealed class Candidate32RecoveryTests
             Assert.True(vm.TestsBusy);
 
             var release = new ModuleRelease("zapret", "Flowseal/zapret-discord-youtube", "1.4.0", "zapret.zip", "https://example.com/zapret.zip", new string('a', 64));
-            
+
             // Should trigger controlled cancellation and wait without throwing "Дождитесь завершения теста"
             try
             {

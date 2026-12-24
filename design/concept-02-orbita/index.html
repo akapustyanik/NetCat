@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NetCat — Концепт 02 «ОРБИТА» · пространственный дашборд</title>
+<link rel="stylesheet" href="../framework/base.css">
+<link rel="stylesheet" href="theme.css">
+</head>
+<body>
+
+<!-- ══════════════════ ГЛАВНЫЙ ЭКРАН 1120×890 — без скроллбара ══════════════════ -->
+<section class="app-window" aria-label="Главный экран — дашборд «ОРБИТА»">
+
+  <header class="app-titlebar">
+    <div class="app-title logo">◉ NetCat</div>
+    <nav class="titlebar-nav">
+      <div class="tb-search" title="Палитра команд — Ctrl+K" role="button" tabindex="0">
+        <span class="tb-search-ic">⌕</span>
+        <span class="tb-search-ph">Команда или поиск…</span>
+        <kbd class="kbd">Ctrl K</kbd>
+      </div>
+      <div class="tb-right">
+        <span class="status-pill" title="Клик — фокус на ядро">
+          <i class="dot dot-ok"></i>Подключено · NL-1 · 34 мс
+        </span>
+        <button class="icon-btn" title="Настройки — шторт справа">⚙</button>
+      </div>
+    </nav>
+    <div class="win-buttons">
+      <span class="win-btn" title="Свернуть">─</span>
+      <span class="win-btn" title="Развернуть">□</span>
+      <span class="win-btn close" title="Закрыть">✕</span>
+    </div>
+  </header>
+
+  <main class="app-body scene">
+
+    <!-- ── Верхняя зона: HERO · Статистика · Маршрутизация ── -->
+    <div class="zone-top">
+
+      <article class="tile tile-hero">
+        <div class="orbit" role="img" aria-label="Ядро подключения — орбита">
+          <div class="orbit-halo"></div>
+          <div class="ring r-outer"><i class="sat sat-a"></i></div>
+          <div class="ring r-mid"><i class="sat sat-b"></i></div>
+          <div class="ring r-in"></div>
+          <div class="core"></div>
+        </div>
+
+        <div class="hero-status" title="Клик — открыть пикер профилей">
+          <i class="dot dot-ok"></i>
+          <span>Подключено&nbsp;·&nbsp;NL-1 🇳🇱&nbsp;·&nbsp;VLESS&nbsp;·&nbsp;34 мс</span>
+        </div>
+
+        <div class="hero-actions">
+          <button class="btn btn-offline">Отключить</button>
+          <button class="btn btn-ghost">Сменить…</button>
+        </div>
+
+        <div class="seg" role="group" aria-label="Режим трафик-роутинга">
+          <button class="seg-btn active">VPN</button>
+          <button class="seg-btn">Прокси</button>
+          <button class="seg-btn">TUN</button>
+        </div>
+      </article>
+
+      <article class="tile tile-stats">
+        <div class="flow-line">
+          <div class="flow-num">
+            <span class="arrow down">↓</span>
+            <span class="num">12,4</span>
+            <span class="unit">Мбит/с</span>
+          </div>
+          <svg class="spark" viewBox="0 0 120 40" aria-hidden="true">
+            <path d="M0 30 L12 26 L24 28 L36 19 L48 22 L60 11 L72 15 L84 7 L96 13 L108 9 L120 12 L120 40 L0 40 Z" fill="rgba(56,189,248,0.10)"/>
+            <polyline points="0,30 12,26 24,28 36,19 48,22 60,11 72,15 84,7 96,13 108,9 120,12" fill="none" stroke="#38BDF8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </div>
+        <div class="flow-line">
+          <div class="flow-num">
+            <span class="arrow up">↑</span>
+            <span class="num">1,1</span>
+            <span class="unit">Мбит/с</span>
+          </div>
+          <svg class="spark" viewBox="0 0 120 40" aria-hidden="true">
+            <path d="M0 34 L12 32 L24 33 L36 29 L48 31 L60 27 L72 30 L84 25 L96 28 L108 26 L120 27 L120 40 L0 40 Z" fill="rgba(167,139,250,0.10)"/>
+            <polyline points="0,34 12,32 24,33 36,29 48,31 60,27 72,30 84,25 96,28 108,26 120,27" fill="none" stroke="#A78BFA" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </div>
+
+        <div class="stat-sep"></div>
+
+        <div class="ping-line">
+          <div>
+            <div class="t-label">Ping</div>
+            <div class="ping-num">34 <span class="unit">мс</span></div>
+          </div>
+          <div class="hist" aria-hidden="true">
+            <span style="height:38%"></span><span style="height:52%"></span><span style="height:44%"></span><span style="height:60%"></span><span style="height:48%"></span><span style="height:70%"></span><span style="height:55%"></span><span style="height:82%"></span><span style="height:64%"></span><span style="height:90%"></span><span style="height:72%"></span><span style="height:96%"></span>
+          </div>
+        </div>
+
+        <div class="stat-sep"></div>
+
+        <div class="meta-line"><span class="t-label">Сессия</span><span class="meta-val">01:24:07</span></div>
+        <div class="meta-line"><span class="t-label">Внешний IP</span><span class="meta-val">185.22.34.107</span><span class="flag-sm">🇳🇱</span><span class="copy-hint" title="Клик — скопировать">⧉</span></div>
+      </article>
+
+      <article class="tile tile-route">
+        <div class="t-label">Куда идёт трафик</div>
+        <div class="route-sum">4 приложения · 3 правила · активен Zapret</div>
+        <svg class="mini-flow" viewBox="0 0 320 220" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+          <g fill="none" stroke-width="1.6" stroke-linecap="round" opacity="0.85">
+            <path d="M16 34 C 92 34, 78 52, 158 52" stroke="#F5B83D"/>
+            <path d="M16 84 C 92 84, 82 110, 158 110" stroke="#38BDF8"/>
+            <path d="M16 134 C 92 134, 84 164, 158 164" stroke="#3975D6"/>
+            <path d="M16 186 C 92 186, 92 168, 158 166" stroke="#5C6577" stroke-dasharray="3 4"/>
+            <path d="M162 52 C 236 52, 226 30, 302 30" stroke="#F5B83D"/>
+            <path d="M162 110 C 236 110, 230 78, 302 78" stroke="#38BDF8"/>
+            <path d="M162 164 C 236 164, 232 128, 302 128" stroke="#3975D6"/>
+            <path d="M162 166 C 236 170, 250 178, 302 178" stroke="#5C6577" stroke-dasharray="3 4"/>
+          </g>
+          <g>
+            <circle cx="16" cy="34" r="4.5" fill="#9AA3B5"/><circle cx="16" cy="84" r="4.5" fill="#9AA3B5"/><circle cx="16" cy="134" r="4.5" fill="#9AA3B5"/><circle cx="16" cy="186" r="4.5" fill="#9AA3B5"/>
+            <circle cx="160" cy="52" r="5.5" fill="#12161F" stroke="#F5B83D" stroke-width="1.6"/>
+            <circle cx="160" cy="110" r="5.5" fill="#12161F" stroke="#38BDF8" stroke-width="1.6"/>
+            <circle cx="160" cy="165" r="5.5" fill="#12161F" stroke="#3975D6" stroke-width="1.6"/>
+            <circle cx="302" cy="30" r="4.5" fill="#F5B83D"/><circle cx="302" cy="78" r="4.5" fill="#38BDF8"/><circle cx="302" cy="128" r="4.5" fill="#3975D6"/><circle cx="302" cy="178" r="4.5" fill="none" stroke="#5C6577" stroke-width="1.6"/>
+          </g>
+        </svg>
+        <button class="btn btn-ghost btn-block">Открыть карту</button>
+      </article>
+
+    </div>
+
+    <!-- ── Рельс избранного ── -->
+    <div class="tile rail" aria-label="Избранные профили">
+      <div class="rail-label">★ Избранное</div>
+      <button class="rail-card active" title="NL-1 — текущий профиль">
+        <span class="rail-flag">🇳🇱</span>
+        <span class="rail-info">
+          <span class="rail-name">NL-1</span>
+          <span class="rail-meta"><i class="dot dot-ok"></i>VLESS · 34 мс</span>
+        </span>
+      </button>
+      <button class="rail-card" title="DE-2 — двойной клик: выбрать и подключить">
+        <span class="rail-flag">🇩🇪</span>
+        <span class="rail-info">
+          <span class="rail-name">DE-2</span>
+          <span class="rail-meta"><i class="dot dot-ok"></i>WG · 41 мс</span>
+        </span>
+      </button>
+      <button class="rail-card" title="FI-1 — двойной клик: выбрать и подключить">
+        <span class="rail-flag">🇫🇮</span>
+        <span class="rail-info">
+          <span class="rail-name">FI-1</span>
+          <span class="rail-meta"><i class="dot dot-warn"></i>VLESS · 58 мс</span>
+        </span>
+      </button>
+      <button class="rail-all">Все 12 →</button>
+    </div>
+
+    <!-- ── Нижний ярус: модули + сценарии + журнал ── -->
+    <div class="zone-bottom">
+
+      <button class="tile mod-tile">
+        <span class="mod-head"><span class="mod-ic">⚡</span><span class="mod-name">Zapret</span><span class="sw on"></span></span>
+        <span class="mod-status ok">● работает</span>
+        <span class="mod-detail">Обход DPI · с 11:02</span>
+      </button>
+
+      <button class="tile mod-tile">
+        <span class="mod-head"><span class="mod-ic">✈</span><span class="mod-name">Telegram</span><span class="sw on"></span></span>
+        <span class="mod-status ok">● прокси вкл</span>
+        <span class="mod-detail">MTProto · порт 8443</span>
+      </button>
+
+      <button class="tile mod-tile">
+        <span class="mod-head"><span class="mod-ic">🧅</span><span class="mod-name">Tor</span><span class="sw"></span></span>
+        <span class="mod-status off">○ выключен</span>
+        <span class="mod-detail">Нажмите, чтобы включить</span>
+      </button>
+
+      <button class="tile mod-tile">
+        <span class="mod-head"><span class="mod-ic">⚙</span><span class="mod-name">OpenVPN</span><span class="sw"></span></span>
+        <span class="mod-status off">○ не задан</span>
+        <span class="mod-detail">Конфиг не выбран</span>
+      </button>
+
+      <div class="tile preset-strip">
+        <div class="t-label">Быстрые сценарии</div>
+        <div class="preset-row">
+          <button class="preset-chip">▶ YouTube без VPN</button>
+          <button class="preset-chip">▶ Банк — напрямую</button>
+          <button class="preset-chip">▶ Всё через VPN</button>
+          <span class="preset-hint">Все настройки — ⚙ или Ctrl+K</span>
+        </div>
+      </div>
+
+      <div class="tile tile-journal">
+        <div class="journal-head">
+          <span class="t-label">Журнал</span>
+          <button class="link-btn">Весь журнал →</button>
+        </div>
+        <ul class="journal-list">
+          <li><span class="j-time">12:04</span><i class="dot dot-ok"></i><span class="j-text">Подключено: NL-1 · VLESS</span></li>
+          <li><span class="j-time">11:58</span><i class="dot dot-info"></i><span class="j-text">DE-2: ping 41 мс, нагрузка 35%</span></li>
+          <li><span class="j-time">11:42</span><i class="dot dot-warn"></i><span class="j-text">Zapret: применён обход DPI</span></li>
+          <li><span class="j-time">11:31</span><i class="dot dot-info"></i><span class="j-text">Системный прокси включён</span></li>
+          <li><span class="j-time">11:12</span><i class="dot dot-info"></i><span class="j-text">Telegram → MTProto-прокси</span></li>
+        </ul>
+      </div>
+
+    </div>
+
+  </main>
+</section>
+
+<!-- ══════════════════ КЛЮЧЕВЫЕ СОСТОЯНИЯ ══════════════════ -->
+<section class="states" aria-label="Ключевые состояния концепта">
+
+  <header class="states-head">
+    <h2>Ключевые состояния</h2>
+    <p>Слои глубины вместо вкладок: дашборд → выдвижные шторты (слой 1) → модалки-карты (слой 2) → палитра команд Ctrl+K (слой 3). Все поверхности открываются поверх дашборда и закрываются Esc или кликом по фону.</p>
+  </header>
+
+  <!-- ── Слой 2: пикер профилей ── -->
+  <div class="state-grid-2">
+    <article class="frame frame-overlay">
+      <div class="frame-cap"><span class="layer-tag">Слой 2</span> Пикер профилей — замена ComboBox и вкладки «Профили»</div>
+      <div class="frame-note">Открытие: клик по чипу под ядром · «Сменить…» · «Все 12 →» · Ctrl+P. Enter — подключить, Esc — закрыть, ←→↑↓ — фокус по карточкам.</div>
+
+      <div class="mock mock-picker">
+        <div class="picker-head">
+          <span class="picker-title">Выберите профиль</span>
+          <kbd class="kbd">Esc</kbd>
+          <button class="mock-x">✕</button>
+        </div>
+        <div class="mock-search"><span>⌕</span> Поиск: NL, подписка, VLESS…</div>
+
+        <div class="t-label picker-sec">Авто</div>
+        <div class="auto-card">
+          <span class="auto-ic">✦</span>
+          <span class="auto-info">
+            <span class="auto-name">Авто — лучший по ping</span>
+            <span class="auto-sub">Тест всех профилей → подключение к минимальному пингу</span>
+          </span>
+          <button class="btn btn-mini btn-ghost">Протестировать</button>
+        </div>
+
+        <div class="t-label picker-sec">Избранное</div>
+        <div class="fav-grid">
+          <div class="prof-card current">
+            <span class="prof-flag">🇳🇱</span><span class="prof-name">NL-1</span>
+            <span class="prof-meta">VLESS · 34 мс · 20%</span>
+            <span class="prof-tag">текущий</span>
+          </div>
+          <div class="prof-card">
+            <span class="prof-flag">🇩🇪</span><span class="prof-name">DE-2</span>
+            <span class="prof-meta">WG · 41 мс · 35%</span>
+          </div>
+          <div class="prof-card">
+            <span class="prof-flag">🇫🇮</span><span class="prof-name">FI-1</span>
+            <span class="prof-meta">VLESS · 58 мс · 10%</span>
+          </div>
+        </div>
+
+        <div class="t-label picker-sec">Все профили · 12</div>
+        <div class="all-grid">
+          <div class="prof-mini"><span>🇳🇱</span>NL-2<i>47 мс</i></div>
+          <div class="prof-mini"><span>🇱🇻</span>LV-1<i>55 мс</i></div>
+          <div class="prof-mini"><span>🇪🇪</span>EE-1<i>59 мс</i></div>
+          <div class="prof-mini"><span>🇸🇪</span>SE-1<i>62 мс</i></div>
+          <div class="prof-mini"><span>🇩🇪</span>DE-1<i>66 мс</i></div>
+          <div class="prof-mini"><span>🇵🇱</span>PL-1<i>71 мс</i></div>
+          <div class="prof-mini"><span>🇹🇷</span>TR-1<i>88 мс</i></div>
+          <div class="prof-mini"><span>🇬🇧</span>UK-1<i>95 мс</i></div>
+        </div>
+
+        <div class="picker-foot">
+          <button class="link-btn">＋ Новый профиль</button>
+          <button class="link-btn">Импорт подписки</button>
+          <button class="link-btn">Обновить все</button>
+        </div>
+      </div>
+    </article>
+
+    <!-- ── Слой 3: палитра команд ── -->
+    <article class="frame frame-overlay">
+      <div class="frame-cap"><span class="layer-tag">Слой 3</span> Палитра команд — Ctrl+K</div>
+      <div class="frame-note">Один текстовый вход для редких действий вместо разбросанных кнопок. Автодополнение, история, подсказки.</div>
+
+      <div class="mock mock-palette">
+        <div class="palette-input">
+          <span>⌕</span>
+          <span class="palette-ph">Введите команду…</span>
+          <span class="palette-caret"></span>
+        </div>
+        <ul class="palette-list">
+          <li class="selected"><span class="p-ic">✦</span><span class="p-text">Выбрать профиль…</span><kbd class="kbd">Ctrl P</kbd></li>
+          <li><span class="p-ic">⟳</span><span class="p-text">Обновить все профили</span></li>
+          <li><span class="p-ic">⚡</span><span class="p-text">Включить Zapret</span></li>
+          <li><span class="p-ic">✈</span><span class="p-text">Telegram-прокси: включить</span></li>
+          <li><span class="p-ic">⏻</span><span class="p-text">Остановить всё</span></li>
+          <li><span class="p-ic">🌐</span><span class="p-text">Проверить DNS</span></li>
+          <li><span class="p-ic">🗑</span><span class="p-text">Очистить временные ресурсы</span></li>
+          <li><span class="p-ic">📄</span><span class="p-text">Открыть diagnostic.log</span></li>
+        </ul>
+        <div class="palette-foot">↑↓ — навигация · Enter — выполнить · Esc — закрыть</div>
+      </div>
+    </article>
+  </div>
+
+  <!-- ── Слой 2: карта маршрутизации ── -->
+  <article class="frame">
+    <div class="frame-cap"><span class="layer-tag">Слой 2</span> Карта маршрутизации — правила как узлы и кривые, а не таблица</div>
+    <div class="frame-note">Приоритет правила — его вертикальная позиция. Drag — reorder, клик — поповер-редактор, Del — удалить.</div>
+
+    <div class="mock mock-map">
+      <div class="map-head">
+        <span class="map-title">Маршрутизация трафика</span>
+        <button class="btn btn-mini btn-accent">＋ правило</button>
+      </div>
+
+      <div class="flow-canvas">
+        <svg class="flow-wires" viewBox="0 0 1000 300" preserveAspectRatio="none" aria-hidden="true">
+          <g fill="none" stroke-width="1.8" stroke-linecap="round">
+            <path d="M190 30 C 290 30, 295 36, 395 36" stroke="#F5B83D" opacity=".8"/>
+            <path d="M190 102 C 290 102, 295 108, 395 108" stroke="#38BDF8" opacity=".8"/>
+            <path d="M190 174 C 290 174, 295 172, 395 172" stroke="#3975D6" opacity=".8"/>
+            <path d="M190 246 C 290 246, 295 248, 395 248" stroke="#5C6577" opacity=".6" stroke-dasharray="4 5"/>
+            <path d="M605 36 C 700 36, 705 30, 805 30" stroke="#F5B83D" opacity=".8"/>
+            <path d="M605 108 C 700 108, 705 102, 805 102" stroke="#38BDF8" opacity=".8"/>
+            <path d="M605 172 C 700 172, 705 174, 805 174" stroke="#3975D6" opacity=".8"/>
+            <path d="M605 248 C 700 248, 705 246, 805 246" stroke="#5C6577" opacity=".6" stroke-dasharray="4 5"/>
+          </g>
+        </svg>
+
+        <div class="flow-col apps">
+          <div class="flow-col-cap">Приложения</div>
+          <div class="flow-node">YouTube</div>
+          <div class="flow-node">Telegram</div>
+          <div class="flow-node">steam.exe</div>
+          <div class="flow-node dim">остальное</div>
+        </div>
+        <div class="flow-col rules">
+          <div class="flow-col-cap">Правила</div>
+          <div class="flow-node rule">Блокировки DPI <i>⋮⋮</i></div>
+          <div class="flow-node rule">TG-прокси <i>⋮⋮</i></div>
+          <div class="flow-node rule">Игры <i>⋮⋮</i></div>
+          <div class="flow-node rule dim">По умолчанию <i>⋮⋮</i></div>
+        </div>
+        <div class="flow-col routes">
+          <div class="flow-col-cap">Маршруты</div>
+          <div class="flow-node route zapret">⚡ Zapret <i class="dot dot-ok"></i></div>
+          <div class="flow-node route mtproto">✈ MTProto <i class="dot dot-ok"></i></div>
+          <div class="flow-node route vpn">🇳🇱 NL-1 <i class="dot dot-ok"></i></div>
+          <div class="flow-node route direct">напрямую <i class="dot dot-off"></i></div>
+        </div>
+      </div>
+
+      <div class="map-foot">↕ перетаскивание — приоритет (сверху вниз) · клик — изменить · Del — удалить</div>
+    </div>
+  </article>
+
+  <!-- ── Слой 1: шторты ── -->
+  <article class="frame">
+    <div class="frame-cap"><span class="layer-tag">Слой 1</span> Шторты — настройки и журнал, выезжают справа за 280 мс</div>
+    <div class="frame-note">Один drawer-механизм для настроек, журнала и деталей модулей. Scrim + blur при открытии; Esc или клик по фону — закрыть.</div>
+
+    <div class="drawer-pair">
+      <div class="drawer-demo">
+        <div class="mock mock-drawer">
+          <div class="drawer-head"><span class="drawer-title">Настройки</span><button class="mock-x">✕</button></div>
+          <div class="mock-search"><span>⌕</span> Поиск по настройкам</div>
+          <div class="t-label drawer-sec">Сценарии</div>
+          <button class="preset-line">▶ <span>YouTube без VPN</span><i>›</i></button>
+          <button class="preset-line">▶ <span>Банк — напрямую</span><i>›</i></button>
+          <button class="preset-line">▶ <span>Всё через VPN</span><i>›</i></button>
+          <div class="t-label drawer-sec">Сеть</div>
+          <div class="set-row"><span>Системный прокси</span><span class="sw on"></span></div>
+          <div class="set-row"><span>DNS при разрыве</span><span class="sw on"></span></div>
+          <div class="set-row"><span>Автозапуск с Windows</span><span class="sw"></span></div>
+          <div class="set-row"><span>Меньше движения</span><span class="sw"></span></div>
+          <div class="t-label drawer-sec collapsed">Расширенное ▸</div>
+        </div>
+      </div>
+
+      <div class="drawer-demo">
+        <div class="mock mock-drawer">
+          <div class="drawer-head"><span class="drawer-title">Журнал</span><button class="mock-x">✕</button></div>
+          <div class="chip-row">
+            <button class="chip active">Все</button>
+            <button class="chip">Сегодня</button>
+            <button class="chip">Подключение</button>
+            <button class="chip">Модули</button>
+            <button class="chip">Ошибки</button>
+          </div>
+          <div class="t-label drawer-sec">Сейчас</div>
+          <div class="tl-item"><i class="dot dot-ok"></i><span class="tl-time">12:04</span><span class="tl-text">Подключено: NL-1 · VLESS · 34 мс</span></div>
+          <div class="tl-item"><i class="dot dot-info"></i><span class="tl-time">11:58</span><span class="tl-text">Авто-тест: DE-2 — ping 41 мс, нагрузка 35%</span></div>
+          <div class="t-label drawer-sec">5 мин назад</div>
+          <div class="tl-item"><i class="dot dot-warn"></i><span class="tl-time">11:42</span><span class="tl-text">Zapret: применён обход DPI для YouTube</span></div>
+          <div class="tl-item"><i class="dot dot-info"></i><span class="tl-time">11:31</span><span class="tl-text">Системный прокси включён</span></div>
+          <div class="drawer-actions">
+            <button class="btn btn-mini btn-ghost">Проверить DNS</button>
+            <button class="btn btn-mini btn-ghost">Очистить ресурсы</button>
+            <button class="btn btn-mini btn-ghost">diagnostic.log</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </article>
+
+</section>
+
+<div class="concept-caption">Концепт 02 · «ОРБИТА» — пространственный дашборд · spatial / bento</div>
+
+</body>
+</html>

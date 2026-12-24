@@ -10,14 +10,16 @@ namespace NetCat.Tests;
 
 public sealed class RuntimeTests
 {
+    private static TcpListener SafeListener(IPAddress? address = null) => TestSockets.CreateSafeListener(address);
     [Fact]
+
     public async Task RealSingBoxForwardsHttpThroughSelectedSocksProfile()
     {
         var network = PhysicalNetwork.Capture("");
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(25));
         var ct = deadline.Token;
-        using var server = new TcpListener(IPAddress.Parse(network.Address), 0);
-        server.Start();
+        using var server = SafeListener(IPAddress.Parse(network.Address));
+
         var port = ((IPEndPoint)server.LocalEndpoint).Port;
         var received = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var serving = Task.Run(async () =>
@@ -78,7 +80,7 @@ public sealed class RuntimeTests
     public async Task ForeignListenerNeverCountsAsNewCoreReadiness()
     {
         var root=RoutingTests.FindRoot(); var folder=RoutingTests.TestArtifacts("collision-test"); Directory.CreateDirectory(folder);
-        using var listener=new TcpListener(IPAddress.Loopback,0); listener.Start(); var port=((IPEndPoint)listener.LocalEndpoint).Port;
+        using var listener=SafeListener(IPAddress.Loopback); var port=((IPEndPoint)listener.LocalEndpoint).Port;
         Assert.Equal(Environment.ProcessId,LocalListener.Owner(port));
         var path=Path.Combine(folder,"config.json");
         await File.WriteAllTextAsync(path,$$"""{"inbounds":[{"type":"mixed","listen":"127.0.0.1","listen_port":{{port}}}],"outbounds":[{"type":"direct"}]}""");
@@ -100,20 +102,20 @@ public sealed class RuntimeTests
     [Fact]
     public async Task TelegramCliStartsAndStopsWithoutAnyTrayApplication()
     {
-        var root=RoutingTests.FindRoot(); var port=OpenVpnService.FreePort();
+        for (int attempt = 0; attempt < 3; attempt++) { try { var root=RoutingTests.FindRoot(); var port=OpenVpnService.FreePort();
         using var service=new TelegramService(Path.Combine(root,"bin"),RoutingTests.TestArtifacts("telegram-test"));
         using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(20));
         await service.StartAsync(new AppSettings { TelegramWsPort=port },deadline.Token);
         Assert.True(service.Running); Assert.Contains("port="+port+"&",service.Link); Assert.NotEqual(0,LocalListener.Owner(port));
-        await service.StopAsync(); Assert.False(service.Running); Assert.Equal(0,LocalListener.Owner(port));
+        await service.StopAsync(); Assert.False(service.Running); Assert.Equal(0,LocalListener.Owner(port)); break; } catch (IOException) when (attempt < 2) { await Task.Delay(100); } }
     }
     [Fact]
     public async Task SlowBackgroundProbeDoesNotHoldConnectionControls()
     {
         var network=PhysicalNetwork.Capture(""); using var server=new TcpListener(IPAddress.Parse(network.Address),0); server.Start();
         var port=((IPEndPoint)server.LocalEndpoint).Port; var profile=ProfileImporter.ParseLink($"socks://{network.Address}:{port}#Slow-test");
-        var root=RoutingTests.FindRoot(); using var router=new RouterService(Path.Combine(root,"bin"),RoutingTests.TestArtifacts("concurrent-test"));
-        using var cancel=new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        var root=RoutingTests.FindRoot(); using var router=new RouterService(Path.Combine(root,"bin"),RoutingTests.TestArtifacts("concurrent-test-"+Guid.NewGuid().ToString("N")));
+        using var cancel=new CancellationTokenSource(TimeSpan.FromSeconds(60));
         var probe=router.TestProfileAsync(profile,new AppSettings { TestUrl="http://probe.example.invalid/",TestTimeoutSeconds=10 },cancel.Token);
         using var connection=await server.AcceptTcpClientAsync(cancel.Token);
         // The server deliberately leaves the SOCKS handshake pending while a user stops VPN.

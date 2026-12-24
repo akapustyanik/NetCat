@@ -1,0 +1,9 @@
+﻿L3: using System.Windows.Threading;
+L85: public void ConsolidatedTrayMenuBuilderKeepsSmokeContract() => OnSta(() =>
+L114: // ассертов всплывает через dispatcher.Invoke).
+L115: private static void OnSta(Action action)
+L117: var ready = new TaskCompletionSource<Dispatcher>(TaskCreationOptions.RunContinuationsAsynchronously);
+L118: var thread = new Thread(() =>
+L120: try { ready.SetResult(Dispatcher.CurrentDispatcher); Dispatcher.Run(); }
+L123: thread.SetApartmentState(ApartmentState.STA);
+L124: thread.Start();

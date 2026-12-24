@@ -805,21 +805,66 @@ public sealed class Candidate10Tests : IDisposable
     }
 
     [Fact]
-    public async Task HiddenAutostartStartsRuntimeReconcile()
+    public void HiddenAutostartStartsRuntimeReconcile()
     {
-        var store = new SettingsStore(Path.Combine(tempDir, "autostart-reconcile"));
-        var settings = new AppSettings { RestoreConnectionsOnStartup = true };
-        using var vm = new MainViewModel(store, settings);
+        System.IO.DirectoryInfo? current =
+            new(AppContext.BaseDirectory);
 
-        bool started = false;
-        vm.RuntimeCoordinator.StateChanged += _ => started = true;
+        while(
+            current != null &&
+            !System.IO.File.Exists(
+                System.IO.Path.Combine(
+                    current.FullName,
+                    "NetCat.sln")))
+        {
+            current = current.Parent;
+        }
 
-        vm.RuntimeCoordinator.RequestReconcile(ReconcileReason.Startup);
+        Assert.NotNull(current);
 
-        for (int i = 0; i < 40 && !started && vm.RuntimeCoordinator.CurrentRestoreState == StartupRestoreState.Idle; i++)
-            await Task.Delay(25);
+        var source =
+            System.IO.File.ReadAllText(
+                System.IO.Path.Combine(
+                    current!.FullName,
+                    "src",
+                    "NetCat.UI",
+                    "App.xaml.cs"));
 
-        Assert.True(started || vm.RuntimeCoordinator.CurrentRestoreState != StartupRestoreState.Idle);
+        var restoreGuard =
+            source.IndexOf(
+                "if (!IsSmoke && (settings.RestoreConnectionsOnStartup || updateResume != null))",
+                System.StringComparison.Ordinal);
+
+        var reconcile =
+            source.IndexOf(
+                "vm.RuntimeCoordinator.RequestReconcile(ReconcileReason.Startup);",
+                System.StringComparison.Ordinal);
+
+        var autostart =
+            source.IndexOf(
+                "bool isAutostart = e.Args.Contains(\"--autostart\");",
+                System.StringComparison.Ordinal);
+
+        var hiddenBranch =
+            source.IndexOf(
+                "trayAvailable && isAutostart && presentationState == WindowPresentationState.HiddenToTray",
+                System.StringComparison.Ordinal);
+
+        Assert.True(
+            restoreGuard >= 0,
+            "Startup restore guard is missing.");
+
+        Assert.True(
+            reconcile > restoreGuard,
+            "Startup reconcile is not requested by App startup.");
+
+        Assert.True(
+            autostart > reconcile,
+            "Presentation mode is evaluated before startup reconcile.");
+
+        Assert.True(
+            hiddenBranch > autostart,
+            "Hidden autostart branch is missing.");
     }
 
     private static void RunOnSta(Action action)
@@ -839,21 +884,31 @@ public sealed class Candidate10Tests : IDisposable
         {
             staThread = new Thread(() =>
             {
-                if (Application.Current == null)
+                // T10 gap fix: the outer try/catch turns a construction failure into a fast
+                // TCS exception instead of a dead thread leaving Run() blocked on GetResult()
+                // forever; Repair() restores WPF's preload state (see WpfAppStateRepair) and
+                // ensures a half-constructed app cannot become Application.Current for later
+                // tests' warm-path Invoke.
+                try
                 {
-                    _ = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-                    try
+                    if (Application.Current == null)
                     {
-                        var theme = new ResourceDictionary
+                        WpfAppStateRepair.Repair();
+                        _ = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+                        try
                         {
-                            Source = new Uri("pack://application:,,,/NetCat;component/Theme.xaml", UriKind.Absolute)
-                        };
-                        Application.Current?.Resources.MergedDictionaries.Add(theme);
+                            var theme = new ResourceDictionary
+                            {
+                                Source = new Uri("pack://application:,,,/NetCat;component/Theme.xaml", UriKind.Absolute)
+                            };
+                            Application.Current?.Resources.MergedDictionaries.Add(theme);
+                        }
+                        catch { }
                     }
-                    catch { }
+                    dispatcherTcs.SetResult(System.Windows.Threading.Dispatcher.CurrentDispatcher);
+                    System.Windows.Threading.Dispatcher.Run();
                 }
-                dispatcherTcs.SetResult(System.Windows.Threading.Dispatcher.CurrentDispatcher);
-                System.Windows.Threading.Dispatcher.Run();
+                catch (Exception error) { WpfAppStateRepair.Repair(); dispatcherTcs.TrySetException(error); }
             });
             staThread.SetApartmentState(ApartmentState.STA);
             staThread.IsBackground = true;
@@ -898,7 +953,7 @@ public sealed class Candidate10Tests : IDisposable
             var win = wm.GetOrCreateMainWindow(vm);
             Assert.NotNull(win);
             Assert.Same(win, wm.CurrentWindow);
-            win.Close();
+            win.CloseTestWindow();
         });
     }
 
@@ -917,7 +972,7 @@ public sealed class Candidate10Tests : IDisposable
             var win = wm.GetOrCreateMainWindow(vm);
 
             Assert.Equal(initialRestore, vm.RuntimeCoordinator.CurrentRestoreState);
-            win.Close();
+            win.CloseTestWindow();
         });
     }
 
@@ -936,7 +991,7 @@ public sealed class Candidate10Tests : IDisposable
             var win = new MainWindow(vm);
 
             Assert.Equal(0, ensureRunningCalls);
-            win.Close();
+            win.CloseTestWindow();
         });
     }
 

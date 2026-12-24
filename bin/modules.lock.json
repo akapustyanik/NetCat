@@ -1,39 +1,21 @@
 [
   {
-    "url": "https://github.com/SagerNet/sing-box/releases/download/v1.14.0/sing-box-1.14.0-windows-amd64.zip",
-    "asset": "sing-box-1.14.0-windows-amd64.zip",
-    "repo": "SagerNet/sing-box",
-    "verified": "GitHub release asset SHA-256",
-    "key": "sing-box",
-    "sha256": "3ffb56267da14e287be48bd10cf7e6505260125bad940b75101fbb4d5d58e5d6",
-    "version": "v1.14.0"
-  },
-  {
-    "url": "https://github.com/XTLS/Xray-core/releases/download/v26.3.27/Xray-windows-64.zip",
+    "url": "https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-windows-64.zip",
     "asset": "Xray-windows-64.zip",
     "repo": "XTLS/Xray-core",
     "verified": "GitHub release asset SHA-256",
     "key": "xray",
-    "sha256": "d004c39288ce9ada487c6f398c7c545f7d749e44bdfdd59dbc9f865afba4e1ad",
-    "version": "v26.3.27"
+    "sha256": "1262522266337b824f07beb8e1375786b437683b3890105469088f8e17e0a69d",
+    "version": "v26.11.9"
   },
   {
-    "url": "https://github.com/Flowseal/zapret-discord-youtube/releases/download/1.10.2/zapret-discord-youtube-1.10.2.zip",
-    "asset": "zapret-discord-youtube-1.10.2.zip",
     "repo": "Flowseal/zapret-discord-youtube",
-    "verified": "GitHub release asset SHA-256",
+    "sha256": "244314ae1c24538a0d751601da8e0c925c843371eec4456eb15f14c4fd6b7058",
     "key": "zapret",
-    "sha256": "5eaac9fb2e4b1abd693487452a3ff3f4dfe9578a45f9ddddfa4bc1f5a6bb62d5",
-    "version": "1.10.2"
-  },
-  {
-    "url": "https://github.com/Flowseal/tg-ws-proxy/releases/download/v1.10.2/TgWsProxy_windows.exe",
-    "asset": "TgWsProxy_windows.exe",
-    "repo": "Flowseal/tg-ws-proxy",
+    "version": "1.10.3",
+    "asset": "zapret-discord-youtube-1.10.3.zip",
     "verified": "GitHub release asset SHA-256",
-    "key": "tg-ws-proxy",
-    "sha256": "17be7f17b2e19920935988822d66f14dd2b727372ff565a28ff64b757ff4d898",
-    "version": "v1.10.2"
+    "url": "https://github.com/Flowseal/zapret-discord-youtube/releases/download/1.10.3/zapret-discord-youtube-1.10.3.zip"
   },
   {
     "verified": "Authenticode: WireGuard",
@@ -50,21 +32,48 @@
     "version": "2.6.22"
   },
   {
-    "asset": "geoip.dat",
-    "repo": "Loyalsoldier/v2ray-rules-dat",
-    "key": "geoip",
-    "version": "202609122339",
+    "url": "https://github.com/SagerNet/sing-box/releases/download/v1.14.10/sing-box-1.14.10-windows-amd64.zip",
+    "repo": "SagerNet/sing-box",
+    "key": "sing-box",
+    "sha256": "d7511909646e200c4e37ca518755d9c111d890eb41db7314e88c92c5f8005a77",
     "verified": "GitHub release asset SHA-256",
-    "url": "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/download/202609122339/geoip.dat",
-    "sha256": "45325fee1555c8bf04115100694ce8429b88c9bb3b3548abcfd236a1c8ea146f"
+    "asset": "sing-box-1.14.10-windows-amd64.zip",
+    "version": "v1.14.10"
   },
   {
-    "asset": "geosite.dat",
+    "url": "https://github.com/Flowseal/tg-ws-proxy/releases/download/v1.11.1/TgWsProxy_windows.exe",
+    "repo": "Flowseal/tg-ws-proxy",
+    "key": "tg-ws-proxy",
+    "sha256": "b11232956820b449348e51452c2d9ea2e441679b2e40053825b8e878689f51ab",
+    "verified": "GitHub release asset SHA-256",
+    "asset": "TgWsProxy_windows.exe",
+    "version": "v1.11.1"
+  },
+  {
+    "sha256": "ccffaf79d3d76e0474ebdf5c9abc33cd6912f68a22898abddf32c8c063f0eeef",
+    "version": "202612192203",
+    "repo": "Loyalsoldier/v2ray-rules-dat",
+    "key": "geoip",
+    "asset": "geoip.dat",
+    "url": "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/download/202612192203/geoip.dat",
+    "verified": "GitHub release asset SHA-256"
+  },
+  {
+    "sha256": "5432e15b638ea2a1166afe87ffe14deacec2ad221871a1a1aab2594da56bf28b",
+    "version": "202612192203",
     "repo": "Loyalsoldier/v2ray-rules-dat",
     "key": "geosite",
-    "version": "202609122339",
-    "verified": "GitHub release asset SHA-256",
-    "url": "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/download/202609122339/geosite.dat",
-    "sha256": "af08caedd53ac2bf0a0b70c4e7e2fb7f68c97eb9051bcc007e0a2311a152dd16"
+    "asset": "geosite.dat",
+    "url": "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/download/202612192203/geosite.dat",
+    "verified": "GitHub release asset SHA-256"
+  },
+  {
+    "key": "tor",
+    "repo": "torproject/tor",
+    "version": "0.4.9.18",
+    "asset": "tor-expert-bundle-windows-x86_64-16.0.4.tar.gz",
+    "url": "https://dist.torproject.org/torbrowser/16.0.4/tor-expert-bundle-windows-x86_64-16.0.4.tar.gz",
+    "sha256": "a604c095282582fb7a466a47c945715f0ea148cbe8bbfe71a070970c702dbbd9",
+    "verified": "Official Tor OpenPGP VALIDSIG primary fingerprint; SHA-256 file inventory"
   }
 ]

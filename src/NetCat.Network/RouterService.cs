@@ -13,6 +13,9 @@ public sealed class RouterService : IDisposable, IRouterRuntime
     public RouterService(string bin, string runtime)
     {
         this.bin = bin; this.runtime = runtime;
+        // ERR-10f: observer-ошибки обоих хостов (sing-box/xray) — в diagnostic.log с причиной.
+        core.LogObserverErrors("sing-box", line => Log?.Invoke(line));
+        xray.LogObserverErrors("Xray", line => Log?.Invoke(line));
         Tor=new(Path.Combine(bin,"tor"),Path.Combine(runtime,"tor"));
         Tor.Log=line=>Log?.Invoke(line);
         core.ResourcePressureDetected+=SignalResourcePressure;xray.ResourcePressureDetected+=SignalResourcePressure;
@@ -35,6 +38,12 @@ public sealed class RouterService : IDisposable, IRouterRuntime
             if (pid != core.Id || Reconfiguring || !routerRequested) return;
             Log?.Invoke($"MAIN_CORE_EXIT pid={pid} code={code} hex=0x{code:X8} session={SessionRevision} unexpected=true");
             Changed?.Invoke();
+            // T25: быстрый ретрай — триггер на process exit (exit code для
+            // классификатора координатора; длительность жизни процессом
+            // классифицирует координатор по своим часам).
+            MainCoreExited?.Invoke(code);
+            // A disruption is a reason to notify, never to terminate an unrelated app.
+            MediaStall.RecordDisruption("core-exit");
         };
         xray.Exited += (pid, _) =>
         {
@@ -106,8 +115,31 @@ public sealed class RouterService : IDisposable, IRouterRuntime
     private GuardedDirectGateway? guardedDirect;
     private GuardedVpnGateway? guardedVpn;
     private StuckDialWatchdog? stuckDialWatchdog;
+    private MediaStallWatchdog? mediaStallWatchdog;
+    // T7: traffic-prioritization hosting cohort for the ACTIVE config (null = OFF).
+    // Rebuilt on every apply; the previous cohort stays alive until the new core owns
+    // its new return listener, so a rollback can restore a priority-ON config.
+    private PriorityRuntime? priorityRuntime;
+    // T7 test seam (brief Step 1): BulkRelay construction goes through this factory;
+    // the rollback test throws here on bind.
+    public Func<TokenBucket, int, string?, BulkRelay>? BulkRelayFactory { get; init; }
+    // T7 sizing (rulings 3/6 + T5 chunk contract): BulkRelay reads 16 KiB chunks and
+    // TryConsume(n) can never afford n > capacityBytes — every hosted bucket capacity
+    // stays well above 16 KiB. The PI loop's capacity bound uses a fixed conservative
+    // default (r9: a ProfileTrafficProbe per apply is too heavy); capacityBytes=0
+    // (constant-budget degraded mode) is a deliberate fallback, never the hosting default.
+    private const double PriorityBucketCapacityBytes = 65_536;            // 64 KiB ≥ 16 KiB
+    private const double PriorityLinkCapacityBytesPerSecond = 12_500_000; // 100 Mbit/s conservative default
+    private const double PriorityBackgroundInitialRate = 1_000_000;       // default guarantee: 8 Mbit/s = 1 MB/s
+    private static readonly TimeSpan PriorityTickInterval = TimeSpan.FromSeconds(3); // rate-limit contract: 3-5 s
     public event Action<int>? StuckDialRecovery;
-    public void NotifyWatchdogReconcileCompleted() => stuckDialWatchdog?.NotifyReconcileCompleted();
+    public void NotifyWatchdogReconcileCompleted() { stuckDialWatchdog?.NotifyReconcileCompleted(); mediaStallWatchdog?.Heartbeat(); }
+    // A core error cannot identify a stalled Discord session. Notify only.
+    private MediaStallWatchdog MediaStall => mediaStallWatchdog ??= new MediaStallWatchdog
+    {
+        Log = l => Log?.Invoke(l),
+        Notify = l => Log?.Invoke(l),
+    };
     private CorporateDnsGuard? corporateDns;
     private bool invalidateInternalPorts;
     private readonly HashSet<int> retiredVpnReturns = [];
@@ -204,6 +236,10 @@ public sealed class RouterService : IDisposable, IRouterRuntime
             // a listener without its accept loop or poison the next attempt.
             guardedDirect = nextDirect; corporateDns = nextDns; guardedVpn = nextVpn; openVpnSidecar = nextSidecar;
             openVpnSidecar.Log = line => Log?.Invoke(line);
+            // NET-2a: перезапуски циклов DNS-защиты (с причиной) — в общий лог.
+            corporateDns.Log = line => Log?.Invoke(line);
+            // NET-3c: крахи accept-цикла и сбои обслуживания direct-гейтвея — в общий лог.
+            guardedDirect.Log = line => Log?.Invoke(line);
             openVpnSidecar.OwnershipPrepared = (settings,link,ownership) => { domainGuard.Prepare(settings); corporateDns.Prepare(settings); guardedDirect.Update(settings,link,ownership); };
             openVpnSidecar.RoutingRequested = openVpnRoutingRequested;
             OpenVpn.CandidateGenerationPrepared += guardedDirect.Candidate;
@@ -264,7 +300,7 @@ public sealed class RouterService : IDisposable, IRouterRuntime
     public bool IsRunning => Running;
     public bool VpnRunning => VpnRequested && core.Running && DependenciesHealthy;
     public bool DependenciesHealthy => (!requiresXray || xray.Running)&&(!UsesBuiltInTor||Tor.Snapshot.IsReady);
-    public bool AwaitingTransport=>Running&&UsesBuiltInTor&&!Tor.Snapshot.IsReady;
+    public bool AwaitingTransport => Running && (!requiresXray || xray.Running) && UsesBuiltInTor && !Tor.Snapshot.IsReady;
     public event Action? DependencyLost;
     public int ListenPort { get; private set; }
     public int LatencyPort { get; private set; }
@@ -274,14 +310,18 @@ public sealed class RouterService : IDisposable, IRouterRuntime
     private string? activeConfigFingerprint;
     public string? ActiveConfigFingerprint => activeConfigFingerprint;
     public int StartCount { get; private set; }
+    // T25: переопределение stack tun-inbound (gvisor-fallback по счётчику
+    // TUN-failed); null = «mixed» (дефолт). Входит в config fingerprint —
+    // переключение стека вызывает рестарт, а не пропускается по совпадению.
+    public string? TunStackOverride { get; set; }
 
-    public static string ComputeConfigFingerprint(AppSettings settings, NetworkSnapshot? physical, Profile? mainProfile, OpenVpnLink? openVpnLink)
+    public static string ComputeConfigFingerprint(AppSettings settings, NetworkSnapshot? physical, Profile? mainProfile, OpenVpnLink? openVpnLink, string? tunStack = null)
     {
         var desired = new DesiredRuntimeState { MainVpnEnabled = mainProfile != null, TorEnabled=settings.Tor.Enabled,TunEnabled = settings.Tun,
             SelectedVpnProfileId = mainProfile?.Id ?? settings.MainProfileId, OpenVpnEnabled = openVpnLink != null,
             SelectedOpenVpnProfileId = settings.OpenVpnProfileId };
         var effective = EffectiveRuntimeConfigBuilder.Build(settings, desired, physical, openVpnLink?.LearnedRoutes);
-        return $"{effective.VpnProfileId}|{effective.TunEnabled}|{effective.PhysicalBindingFingerprint}|{effective.RoutingRulesFingerprint}|{effective.DnsPolicyFingerprint}|{effective.OpenVpnEnabled}|{effective.LearnedOpenVpnRoutesFingerprint}";
+        return $"{effective.VpnProfileId}|{effective.TunEnabled}|{effective.PhysicalBindingFingerprint}|{effective.RoutingRulesFingerprint}|{effective.DnsPolicyFingerprint}|{effective.OpenVpnEnabled}|{effective.LearnedOpenVpnRoutesFingerprint}|{tunStack ?? "mixed"}";
     }
 
     public Task EnsureRunningAsync(AppSettings settings, NetworkSnapshot physical, string reason, CancellationToken ct)
@@ -291,7 +331,7 @@ public sealed class RouterService : IDisposable, IRouterRuntime
     {
         var profile = mainVpnEnabled ? settings.Profiles.FirstOrDefault(p => p.Id == settings.MainProfileId && !p.IsOpenVpn)
             ?? throw new InvalidOperationException("Выберите основной VPN-профиль.") : null;
-        var targetFingerprint = ComputeConfigFingerprint(settings, physical, profile, OpenVpn.Link);
+        var targetFingerprint = ComputeConfigFingerprint(settings, physical, profile, OpenVpn.Link, TunStackOverride);
 
         if (reason != "restart-structural-tun" && Running && (DependenciesHealthy||AwaitingTransport) && !Reconfiguring && activeConfigFingerprint == targetFingerprint)
         {
@@ -305,17 +345,25 @@ public sealed class RouterService : IDisposable, IRouterRuntime
 
     public async Task EnsureStoppedAsync(CancellationToken ct)
     {
-        if (routerRequested || Running || VpnRequested) await SetVpnAsync(JsonSettings.Clone(activeSettings), false, ct, reason: "stop");
-        if (!Running && !OpenVpn.IsRunning && openVpnSidecar != null)
-            await openVpnSidecar.DeactivateAsync(() => !Running && !OpenVpn.IsRunning).ConfigureAwait(false);
-        await Tor.StopAsync();
+        await StopRouterAsync(ct).ConfigureAwait(false);
+        await Tor.StopAsync().ConfigureAwait(false);
     }
 
-    public async Task SuspendModuleAsync(string key,CancellationToken ct)
+    private async Task StopRouterAsync(CancellationToken ct)
     {
-        if(key=="sing-box" && openVpnSidecar!=null)await openVpnSidecar.DeactivateAsync();
-        await EnsureStoppedAsync(ct);
-        if(key=="tor")await Tor.StopAsync();
+        if (routerRequested || Running || VpnRequested)
+            await SetVpnAsync(JsonSettings.Clone(activeSettings), false, ct, reason: "stop").ConfigureAwait(false);
+        if (!Running && !OpenVpn.IsRunning && openVpnSidecar != null)
+            await openVpnSidecar.DeactivateAsync(() => !Running && !OpenVpn.IsRunning).ConfigureAwait(false);
+    }
+
+    public async Task SuspendModuleAsync(string key, CancellationToken ct)
+    {
+        if (key == "sing-box" && openVpnSidecar != null)
+            await openVpnSidecar.DeactivateAsync().ConfigureAwait(false);
+        await StopRouterAsync(ct).ConfigureAwait(false);
+        // Geodata is loaded by the router. Tor owns neither database nor the TUN.
+        if (key is not ("geoip" or "geosite")) await Tor.StopAsync().ConfigureAwait(false);
     }
 
     public async Task RefreshPhysicalAsync(AppSettings settings, NetworkSnapshot physical, string reason, CancellationToken ct)
@@ -327,20 +375,29 @@ public sealed class RouterService : IDisposable, IRouterRuntime
             SessionRevision++;resources.SetGeneration(SessionRevision);
             await ReconfigureInternal(settings, ct, reason: reason);
             activeSettings = JsonSettings.Clone(settings);
-            activeConfigFingerprint = ComputeConfigFingerprint(settings, physical, settings.Profiles.FirstOrDefault(p => p.Id == ActiveProfileId), OpenVpn.Link);
+            activeConfigFingerprint = ComputeConfigFingerprint(settings, physical, settings.Profiles.FirstOrDefault(p => p.Id == ActiveProfileId), OpenVpn.Link, TunStackOverride);
         }
         finally { coordinatorBinding = null; gate.Release(); }
     }
     public event Action<string>? Log;
     public event Action? Changed;
+    // T25: неожиданное завершение ядра sing-box (фильтр pid/Reconfiguring —
+    // в обработчике core.Exited выше); аргумент — exit code.
+    public event Action<int>? MainCoreExited;
     public Action<ProcessHost,string,string[]>? StartProcessOverride { get; init; }
     public Func<Profile,AppSettings,CancellationToken,Task<DelayResult>>? PreflightOverride {get;init;}
     public Func<int> AllocatePort {get;init;} = OpenVpnService.FreePort;
     public Func<int> AllocateTcpUdpPort {get;init;} = OpenVpnService.FreeTcpUdpPort;
     public Func<int> AllocateInternalPort {get;init;} = OpenVpnService.FreeTcpUdpPort;
+    // port-audit phase 3 §5.3: bindability ground truth (WinNAT/HNS reservations have no
+    // owning PID — the Owner-table check alone is blind to them). Same seam pattern as
+    // StartProcessOverride/PreflightOverride above; default = exclusive-bind probe.
+    // (lambda, not method group: the optional probe param blocks Func<int,bool> conversion — CS0123)
+    public Func<int,bool> BindableProbe {get;init;} = port => PortAllocator.IsBindableTcp(port);
     private void StartCore(string config) { if(StartProcessOverride is {} start) start(core,SingBox,["run","-c",config]); else core.Start(SingBox,["run","-c",config]); }
     private void ClearRuntimeState(bool clearRequest)
     {
+        DisposePriorityCohort(Interlocked.Exchange(ref priorityRuntime, null));
         ActiveProfileId=null; ListenPort=LatencyPort=HealthSourcePort=0; TunActive=false; requiresXray=false;torOnlyActive=false;
         activeFrontProfile=null; LastFrontProxyCheck=FrontProxyCheck.Direct;
         activeConfigFingerprint = null;
@@ -463,6 +520,7 @@ public sealed class RouterService : IDisposable, IRouterRuntime
                 { Log = l => Log?.Invoke(l), Notify = l => Log?.Invoke(l) };
                 stuckDialWatchdog.GuardedPort = guardedVpn?.Port ?? 0;   // перецелка на каждой строке; SetPort чистит буфер только при смене
                 stuckDialWatchdog.Feed(line);
+                MediaStall.Observe(line);// T26 C3: широкая EACCES-волна (любой bind/connect forbidden) — детект media-stall
                 if (routingTrace?.Capture(line) != true) Log?.Invoke("sing-box: " + line);
             };
             xray.Line += line => Log?.Invoke("Xray: " + line);
@@ -503,10 +561,28 @@ public sealed class RouterService : IDisposable, IRouterRuntime
             corporateDns.DirectReturnPort,corporateDns.VpnReturnPort,guardedDirect!.Port,guardedVpn!.Port,guardedVpn.ReturnPort,
             candidate?.Dns.Direct, candidate?.Dns.Vpn, candidate?.Vpn];
         var owner = LocalListener.Owner(localPort);
-        if (reserved.Contains(localPort) || owner != 0 && (!core.Running || owner != core.Id))
+        var selfOwned = core.Running && owner == core.Id;
+        // Bindability, not just ownership: WinNAT/HNS-reserved ports have NO owning PID
+        // (GetExtendedTcpTable → 0), so a free-looking port can still be forbidden (10013).
+        // A real bind probe is the only ground truth. (port-audit design §5.3)
+        bool blocked = reserved.Contains(localPort)
+            || owner != 0 && !selfOwned                  // ≡ old condition: owner!=0 && (!core.Running || owner!=core.Id)
+            || !selfOwned && !BindableProbe(localPort);  // new: forbidden → reallocate; never against a self-owned port
+        if (blocked)
         {
-            localPort = PortStartup.Distinct(AllocatePort, reserved);
-            Log?.Invoke($"Порт {s.SocksPort} занят другим процессом (PID {owner}). Для этой сессии выбран 127.0.0.1:{localPort}.");
+            if (core.Running && ListenPort > 0 && ListenPort != s.SocksPort && !reserved.Contains(ListenPort)
+                && LocalListener.Owner(new IPEndPoint(IPAddress.Loopback, ListenPort)) == core.Id)
+            {
+                localPort = ListenPort; // session stability — no churn on every apply (CALL C3)
+                Log?.Invoke($"Порт {s.SocksPort} недоступен. Сессия продолжает на 127.0.0.1:{localPort}.");
+            }
+            else
+            {
+                localPort = PortStartup.Distinct(AllocatePort, reserved);
+                Log?.Invoke(owner != 0
+                    ? $"Порт {s.SocksPort} занят другим процессом (PID {owner}). Для этой сессии выбран 127.0.0.1:{localPort}."
+                    : $"Порт {s.SocksPort} зарезервирован системой или запрещён (Winsock 10013). Для этой сессии выбран 127.0.0.1:{localPort}.");
+            }
         }
         int? bridge = selected?.Core == "Xray" ? PortStartup.Distinct(AllocateTcpUdpPort, reserved.Append(localPort).ToArray()) : null;
         int? latencyPort = null;
@@ -526,26 +602,52 @@ public sealed class RouterService : IDisposable, IRouterRuntime
         }
         gateway.RememberRoutes(s, ovpnRunning ? OpenVpn.Link : null);
         guardedDirect!.Bind(physical);
-        var stableGateway = gateway.Gateway with { GuardedDirectPort = guardedDirect.Port, GuardedDirectUsername = guardedDirect.Username, GuardedDirectPassword = guardedDirect.Password,
-            GuardedVpnPort=guardedVpn!.Port,VpnReturnPort=candidate?.Vpn ?? guardedVpn.ReturnPort,GuardedVpnUsername=guardedVpn.Username,GuardedVpnPassword=guardedVpn.Password,
-            GuardedDirectDnsPort=corporateDns!.DirectPort,GuardedVpnDnsPort=corporateDns.VpnPort,DirectDnsReturnPort=candidate?.Dns.Direct ?? corporateDns.DirectReturnPort,VpnDnsReturnPort=candidate?.Dns.Vpn ?? corporateDns.VpnReturnPort };
-        var config = await Task.Run(() => SingBoxConfig.Build(s, physical, selected, null, s.Tun, port: localPort, xrayPort: bridge, zapretRunning: ZapretAvailable, latencyPort: latencyPort, healthSourcePort: healthPort, geodataDirectory: bin, openVpnGateway: stableGateway), ct);
-        routingTrace?.Configure(config);
+        // T7: priority hosting is all-or-nothing BEFORE the config is built — Build
+        // references the relays' OWN ports. Any failure inside this transaction disposes
+        // the partial cohort and rethrows, so the last-good config stays active (the
+        // rollback mirrors the start-failure catch below).
+        PriorityRuntime? nextPriority = null;
+        var previousPriority = priorityRuntime;
+        // Rollback snapshots, hoisted: the start-failure catch below (and File.Move /
+        // StartCore after it) reference them even when the transaction fails before
+        // the snapshots were taken.
         var next = Path.Combine(runtime, "router.next.json");
-        OpenVpnRouteJournal.CheckPath(next); OpenVpnRouteJournal.CheckPath(Path.Combine(runtime, "router.json"));
-        await File.WriteAllTextAsync(next, config.ToJsonString(JsonSettings.Options), ct);
-        await ValidateAsync(next, ct);
-        var active = Path.Combine(runtime, "router.json"); var old = File.Exists(active) ? await File.ReadAllTextAsync(active, ct) : null;
-        var oldRunning = core.Running; var oldXrayRunning = xray.Running;
-        var previousFront = activeFrontProfile; var previousFrontCheck = LastFrontProxyCheck;
-        var previousTorOnly=torOnlyActive;
-        var previousTransport = endpointTransportFingerprint;
+        var active = Path.Combine(runtime, "router.json");
         var xrayFile = Path.Combine(runtime, "xray.json");
-        var oldXray = File.Exists(xrayFile) ? await File.ReadAllTextAsync(xrayFile, ct) : null;
-        await core.StopAsync(); await xray.StopAsync(); LatencyPort = 0;
-        if (previousState.TunActive && StartProcessOverride == null) await TunnelInspection.WaitReleasedAsync(ct);
+        string? old = null, oldXray = null;
+        bool oldRunning = false, oldXrayRunning = false, previousTorOnly = false;
+        Profile? previousFront = null;
+        FrontProxyCheck previousFrontCheck = LastFrontProxyCheck;
+        string? previousTransport = endpointTransportFingerprint;
         try
         {
+            if (s.PriorityEnabled) nextPriority = StartPriorityRuntime(s, localPort, [.. reserved, localPort, bridge, latencyPort, healthPort]);
+            var stableGateway = gateway.Gateway with { GuardedDirectPort = guardedDirect.Port, GuardedDirectUsername = guardedDirect.Username, GuardedDirectPassword = guardedDirect.Password,
+                GuardedVpnPort=guardedVpn!.Port,VpnReturnPort=candidate?.Vpn ?? guardedVpn.ReturnPort,GuardedVpnUsername=guardedVpn.Username,GuardedVpnPassword=guardedVpn.Password,
+                GuardedDirectDnsPort=corporateDns!.DirectPort,GuardedVpnDnsPort=corporateDns.VpnPort,DirectDnsReturnPort=candidate?.Dns.Direct ?? corporateDns.DirectReturnPort,VpnDnsReturnPort=candidate?.Dns.Vpn ?? corporateDns.VpnReturnPort };
+            var config = await Task.Run(() => SingBoxConfig.Build(s, physical, selected, null, s.Tun, port: localPort, xrayPort: bridge, zapretRunning: ZapretAvailable, latencyPort: latencyPort, healthSourcePort: healthPort, geodataDirectory: bin, openVpnGateway: stableGateway, tunStack: TunStackOverride,
+                priorityEnabled: s.PriorityEnabled, bulkReturnPort: nextPriority?.BulkReturnPort ?? 0, clashApiPort: nextPriority?.ClashApiPort ?? 0, clashApiSecret: nextPriority?.Secret, bulkEndpoints: nextPriority?.Endpoints, bulkRelayPort: nextPriority?.BackgroundRelay?.Port ?? 0), ct);
+            routingTrace?.Configure(config);
+            OpenVpnRouteJournal.CheckPath(next); OpenVpnRouteJournal.CheckPath(active);
+            await File.WriteAllTextAsync(next, config.ToJsonString(JsonSettings.Options), ct);
+            await ValidateAsync(next, ct);
+            old = File.Exists(active) ? await File.ReadAllTextAsync(active, ct) : null;
+            oldRunning = core.Running; oldXrayRunning = xray.Running;
+            previousFront = activeFrontProfile; previousFrontCheck = LastFrontProxyCheck;
+            previousTorOnly = torOnlyActive;
+            previousTransport = endpointTransportFingerprint;
+            oldXray = File.Exists(xrayFile) ? await File.ReadAllTextAsync(xrayFile, ct) : null;
+            await core.StopAsync(); await xray.StopAsync(); LatencyPort = 0;
+        }
+        catch (Exception e)
+        {
+            DisposePriorityCohort(nextPriority);
+            if (e is not OperationCanceledException && s.PriorityEnabled) Log?.Invoke("Приоритизация трафика не запустилась. Восстановлена предыдущая рабочая конфигурация. " + ProcessHost.Redact(e.Message));
+            throw;
+        }
+        try
+        {
+            if (previousState.TunActive && StartProcessOverride == null) await TunnelInspection.WaitReleasedAsync(ct);
             if (bridge.HasValue) await StartXrayAsync(selected!, bridge.Value, physical, xray, Path.Combine(runtime, "xray.json"), ct, RuleValidation.Domains(s.LocalDomains));
             File.Move(next, active, true);
             StartCore(active);
@@ -583,9 +685,21 @@ public sealed class RouterService : IDisposable, IRouterRuntime
             HealthSourcePort = healthPort; TunActive = s.Tun; ActivePhysical = physical; NetworkRevision++; RecoveryStatus = "";
             Log?.Invoke($"Маршрутизатор запущен; физический адаптер: {physical.Name}; DNS: {physical.Dns}; OpenVPN: {(OpenVpn.Running ? "подключён" : "отключён")}");
             if(!s.Tor.Enabled&&Tor.Snapshot.State!=TorState.Off)await Tor.StopAsync().ConfigureAwait(false);
+            // T7: commit the new cohort — the new core owns its new return listener and
+            // clash_api. The previous cohort belonged to the replaced config (its return
+            // listener died with the old core) and is disposed here, never on the failure
+            // paths: a rolled-back config still needs its own cohort.
+            priorityRuntime = nextPriority;
+            if (nextPriority != null && s.PriorityItems.Any(i => !i.LimitMbit.HasValue))
+                RunControlTicks(nextPriority);
+            DisposePriorityCohort(previousPriority);
         }
         catch(Exception startError)
         {
+            // T7: a failed start must not leave the partial priority cohort bound —
+            // the rollback below restores the last-good config (old cohort, if any,
+            // stays alive: it still serves the restored config's return listener).
+            DisposePriorityCohort(nextPriority);
             await core.StopAsync(); await xray.StopAsync();
             VpnRequested = false;
             // Resource exhaustion is not a bad configuration. Immediately
@@ -622,6 +736,120 @@ public sealed class RouterService : IDisposable, IRouterRuntime
             throw;
         }
         finally { Changed?.Invoke(); }
+    }
+    // T7: builds one hosting cohort of the feature (all-or-nothing, the GuardedVpnGateway
+    // cohort pattern): any relay bind failure disposes EVERY partial resource
+    // and propagates, so the caller keeps the last-good config active (rollback).
+    // The background bucket starts at the default guarantee (8 Mbit/s = 1 MB/s) and is
+    // resized by the PI loop; capped relays get a STATIC bucket (LimitMbit × 1_000_000 / 8
+    // bytes/s — no PI on capped relays, ruling 6). All bucket capacities are ≥ 16 KiB
+    // (r9/T5 chunk contract). The secret is generated per cohort (ruling 5) and lives
+    // only in the wire handshakes and the protected config file — never logged.
+    private PriorityRuntime StartPriorityRuntime(AppSettings s, int socksPort, int?[] reserved)
+    {
+        var secret = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+        // The previous cohort's ports are still owned by the old core until it stops —
+        // never reuse them for the new config.
+        var occupied = reserved.Concat([priorityRuntime?.BulkReturnPort ?? 0, priorityRuntime?.ClashApiPort ?? 0]).ToArray();
+        var bulkReturnPort = PortStartup.Distinct(AllocateInternalPort, occupied);
+        var clashApiPort = PortStartup.Distinct(AllocateInternalPort, [.. occupied, bulkReturnPort]);
+        var lifetime = new CancellationTokenSource();
+        TokenBucket? backgroundBucket = null;
+        BulkRelay? backgroundRelay = null;
+        PriorityControlLoop? loop = null;
+        var capped = new List<BulkRelay>();
+        var endpoints = new List<PriorityBulkEndpoint>();
+        try
+        {
+            // With only caps (or an empty list) there is no protected demand signal.
+            // Avoid an accidental permanent 8 Mbit/s limit on unrelated traffic.
+            bool adaptive = s.PriorityItems.Any(i => !i.LimitMbit.HasValue);
+            backgroundBucket = new TokenBucket(adaptive ? PriorityBackgroundInitialRate : PriorityLinkCapacityBytesPerSecond, PriorityBucketCapacityBytes);
+            backgroundRelay = CreateBulkRelay(backgroundBucket, bulkReturnPort, secret);
+            ObserveAcceptLoop(backgroundRelay, lifetime);
+            foreach (var item in s.PriorityItems.Where(i => i.LimitMbit.HasValue))
+            {
+                // Ruling 6: a capped relay is statically shaped — its bucket never sees PI.
+                var relay = CreateBulkRelay(new TokenBucket(item.LimitMbit!.Value * 1_000_000 / 8, PriorityBucketCapacityBytes), bulkReturnPort, secret);
+                capped.Add(relay);
+                endpoints.Add(new PriorityBulkEndpoint(item.Id, relay.Port));
+                ObserveAcceptLoop(relay, lifetime);
+            }
+            // Sensor: experimental.clash_api (degrades to a constant budget when
+            // unavailable — global constraint). Capacity bound: fixed conservative
+            // default (r9). Latency guard: ConnectionLatency.MeasureAsync behind the
+            // SOCKS port (the loop's documented latency-degradation path).
+            loop = new PriorityControlLoop(backgroundBucket, new PriorityClassifier(s.PriorityItems),
+                new ClashApiConnectionsClient(clashApiPort, secret),
+                s.PriorityItems.Where(i => i.LimitMbit == null).Sum(i => i.GuaranteeMbit),
+                s.PriorityItems.Where(i => i.LimitMbit.HasValue).Sum(i => i.LimitMbit!.Value),
+                ct => ConnectionLatency.MeasureAsync(socksPort, s.TestUrl, ct, s.TestTimeoutSeconds),
+                time: null, capacityBytes: PriorityLinkCapacityBytesPerSecond);
+
+        }
+        catch
+        {
+            // All-or-nothing: a failed capped relay must not leave a half-applied cohort.
+            lifetime.Cancel();
+            lifetime.Dispose();
+            foreach (var relay in new[] { backgroundRelay }.Concat(capped)) try { relay?.Dispose(); } catch (Exception error) when (error is not ObjectDisposedException) { }
+            try { loop?.Dispose(); } catch (Exception error) when (error is not ObjectDisposedException) { }
+            throw;
+        }
+        return new PriorityRuntime(backgroundBucket!, backgroundRelay, capped, bulkReturnPort, clashApiPort, secret, endpoints, loop!, lifetime);
+    }
+    private BulkRelay CreateBulkRelay(TokenBucket bucket, int returnPort, string password)
+        => BulkRelayFactory?.Invoke(bucket, returnPort, password) ?? new BulkRelay(bucket, returnPort, password: password);
+    // T7: accept-loop supervision (ruling 4's "accept" half). BulkRelay's accept loop
+    // retries transient failures (TcpListenerRecovery) and exits when the listener dies.
+    // The codebase pattern for gateway accept crashes (NET-3c) is log-only: the next
+    // apply/restart rebuilds every relay from scratch. The secret is never logged.
+    private void ObserveAcceptLoop(BulkRelay relay, CancellationTokenSource lifetime)
+    {
+        var port = relay.Port;
+        _ = relay.RunAsync(lifetime.Token).ContinueWith(_ =>
+        {
+            if (!lifetime.IsCancellationRequested)
+                Log?.Invoke($"Приоритетный ретранслятор (порт {port}) остановил приём соединений; фоновый шейпинг восстановится при следующем применении конфигурации.");
+        }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+    }
+    // T7: tick pacing for the PI loop (rate-limit contract: one tick per 3-5 s). The loop
+    // never throws from steady state; cancellation is shutdown (its documented contract).
+    private void RunControlTicks(PriorityRuntime runtime)
+    {
+        var lifetime = runtime.Lifetime;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                while (!lifetime.IsCancellationRequested)
+                {
+                    // A stopped or replaced core no longer owns these loopback ports.
+                    try
+                    {
+                        if (core.Running && !Reconfiguring &&
+                            LocalListener.Owner(new IPEndPoint(IPAddress.Loopback, runtime.ClashApiPort)) == core.Id)
+                            await runtime.ControlLoop.StepAsync(lifetime.Token);
+                    }
+                    catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception)
+                    {
+                        // Transient failures reading the Windows listener table skip only this sample.
+                    }
+                    await Task.Delay(PriorityTickInterval, lifetime.Token);
+                }
+            }
+            catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+            catch (ObjectDisposedException) { }
+        });
+    }
+    // T7: cohort disposal that never throws — a cleanup failure must not mask the
+    // operation that caused it (the error is logged in Russian, like the other
+    // cleanup paths).
+    private void DisposePriorityCohort(PriorityRuntime? cohort)
+    {
+        if (cohort == null) return;
+        try { cohort.Dispose(); }
+        catch (Exception error) { Log?.Invoke("Очистка ресурсов приоритизации: " + ProcessHost.Redact(error.Message)); }
     }
     public static async Task<bool> SocksAvailableAsync(string host,int port,CancellationToken ct)
     {
@@ -919,10 +1147,10 @@ public sealed class RouterService : IDisposable, IRouterRuntime
                     OpenVpn.CandidateGenerationInvalidated-=guardedDirect.ClearCandidate;
                 }
                 var errors=new List<Exception>();
-                foreach(var owned in new IDisposable?[]{openVpnSidecar,corporateDns,guardedDirect,guardedVpn})
+                foreach(var owned in new IDisposable?[]{openVpnSidecar,corporateDns,guardedDirect,guardedVpn,priorityRuntime})
                     try{owned?.Dispose();}catch(Exception error){errors.Add(error);}
                 if(errors.Count>0)throw new AggregateException("Не все шлюзы удалось освободить.",errors);
-                openVpnSidecar=null;corporateDns=null;guardedDirect=null;guardedVpn=null;
+                openVpnSidecar=null;corporateDns=null;guardedDirect=null;guardedVpn=null;priorityRuntime=null;
             }
         }
         finally{gate.Release();}
@@ -936,10 +1164,50 @@ public sealed class RouterService : IDisposable, IRouterRuntime
         resources.Dispose();
         try{resourceOperations.Cancel();}catch(ObjectDisposedException){}
         try{resourceOperations.Dispose();}catch(ObjectDisposedException){}
-        foreach (var item in new IDisposable?[] { routingTrace, corporateDns, guardedDirect, guardedVpn, openVpnSidecar, core, xray, OpenVpn,Tor })
+        foreach (var item in new IDisposable?[] { routingTrace, corporateDns, guardedDirect, guardedVpn, openVpnSidecar, priorityRuntime, core, xray, OpenVpn,Tor })
             try { item?.Dispose(); } catch (Exception error) { errors.Add(error); }
         ClearRuntimeState(true);
         if (errors.Count > 0) throw new AggregateException("Не все ресурсы маршрутизатора удалось освободить.", errors);
+    }
+    // T7: one hosting instance of traffic prioritization for one active config. The
+    // cohort dies as a unit (GuardedVpnGateway cohort pattern): relays, the control
+    // loop and the lifetime token. Buckets need no disposal (plain state). Disposal is
+    // idempotent; the accept/tick tasks end on their own (they treat cancellation as
+    // shutdown — BulkRelay.RunAsync / PriorityControlLoop.StepAsync contracts).
+    private sealed class PriorityRuntime : IDisposable
+    {
+        private readonly List<IDisposable> owned = [];
+        private int disposed;
+        private readonly CancellationTokenSource lifetime;
+        public PriorityControlLoop ControlLoop { get; }
+        public CancellationTokenSource Lifetime => lifetime;
+        public TokenBucket BackgroundBucket { get; }
+        public BulkRelay? BackgroundRelay { get; }
+        public IReadOnlyList<BulkRelay> CappedRelays { get; }
+        public IReadOnlyList<PriorityBulkEndpoint> Endpoints { get; }
+        public int BulkReturnPort { get; }
+        public int ClashApiPort { get; }
+        public string Secret { get; }
+        public PriorityRuntime(TokenBucket backgroundBucket, BulkRelay? backgroundRelay, IReadOnlyList<BulkRelay> cappedRelays,
+            int bulkReturnPort, int clashApiPort, string secret, IReadOnlyList<PriorityBulkEndpoint> endpoints,
+            PriorityControlLoop loop, CancellationTokenSource lifetime)
+        {
+            ControlLoop = loop;
+            BackgroundBucket = backgroundBucket; BackgroundRelay = backgroundRelay; CappedRelays = cappedRelays;
+            BulkReturnPort = bulkReturnPort; ClashApiPort = clashApiPort; Secret = secret; Endpoints = endpoints;
+            this.lifetime = lifetime;
+            foreach (var relay in new[] { backgroundRelay }.Concat(cappedRelays)) if (relay != null) owned.Add(relay);
+            owned.Add(loop);
+            owned.Add(lifetime);
+        }
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref disposed, 1) != 0) return;
+            var errors = new List<Exception>();
+            try { lifetime.Cancel(); } catch (ObjectDisposedException) { }
+            foreach (var item in owned) try { item.Dispose(); } catch (Exception error) when (error is not ObjectDisposedException) { errors.Add(error); }
+            if (errors.Count > 0) throw new AggregateException("Не все ресурсы приоритизации удалось освободить.", errors);
+        }
     }
 }
 public static class XrayConfig

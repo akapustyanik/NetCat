@@ -159,3 +159,98 @@ public sealed class StuckDialWatchdog
         }
     }
 }
+
+// A burst indicates a possible transport interruption. Never restart a third-party process.
+public sealed class MediaStallWatchdog
+{
+    public const int BurstThreshold = 2;
+    public const int BurstWindowSeconds = 60;
+    public static readonly TimeSpan NudgeDelay = TimeSpan.FromSeconds(60);
+    public static readonly TimeSpan NudgeCooldown = TimeSpan.FromMinutes(5);
+    public const string NotifyLine = "После сетевого сбоя возможен обрыв голоса Discord. Если звук не восстановился, переподключитесь к голосовому каналу.";
+
+    private readonly List<long> marks = [];
+    private readonly TimeProvider time;
+    private readonly object gate = new();
+    private long? episodeAnchor;// момент последней детект-строки эпизода (дедлайн = anchor + NudgeDelay)
+    private long? lastNudgeAt;
+    private int episodes;
+
+    public Action<string>? Log { get; set; }
+    public Action<string>? Notify { get; set; }
+    public int Nudges { get { lock (gate) return episodes; } }
+
+    public MediaStallWatchdog(TimeProvider? time = null) { this.time = time ?? TimeProvider.System; }
+
+    // Needle шире StuckDialDetector.Matches: «listen udp … bind forbidden»
+    // (Go-side per-association) и «dial udp … connect forbidden» — те же
+    // EACCES-смерти, но на другие порты. Зависимость от английского текста
+    // Go-рантайма — прецедент StuckDialDetector (needle «bind»+«forbidden»).
+    internal static bool IsForbidden(string line)
+        => !line.Contains("listen tcp", StringComparison.OrdinalIgnoreCase)
+            && line.Contains("forbidden", StringComparison.OrdinalIgnoreCase)
+            && (line.Contains("bind", StringComparison.OrdinalIgnoreCase)
+                || line.Contains("connect", StringComparison.OrdinalIgnoreCase));
+
+    public void Observe(string line)
+    {
+        lock (gate)
+        {
+            var now = time.GetTimestamp();
+            if (IsForbidden(line))
+            {
+                if (marks.Count == BurstThreshold) marks.RemoveAt(0);
+                marks.Add(now);
+                Prune(now);// счёт окна — ПОСЛЕ prune: две строки с интервалом > окна — не волна
+                if (marks.Count >= BurstThreshold) episodeAnchor = now;// дедлайн продлевается каждой детект-строкой
+            }
+            Evaluate(now);
+        }
+    }
+
+    // Явный killer-событие вне логов (неожиданный exit ядра / TUN-rebind).
+    // В cooldown — тишина (эпизод уже только что nudge'нут).
+    public void RecordDisruption(string reason)
+    {
+        lock (gate)
+        {
+            var now = time.GetTimestamp();
+            if (episodeAnchor == null && CooldownPassed(now))
+            {
+                episodeAnchor = now;
+                Log?.Invoke($"MEDIA_STALL disruption={reason} nudgePlanned=true");
+            }
+            Evaluate(now);
+        }
+    }
+
+    // Пульс для внешних входов (reconcile-completed): prune + возможный nudge.
+    public void Heartbeat() { lock (gate) Evaluate(time.GetTimestamp()); }
+
+    private bool CooldownPassed(long now) => lastNudgeAt is not long last || time.GetElapsedTime(last) >= NudgeCooldown;
+
+    private void Evaluate(long now)
+    {
+        Prune(now);
+        if (episodeAnchor is not long anchor) return;
+        if (time.GetElapsedTime(anchor) < NudgeDelay) return;// окно на self-re-ICE Discord
+        if (!CooldownPassed(now)) return;
+        FireNudge(now);
+    }
+
+    private void Prune(long now)
+    {
+        var cutoff = TimeSpan.FromSeconds(BurstWindowSeconds);
+        while (marks.Count > 0 && time.GetElapsedTime(marks[0]) > cutoff) marks.RemoveAt(0);// prune pattern: StuckDialDetector.CountInWindow
+    }
+
+    private void FireNudge(long now)
+    {
+        episodes++;
+        lastNudgeAt = now;
+        episodeAnchor = null;
+        marks.Clear();
+        Log?.Invoke($"MEDIA_STALL nudge=notify result=possible-interruption episode={episodes}");
+        Notify?.Invoke(NotifyLine);
+    }
+}

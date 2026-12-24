@@ -241,7 +241,7 @@ try {
         $tunAdapter = Get-NetAdapter | Where-Object Name -eq 'NetCat-TUN'
         $singboxRunning = (@(Get-Process sing-box -ErrorAction SilentlyContinue).Count -gt 0)
         $openvpnRunning = (@(Get-Process openvpn -ErrorAction SilentlyContinue).Count -gt 0)
-        
+
         $ovpnIp = if ($ovpnAdapter) {
             @(Get-NetIPAddress -InterfaceIndex $ovpnAdapter.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object -ExpandProperty IPAddress)
         } else { @() }

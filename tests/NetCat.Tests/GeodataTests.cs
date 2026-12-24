@@ -46,7 +46,7 @@ public sealed class GeodataTests
     [Fact]
     public async Task BundledDatabasesProduceValidNativeRoutingAndDnsRules()
     {
-        var root = RoutingTests.FindRoot(); var bin = Path.Combine(root, "bin");
+        var root = RoutingTests.FindRoot(); var bin = RoutingTests.ModuleRoot;
         var site = new Geodata(Geodata.FilePath(bin, RuleKind.GeoSite), false);
         var ip = new Geodata(Geodata.FilePath(bin, RuleKind.GeoIp), true);
         Assert.True(site.Contains("youtube", "www.youtube.com")); Assert.False(site.Contains("youtube", "youtube.com.evil.example"));

@@ -1,0 +1,11 @@
+﻿
+
+Profile        : {}
+BadPassword    : {05:00:54 4625 user=astra, 05:00:18 4625 user=astra, 04:59:31 4625 user=astra, 04:59:18 4625 user=astr
+                 a...}
+ProfileSvc     : {}
+PSComputerName : localhost
+RunspaceId     : 639ad1b8-2c47-4b25-8ffa-1955a606fa5f
+
+
+

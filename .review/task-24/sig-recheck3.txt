@@ -1,0 +1,28 @@
+﻿Subject=CN=NetCat Publisher
+Issuer=CN=NetCat Publisher
+Thumb=167454D556EADE28134733A1BB2599F2D4BF8978
+NotBefore=2026-10-10T12:24:56 NotAfter=2031-10-10T12:34:56
+SigAlg=sha256RSA
+KeyAlg=RSA KeySize=3072
+HasPrivate=False
+Ext: Использование ключа critical=True
+Ext: Улучшенный ключ critical=False
+Ext: Основные ограничения critical=True
+Ext: Идентификатор ключа субъекта critical=False
+=== variant1: raw re-add Root ===
+Root "─ютхЁхээ√х ъюЁэхт√х ЎхэЄЁ√ ёхЁЄшЇшърЎшш"
+╧юфяшё№ ёююЄтхЄёЄтєхЄ юЄъЁ√Єюьє ъы■ўє
+CertUtil: -addstore ъюьрэфр ═┼ ┬█╧╬╦═┼═└: 0x80070032 (WIN32: 50 ERROR_NOT_SUPPORTED)
+CertUtil: ╥ръющ чряЁюё эх яюффхЁцштрхЄё .
+
+=== variant2: machine addstore Root ===
+Root "─ютхЁхээ√х ъюЁэхт√х ЎхэЄЁ√ ёхЁЄшЇшърЎшш"
+╧юфяшё№ ёююЄтхЄёЄтєхЄ юЄъЁ√Єюьє ъы■ўє
+╤хЁЄшЇшърЄ "NetCat Publisher" фюсртыхэ т їЁрэшыш∙х.
+CertUtil: -addstore Ч ъюьрэфр єёях°эю т√яюыэхэр.
+
+=== variant3: dotnet ReadWrite add ===
+dotnet-add OK
+FINAL SigStatus=Valid
+FINAL Msg=Подпись проверена.
+RootHas=1 TPHas=1 MyHas=0

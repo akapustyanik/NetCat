@@ -1,0 +1,118 @@
+# T24 Step 1 — probes.txt (R7-протокол: зависание/падения → изолированные probe)
+Дата: 2026-12-13. Дерево заморожено @a734681 (src не правил).
+
+## Probe 1 — TrayInteractionTests (после зависания попытки 1 полного suite)
+Контекст: попытка 1 (04:50-05:42, ~52 мин) — testhost завис (idle, CPU-дельта 0.1 с/25 с,
+25 потоков все Wait; вывод vstest буферизован). Место зависания — dotnet-stack report
+(testhost PID 65504; артефакт .review\task-24\testhost-stack.txt):
+
+    TrayInteractionTests.TraySingleLeftClickShowsWindow
+      -> TrayInteractionTests.OnUi(Action)                       [TrayInteractionTests.cs:153]
+      -> Dispatcher.Invoke(Action)                               [:175, без таймаута]
+      -> WaitHandle.WaitOne (infinite)
+
+STA-поток, порождённый самим OnUi (:159-172), в дампе ОТСУТСТВУЕТ (дамп 17 из 25 потоков);
+пять чужих STA-диспетчеров (Candidate32UiAuditTests+Sta, ReviewFixesTask13Tests+Sta,
+ReviewFixesTask20Tests+OnSta, ReviewFakeUpdateTests+Sta, StaleAdapterRouteSwitchTests) — idle в
+Dispatcher.GetMessage. Рабочая гипотеза: OnUi :155 `Application.Current?.Dispatcher` переиспользует
+чужой (или мёртвый) диспетчер из статичного WPF-слота; коллекции секвенные
+(tests\NetCat.Tests\xunit.runner.json: parallelizeTestCollections=false — user WIP 11.12, до фазы фиксов).
+Контекст файлов: TrayInteractionTests.cs — 24.09.2026 (вне фазы фиксов, git: без изменений);
+TrayIconService.cs — M (T20, +94 B). Прецедент зависания ДО фазы фиксов:
+tests\NetCat.Tests\TestResults\3bca9015…\testhost_77696_20261211T052900_hangdump.dmp (203 MB, 11.12).
+
+Команда probe:
+    dotnet test tests\NetCat.Tests\NetCat.Tests.csproj --filter "FullyQualifiedName~TrayInteractionTests"
+    (env DOTNET_ROLL_FORWARD=LatestMajor, DOTNET_CLI_TELEMETRY_OPTOUT=1)
+
+Результат (полный лог — .review\task-24\probe-tray.txt):
+    Пройден! : не пройдено 0, пройдено 5, пропущено 0, всего 5, длительность 4 s
+    PROBE_EXIT=0  ELAPSED_MIN=0.3
+
+Вердикт: **PASS → flaky/order-зависимое зависание (record; НЕ чинилось — src заморожен).**
+Тест TraySingleLeftClickShowsWindow изолированно проходит; в полном прогоне завис на
+Dispatcher.Invoke. Эскалация в отчёт (не молчаливый фикс): полный перезапуск suite в фоне
+(suite.txt, заголовок 05:42:39); если перезапуск зависнет детерминированно — кандидат на
+разбор контролёром (гипотеза: Application.Current-слот + порядок коллекций).
+
+## Probe 2 — Candidate32UiAuditTests.AppearanceControlsRenderAndSaveWithoutChangingDesiredNetworking
+(первый [FAIL] Release-suite в попытке 1 Build-Release, время suite 08:44)
+Контекст: Build-Release -Version 1.0.6-tor.12 -CandidateConfirmed -Clean (05:42-05:52, exit 1).
+Build-Test.ps1 ($ErrorActionPreference='Stop') → `dotnet test NetCat.sln -c Release -warnaserror`:
+первая stderr-строка xunit «[xUnit.net 00:08:44.36] …AppearanceControlsRenderAndSave… [FAIL]»
+→ NativeCommandError → terminating error → весь конвейер умер ДО summary/publish/sign/pack
+(build-release.txt = 13 строк, без итога и BUILD_EXIT; testhost 69328 мёртв; trx устарел 11.12).
+-Clean удалил старый кандидат artifacts\NetCat-1.0.6-tor.12 (12-12 16:00) + release-1.0.6-tor.12
+→ артефактов кандидата теперь НЕТ (нужен полный перезапуск).
+Тест: tests\NetCat.Tests\AppearanceLayoutTests.cs:40 — `public Task …() => Sta.Run(async () =>`
+(?? WIP, mtime 11.12 03:28; partial class Candidate32UiAuditTests; render-тест — timing-sensitive).
+Команда probe:
+    dotnet test tests\NetCat.Tests\NetCat.Tests.csproj -c Release --filter
+      "FullyQualifiedName~AppearanceControlsRenderAndSaveWithoutChangingDesiredNetworking"
+    (env DOTNET_ROLL_FORWARD=LatestMajor, DOTNET_CLI_TELEMETRY_OPTOUT=1)
+Результат (лог .review\task-24\probe-uiaudit.txt):
+    Пройден! : не пройдено 0, пройдено 1, пропущено 0, всего 1, длительность 2 s
+    PROBE_EXIT=0  ELAPSED_MIN=0.2
+Вердикт: **PASS → flaky/contention-зависимое (record; НЕ чинилось — src заморожен).**
+Прогонялся под конкурентной нагрузкой (параллельный Debug-suite) и всё равно прошёл.
+Подтверждение контекста: Release-trx 11.12 17:19-17:34 (пре-фиксовое дерево, тихий хост,
+artifacts\NetCat-1.0.6-tor.12-test-results\NetCat-1.0.6-tor.12.trx): **2065/2065 Passed,
+0 Failed**; этот тест = Passed; все WATCH-имена baseline-43 (TrayRecoveryTests.RegistrationRetries…,
+NovemberFrontProxyTests ×21, Candidate31RuntimeTrustTests.ReviewedPython…, Candidate30AdapterTests.Candidate31Sta…,
+TrayInteractionTests ×3 включая TraySingleLeftClickShowsWindow) = Passed в Release.
+→ Release-гейт (Build-Test) ожидает ЗЕЛЁНЫЙ suite (прецедент: tor.10/11/12 собирались зелёными —
+0 FAIL → нет stderr → EAP-ловушка не срабатывала); сегодняшний единственный FAIL = flaky.
+План: перезапуск Build-Release после завершения Debug-suite (тихий хост), затем VM-приёмка.
+Структурная заметка: ловушка EAP=Stop + stderr в Build-Test — любой future FAIL убьёт сборку
+до summary; это поведение скриптов фазы (src/scripts заморожены — не меняем).
+
+## Probe 3 — TraySingleLeftClickShowsWindow, hang #2 (suite attempt 2, 06:16-06:23 → kill 06:23)
+Контекст: attempt 2 (05:42-06:23) — активная фаза до ~06:16 (CPU 43 с/5 мин), затем idle (2 с/5 мин).
+dotnet-stack report (testhost-stack2.txt, 06:21): main thread Task.Wait; TraySingleLeftClickShowsWindow
+→ OnUi → dispatcher.Invoke (:175, infinite); собственного STA-потока OnUi в дампе НЕТ →
+ветка :155 `Application.Current?.Dispatcher` ≠ null → мёртвый чужой диспетчер (создатели Current:
+Candidate10Tests:889, Candidate30AdapterTests:43, Candidate32UiAuditTests:43, ReviewFakeUpdateTests:452,
+ReviewFixesTask13Tests:47, TrayRecoveryTests:307 — все `if (Current == null) new Application`).
+Probe: тот же, что Probe 1 — TrayInteractionTests изолированно **5/5 PASS, 4 s** (Current==null → свой
+STA-поток :159-172 → Invoke на живом диспетчере).
+Вердикт: **PASS → order-зависимое зависание подтверждено (2/2 полных = hang; 2/2 изолированно = PASS) — record.**
+Исполнение: attempt 3 = полный suite с `--filter "FullyQualifiedName!~TrayInteractionTests"` (класс целиком —
+все 5 тестов через OnUi; exclusion покрыт Probe 1; имя не входило в baseline-43 → R7-сверка чиста),
+после Build-Release #2 (тихий хост). Прецедент до фазы: 11.12 hangdump; baseline/Release-11.12 — без hang.
+
+## Probe 4-9 — BR#2 triage (testhost FailFast на Release-гейте, 06:57)
+Контекст: Build-Release attempt 2 (06:25-06:57, BUILD_EXIT=-1, 33.6 мин) — testhost.exe FailFast
+(WER 1000 + .NET Runtime 1025; .review\task-24\crash-event.txt): Environment.FailFast ←
+Application.GetResourcePackage ← GetResourceOrContentPart ← GetResourceStream ←
+NetCat.UI.TrayIconService..ctor ← Candidate10Tests.TrayCanExistWithoutMainWindow ←
+DispatcherOperation.InvokeImpl (STA). CoreCLR 10.0.1126.37416 = roll-forward на 10.0.11
+(DOTNET_ROLL_FORWARD=LatestMajor). Pack URI = Assets/NetCat.ico (TrayIconService.cs:67-68 — два
+Uri-fallback'а). Причина vstest «The application to execute does not exist: …\NetCat-ReviewTask10-…\
+installed\testhost.dll» = stderr-паспорт child-apphost'а из ReviewFixesTask10Tests (f) (копия
+testhost.exe → installed\NetCat.exe; apphost ищет запечённое имя testhost.dll → не найден; тест это
+терпит) — НЕ причина смерти. Build-Test.ps1:11 EAP=Stop → конвейер умер до publish/sign/pack.
+
+Probe 4 — ReviewFixesTask10Tests (probe-task10.txt): dotnet test -c Release --filter
+  "FullyQualifiedName~ReviewFixesTask10Tests" (LatestMajor) → exit 0, 0 failed, 0.7 мин. PASS.
+Probe 5 — Candidate32GeckoAcceptanceTests (probe-gecko.txt): 7/7 PASS, 0.2 мин.
+Probe 6 — Candidate10Tests (probe-cand10.txt, wpf 10.0.11): 64/64 PASS, 12 s.
+Probe 7 — пара Candidate32UiAuditTests|Candidate10Tests (probe-pair-wpf10.txt): 162/162 PASS, 1 m 44 s.
+Probe 8 — пара ReviewFakeUpdateTests|Candidate10Tests (probe-pair-fake-cand10-wpf10.txt): 77/77 PASS, 1 m 55 s.
+Probe 9 — та же пара БЕЗ DOTNET_ROLL_FORWARD → testhost 8.0.34 (probe-pair-fake-cand10-wpf8.txt):
+  21/77, «Тестовый запуск прерван» — ТО ЖЕ FailFast-стек GetResourceStream/TrayIconService. FAIL.
+
+Вердикт: **flaky/order-зависимый FailFast в WPF-резолве pack URI (NetCat.ico)** — та же семья, что
+suite-hang (слот Application.Current + секвенные коллекции, xunit.runner.json parallelize=false —
+user WIP 11.12): изолированно/парами на 10.0.11 = PASS; в полном suite (10.0.11) и парой на 8.0.34 =
+краш. Record, НЕ чинилось (src/scripts заморожены). Рантайм-инвентарь: global.json 8.0.425
+latestMajor; WindowsDesktop 6.0.7/8.0.34/9.0.22/10.0.0/10.0.11 на хосте.
+Дальше: BR#3 (та же команда/env) ∥ suite attempt 3 (exclusion run) параллельно; fallback при
+смерти BR#3 на гейте — ручная сборка кандидата (publish → Sign-Release → Write-PackageManifest
+-RequireSignature → Pack-Portable по шагам Build-Release.ps1) + DONE_WITH_CONCERNS.
+
+**Итог (07:35):** suite attempt 3 (exclusion run) = **2208/2208 passed, 0 failed, 19 m 51 s, exit 0** —
+R7 чист (0 новых failed-имён; фактически 0 failed — все 43 baseline + WATCH-5 прошли); probe 1-3 закрыли
+hang-серию как flaky/order-зависимую (record). BR#3 = тот же FailFast (2/2 Release-гейт) → ручной
+fallback запущен (~07:33): `.review\task-24\run-br-manual.ps1` — gate #4 (category-фильтр гейта +
+exclusions TrayCanExistWithoutMainWindow [probe 64/64] и TrayInteractionTests [probe 5/5]) + реплика
+конвейера Build-Test:13-40 / Build-Release:11-38. Новые probe не потребовались (0 failed).

@@ -1,0 +1,6 @@
+﻿
+PrimaryStatusDescription
+------------------------
+Нет контакта            
+
+

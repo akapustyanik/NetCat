@@ -1,0 +1,30 @@
+﻿L6: using System.Windows.Threading;
+L15: public sealed class TrayInteractionCollection { }
+L18: public sealed class TrayInteractionTests
+L21: public void TraySingleLeftClickShowsWindow() => OnUi(() =>
+L31: window.WindowState = WindowState.Minimized;
+L33: Assert.Equal(WindowState.Normal, window.WindowState);
+L38: window.WindowState = WindowState.Maximized;
+L40: Assert.Equal(WindowState.Maximized, window.WindowState);
+L47: public void TraySingleLeftClickLazilyCreatesWindow() => OnUi(() =>
+L61: public void TraySingleLeftClickDoesNotRequestReconcile() => OnUi(() =>
+L66: var desired = JsonSettings.Clone(f.Vm.DesiredState);
+L67: var loop = typeof(RuntimeCoordinator).GetField("loopTask", BindingFlags.Instance | BindingFlags.NonPublic)!;
+L74: Assert.Equal(desired.MainVpnEnabled, f.Vm.DesiredState.MainVpnEnabled);
+L75: Assert.Equal(desired.ZapretEnabled, f.Vm.DesiredState.ZapretEnabled);
+L76: Assert.Equal(desired.OpenVpnEnabled, f.Vm.DesiredState.OpenVpnEnabled);
+L83: public void TrayRightClickStillOpensContextMenu() => OnUi(() =>
+L89: .GetField("menu", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(f.Tray));
+L101: public void TrayDoubleClickDoesNotCauseDuplicateWindowActivation() => OnUi(() =>
+L119: private sealed class Fixture : IDisposable
+L133: var source = (HwndSource)typeof(TrayIconService).GetField("source", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(Tray)!;
+L135: Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+L144: typeof(MainWindow).GetField("exiting", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(window, true);
+L145: ((DispatcherTimer)typeof(MainWindow).GetField("timer", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(window)!).Stop();
+L153: private static void OnUi(Action action)
+L155: var dispatcher = Application.Current?.Dispatcher;
+L156: if (dispatcher == null)
+L158: var ready = new TaskCompletionSource<Dispatcher>(TaskCreationOptions.RunContinuationsAsynchronously);
+L159: var thread = new Thread(() =>
+L166: ready.SetResult(app.Dispatcher);
+L167: Dispatcher.Run();

@@ -1,0 +1,3 @@
+﻿TelegramConnectCrashTests.cs => baseline: [] snapshots: []
+ApplicationUpdateHandoff.cs => baseline: [] snapshots: []
+Candidate32RetryOwnershipTests.cs => baseline: [] snapshots: []

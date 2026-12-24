@@ -1,0 +1,11 @@
+﻿Fetch-TelegramHeadless => 49
+ProfileSettingsMerge => 526,528,530
+CorporateDnsGuard => 463,465,467,468,497,500,501
+GuardedDirectGateway => 495,501
+OpenVpnService\.cs => 50,414,419
+OpenVpnSidecar => 139,414,421,425,465,468,469,497
+PhysicalNetworkMonitor => 433,437,441,558,562,567
+SubscriptionScheduler => 48,359,449,451,453,454
+ReleaseTool => 49,635,643
+MainWindow\.xaml\.cs => 367,382,386,387,459,589,592,593
+MainViewModel => 51,255,367,371,372,382,385,451,453,455,489,528,536,542,546,548,574,604

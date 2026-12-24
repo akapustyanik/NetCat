@@ -1,0 +1,7 @@
+﻿
+Run                      Scenario     ExitCode StderrBytes
+---                      --------     -------- -----------
+t24-vm11-final-20261213b off-baseline        0            
+
+
+VM_EXIT= ELAPSED_MIN=1.2  08:04:18

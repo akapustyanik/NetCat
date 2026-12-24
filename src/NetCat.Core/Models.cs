@@ -7,6 +7,7 @@ public enum RuleKind { Domain, ExactDomain, Process, ExecutablePath, IpCidr, Geo
 public enum RouteTarget { Direct, Vpn, OpenVpn, Block }
 public enum ServiceRoute { Vpn, Zapret }
 public enum RoutingMode { Rules, Global, SelectiveVpn, SelectiveDirect }
+public enum PriorityItemType { Domain, Process }
 public enum NetworkLifecycleState { Normal, NetworkTransition, Rebuilding, NetworkUnavailable }
 public enum WindowPresentationState { VisibleNormal, VisibleMaximized, HiddenToTray }
 public enum ConvergencePhase { Starting, WaitingForPhysicalNetwork, Reconciling, Degraded, Converged }
@@ -24,7 +25,12 @@ public sealed record ZapretObservedState(
 
 public sealed record DesiredRuntimeState
 {
+    // Router ownership is independent of the main VPN transport. Explicitly
+    // disabling TUN retains OpenVPN IP-only operation. Never persist this derived state.
+    [JsonIgnore] public bool RouterEnabled => MainVpnEnabled || TorEnabled || (OpenVpnEnabled && TunEnabled);
+    [JsonIgnore] public bool EffectiveTunEnabled => TunEnabled || (TorEnabled && !MainVpnEnabled);
     public bool MainVpnEnabled { get; init; }
+    public bool TorEnabled { get; init; }
     public bool TunEnabled { get; init; } = true;
     public bool ZapretEnabled { get; init; }
     public bool OpenVpnEnabled { get; init; }
@@ -42,12 +48,16 @@ public sealed class Profile : System.ComponentModel.INotifyPropertyChanged
     public string Host { get; set; } = "";
     public int Port { get; set; } = 443;
     public string OutboundJson { get; set; } = "{}";
+    public FrontProxySettings FrontProxy { get; set; } = new();
     public string OpenVpnConfig { get; set; } = "";
     public bool OpenVpnLegacyProviderRequired { get; set; } = false;
     public string Username { get; set; } = "";
     public string Password { get; set; } = "";
     public Guid? SubscriptionId { get; set; }
     public string SubscriptionItemId { get; set; } = "";
+    public string SubscriptionSource { get; set; } = "";
+    public bool SubscriptionRemoved { get; set; }
+    [JsonIgnore] public string SubscriptionDescription => SubscriptionSource + (SubscriptionRemoved ? " · удалён на сервере; сохранён до смены выбранного профиля" : "");
     public bool Candidate { get; set; } = true;
     public List<string> LearnedRoutes { get; set; } = [];
     public bool AllowPublicPushedRoutes { get; set; } = false;
@@ -59,6 +69,15 @@ public sealed class Profile : System.ComponentModel.INotifyPropertyChanged
     {
         Result = TestFeedback.Summary(tested);
         ResultDetails = DateTime.Now.ToString("dd.MM HH:mm:ss") + " · " + Core + Environment.NewLine + (tested.Success ? $"HTTP-ответ получен за {tested.Milliseconds} мс." : tested.Error);
+    }
+    private string trafficResult = "Не проверен";
+    [JsonIgnore] public string TrafficResult { get => trafficResult; set { trafficResult = value; PropertyChanged?.Invoke(this,new(nameof(TrafficResult))); } }
+    private string trafficDetails = "Проверка передачи данных ещё не выполнялась.";
+    [JsonIgnore] public string TrafficDetails { get => trafficDetails; set { trafficDetails = value; PropertyChanged?.Invoke(this,new(nameof(TrafficDetails))); } }
+    public void SetTrafficTestResult(TrafficTestResult tested)
+    {
+        TrafficResult = tested.Summary;
+        TrafficDetails = DateTime.Now.ToString("dd.MM HH:mm:ss") + " · " + Core + Environment.NewLine + tested.Details;
     }
     public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
     [JsonIgnore] public bool IsOpenVpn => Protocol.Equals("openvpn", StringComparison.OrdinalIgnoreCase);
@@ -83,8 +102,14 @@ public sealed class Subscription
     public DateTimeOffset? UpdatedAt { get; set; }
     public int UpdateHours { get; set; } = 24;
     public bool AllowInsecureTransport { get; set; }
+    public string LastRefreshSummary { get; set; } = "";
+    public List<string> ExcludedProfileKeys { get; set; } = [];
     public override string ToString() => Name;
 }
+// Traffic-prioritization list element; order in the list = priority order.
+// LimitMbit == null ⇒ protected entry (guarantee floor only); set ⇒ capped entry (ceiling).
+public sealed record PriorityItem(Guid Id, PriorityItemType Type, string Value, double GuaranteeMbit = 8, double? LimitMbit = null);
+public sealed record PriorityBulkEndpoint(Guid ItemId, int Port);
 public sealed class AppSettings : System.ComponentModel.INotifyPropertyChanged
 {
     public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
@@ -102,23 +127,29 @@ public sealed class AppSettings : System.ComponentModel.INotifyPropertyChanged
     private int _profileFormatVersion;
     public int ProfileFormatVersion { get => _profileFormatVersion; set => SetField(ref _profileFormatVersion, value); }
     public List<Profile> Profiles { get; set; } = [];
+    private TorOptions tor=new();
+    public TorOptions Tor {get=>tor;set=>SetField(ref tor,value);}
     public List<Subscription> Subscriptions { get; set; } = [];
     public List<RoutingRule> Rules { get; set; } = [];
+    private List<PriorityItem> _priorityItems = [];
+    public List<PriorityItem> PriorityItems { get => _priorityItems; set => SetField(ref _priorityItems, value); }
+    private bool _priorityEnabled;
+    public bool PriorityEnabled { get => _priorityEnabled; set => SetField(ref _priorityEnabled, value); }
     private Guid? _mainProfileId;
     public Guid? MainProfileId { get => _mainProfileId; set => SetField(ref _mainProfileId, value); }
     private Guid? _openVpnProfileId;
     public Guid? OpenVpnProfileId { get => _openVpnProfileId; set => SetField(ref _openVpnProfileId, value); }
-    private RoutingMode _mode;
+    private RoutingMode _mode = RoutingMode.Global;
     public RoutingMode Mode { get => _mode; set => SetField(ref _mode, value); }
-    private RouteTarget _fallback = RouteTarget.Direct;
+    private RouteTarget _fallback = RouteTarget.Vpn; // согласованная пара к Mode=Global (см. SettingsMigration); в production Fallback write-only
     public RouteTarget Fallback { get => _fallback; set => SetField(ref _fallback, value); }
     private ServiceRoute _youTube = ServiceRoute.Zapret;
     public ServiceRoute YouTube { get => _youTube; set => SetField(ref _youTube, value); }
-    private ServiceRoute _discord = ServiceRoute.Vpn;
+    private ServiceRoute _discord = ServiceRoute.Zapret;
     public ServiceRoute Discord { get => _discord; set => SetField(ref _discord, value); }
-    private bool? _autostart;
+    private bool? _autostart = false;
     public bool? Autostart { get => _autostart; set => SetField(ref _autostart, value); }
-    private bool _restoreConnectionsOnStartup = true;
+    private bool _restoreConnectionsOnStartup = false;
     public bool RestoreConnectionsOnStartup { get => _restoreConnectionsOnStartup; set => SetField(ref _restoreConnectionsOnStartup, value); }
     private bool _telegramSocks;
     public bool TelegramSocks { get => _telegramSocks; set => SetField(ref _telegramSocks, value); }
@@ -134,12 +165,14 @@ public sealed class AppSettings : System.ComponentModel.INotifyPropertyChanged
     public string TelegramWsSecret { get => _telegramWsSecret; set => SetField(ref _telegramWsSecret, value); }
     private bool _checkModuleUpdates = true;
     public bool CheckModuleUpdates { get => _checkModuleUpdates; set => SetField(ref _checkModuleUpdates, value); }
+    private bool _autoUpdateNetCat;
+    public bool AutoUpdateNetCat { get => _autoUpdateNetCat; set => SetField(ref _autoUpdateNetCat, value); }
     private bool _tun = true;
     public bool Tun { get => _tun; set => SetField(ref _tun, value); }
     private int _socksPort = 10808;
     public int SocksPort { get => _socksPort; set => SetField(ref _socksPort, value); }
     private string _physicalInterface = "";
-    public string PhysicalInterface { get => _physicalInterface; set => SetField(ref _physicalInterface, value); }
+    public string PhysicalInterface { get => _physicalInterface; set => SetField(ref _physicalInterface, value ?? ""); }
     private string _directDns = "";
     public string DirectDns { get => _directDns; set => SetField(ref _directDns, value); }
     private string _openVpnDns = "";
@@ -152,7 +185,7 @@ public sealed class AppSettings : System.ComponentModel.INotifyPropertyChanged
     public bool AutoTest { get => _autoTest; set => SetField(ref _autoTest, value); }
     private bool _autoSwitch;
     public bool AutoSwitch { get => _autoSwitch; set => SetField(ref _autoSwitch, value); }
-    private int _testIntervalSeconds = 60;
+    private int _testIntervalSeconds = 15;
     public int TestIntervalSeconds { get => _testIntervalSeconds; set => SetField(ref _testIntervalSeconds, value); }
     private int _failureThreshold = 2;
     public int FailureThreshold { get => _failureThreshold; set => SetField(ref _failureThreshold, value); }
@@ -164,7 +197,13 @@ public sealed class AppSettings : System.ComponentModel.INotifyPropertyChanged
     public string AccentColor { get => _accentColor; set => SetField(ref _accentColor, value); }
     private string _baseColor = "#F4F6F8";
     public string BaseColor { get => _baseColor; set => SetField(ref _baseColor, value); }
-    private bool _minimizeToTray = true;
+    private double _panelBrightness = 6;
+    public double PanelBrightness { get => _panelBrightness; set => SetField(ref _panelBrightness, value); }
+    private bool _highContrastText;
+    public bool HighContrastText { get => _highContrastText; set => SetField(ref _highContrastText, value); }
+    private double _interfaceScale = 1;
+    public double InterfaceScale { get => _interfaceScale; set => SetField(ref _interfaceScale, value); }
+    private bool _minimizeToTray = false;
     public bool MinimizeToTray { get => _minimizeToTray; set => SetField(ref _minimizeToTray, value); }
     private string _zapretStrategy = "";
     public string ZapretStrategy { get => _zapretStrategy; set => SetField(ref _zapretStrategy, value); }
@@ -184,7 +223,7 @@ public sealed record OpenVpnLink(string Name, int Index, string Address, string 
     public Guid RouteOwnerId { get; init; }
     public IReadOnlyList<string> LearnedRoutes => PushedRoutes ?? Array.Empty<string>();
 }
-public sealed record DelayResult(bool Success, int Milliseconds, string Error = "");
+public sealed record DelayResult(bool Success, int Milliseconds, string Error = "", bool Inconclusive = false);
 public sealed record ZapretTestRecord(string File, string Scenario, DateTimeOffset At, string YouTube, string Discord, bool Passed, int Score, int Delay, string Details);
 public static class JsonSettings
 {

@@ -1,0 +1,52 @@
+﻿publishExit=0
+modules=True metadata=True
+=== NetCat ===
+
+   Id StartTime         
+   -- ---------         
+91064 12.12.2026 6:21:11
+
+
+
+=== sing-box ===
+
+ProcessId CreationDate      
+--------- ------------      
+    69536 12.12.2026 6:21:15
+
+
+
+=== winws ===
+
+ProcessId CreationDate      
+--------- ------------      
+    97776 12.12.2026 6:21:13
+
+
+
+=== log tail 25 ===
+06:21:14.107  winws: loading plain text list
+06:21:14.107  winws: Loaded 40 hosts from C:\Users\akap\AppData\Local\NetCat\runtime\zapret\zapret-hosts.txt
+06:21:14.107  winws: Loading hostlist D:\MyNetCat_v1.0\src\NetCat.UI\bin\Release\net8.0-windows\win-x64\publish\modules\zapret\lists\list-exclude.txt
+06:21:14.107  winws: loading plain text list
+06:21:14.107  winws: Loaded 128 hosts from D:\MyNetCat_v1.0\src\NetCat.UI\bin\Release\net8.0-windows\win-x64\publish\modules\zapret\lists\list-exclude.txt
+06:21:14.107  winws: Loading ipset D:\MyNetCat_v1.0\src\NetCat.UI\bin\Release\net8.0-windows\win-x64\publish\modules\zapret\lists\ipset-all.txt
+06:21:14.108  winws: loading plain text list
+06:21:14.108  winws: Loaded 1 ip/subnets from D:\MyNetCat_v1.0\src\NetCat.UI\bin\Release\net8.0-windows\win-x64\publish\modules\zapret\lists\ipset-all.txt
+06:21:14.108  winws: Loading ipset D:\MyNetCat_v1.0\src\NetCat.UI\bin\Release\net8.0-windows\win-x64\publish\modules\zapret\lists\ipset-exclude.txt
+06:21:14.111  winws: loading plain text list
+06:21:14.112  winws: Loaded 11 ip/subnets from D:\MyNetCat_v1.0\src\NetCat.UI\bin\Release\net8.0-windows\win-x64\publish\modules\zapret\lists\ipset-exclude.txt
+06:21:14.116  winws: windivert initialized. capture is started.
+06:21:14.140  ZAPRET_PROCESS state=started pid=97776 ifIndex=32 fingerprint=general (ALT).bat
+06:21:14.140  Zapret: general (ALT).bat; youtube-Zapret_discord-Zapret; Р°РґР°РїС‚РµСЂ: Ethernet (32)
+06:21:14.141  ZAPRET_PROCESS state=started pid=97776 ifIndex=32 fingerprint=52B9DF1B45B521EC16D9597D7726CD8410168EB31DD83CA223EF3CAEDA8CA278
+06:21:14.141  ACTION StartZapret result=ok
+06:21:14.151  ROUTER_RECONFIG reason=reconcile-main-vpn
+06:21:14.445  WINDOW state=visible reason=activation
+06:21:16.168  OPENVPN_SIDECAR state=rejecting pid=69536 controlRevision=0 routeOwner=none profileAlias=none appliedOwner=none
+06:21:16.168  OPENVPN_OVERLAY_REMOVE dnsDetached=true mainRouterRestart=false tunRestart=false
+06:21:24.565  РњР°СЂС€СЂСѓС‚РёР·Р°С‚РѕСЂ Р·Р°РїСѓС‰РµРЅ; С„РёР·РёС‡РµСЃРєРёР№ Р°РґР°РїС‚РµСЂ: Ethernet; DNS: 192.168.1.1; OpenVPN: РѕС‚РєР»СЋС‡С‘РЅ
+06:21:24.572  ACTION StartMainRouter result=ok
+06:21:24.905  sing-box: +0300 2026-12-12 06:21:24 ERROR [574695402 481ms] connection: open connection to controlplane.tailscale.com:443 using outbound/socks[vpn]: dial tcp 127.0.0.1:55354: bind: An attempt was made to access a socket in a way forbidden by its access permissions.
+06:21:26.207  sing-box: FATAL[0004] start service: post-start inbound: post-start inbound/tun[tun]: starting tun stack: listen tcp4 172.29.255.1:0: bind: An attempt was made to access a socket in a way forbidden by its access permissions.
+06:21:26.348  MAIN_CORE_EXIT pid=47508 code=1 hex=0x00000001 session=1 unexpected=true

@@ -1,0 +1,30 @@
+﻿Application: testhost.exe
+CoreCLR Version: 10.0.1126.37416
+.NET Version: 10.0.11
+Description: The application requested process termination through System.Environment.FailFast.
+Message: Неустранимая системная ошибка.
+Stack:
+   at System.Environment.FailFast(System.Runtime.CompilerServices.StackCrawlMarkHandle, System.String, System.Runtime.CompilerServices.ObjectHandleOnStack, System.String)
+   at System.Environment.FailFast(System.Threading.StackCrawlMark ByRef, System.String, System.Exception, System.String)
+   at System.Environment.FailFast(System.String)
+   at MS.Internal.Invariant.FailFast(System.String, System.String)
+   at System.Windows.Application.GetResourcePackage(System.Uri)
+   at System.Windows.Application.GetResourceOrContentPart(System.Uri)
+   at System.Windows.Application.GetResourceStream(System.Uri)
+   at NetCat.UI.TrayIconService..ctor(System.Action, System.Action, System.Func`1<System.Collections.Generic.IEnumerable`1<NetCat.UI.TrayCommand>>, System.Action`1<System.String>, System.Action`1<Boolean>, System.Func`2<UInt32,Boolean>, System.TimeSpan[])
+   at NetCat.Tests.Candidate10Tests+<>c.<TrayCanExistWithoutMainWindow>b__49_0()
+   at System.Windows.Threading.DispatcherOperation.InvokeImpl()
+   at MS.Internal.CulturePreservingExecutionContext.CallbackWrapper(System.Object)
+   at System.Threading.ExecutionContext.RunInternal(System.Threading.ExecutionContext, System.Threading.ContextCallback, System.Object)
+   at System.Windows.Threading.DispatcherOperation.Invoke()
+   at System.Windows.Threading.Dispatcher.ProcessQueue()
+   at MS.Win32.HwndWrapper.WndProc(IntPtr, Int32, IntPtr, IntPtr, Boolean ByRef)
+   at System.Windows.Threading.ExceptionWrapper.InternalRealCall(System.Delegate, System.Object, Int32)
+   at System.Windows.Threading.ExceptionWrapper.TryCatchWhen(System.Object, System.Delegate, System.Object, Int32, System.Delegate)
+   at MS.Win32.HwndSubclass.SubclassWndProc(IntPtr, Int32, IntPtr, IntPtr)
+   at MS.Win32.UnsafeNativeMethods.DispatchMessage(System.Windows.Interop.MSG ByRef)
+   at MS.Win32.UnsafeNativeMethods.DispatchMessage(System.Windows.Interop.MSG ByRef)
+   at System.Windows.Threading.Dispatcher.PushFrameImpl(System.Windows.Threading.DispatcherFrame)
+   at NetCat.Tests.Candidate10Tests+StaRunner+<>c.<.cctor>b__2_0()
+   at System.Threading.Thread.StartCallback()
+

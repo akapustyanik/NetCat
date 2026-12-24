@@ -16,6 +16,9 @@ public sealed class PhysicalNetworkMonitor : IDisposable
     private long lastStructuralRevision = -1;
     public Task InitialCapture { get; private set; } = Task.CompletedTask;
     public long Generation => Interlocked.Read(ref generation);
+    // Per-observer tunnel health tracker (CONC-5a): the monitor loop's observations
+    // accumulate counters here instead of the shared static tracker.
+    public TunHealthTracker TunTracker { get; } = new();
     public PhysicalNetworkMonitor(RuntimeCoordinator coordinator, IRuntimeConfigurationRepository repository)
     { this.coordinator = coordinator; this.repository = repository; }
     public void Signal()
@@ -77,10 +80,10 @@ public sealed class PhysicalNetworkMonitor : IDisposable
     public async Task ObserveTunnelOnceAsync(CancellationToken ct = default)
     {
         var desired = coordinator.DesiredStateProvider.GetCurrentDesiredState();
-        if (!desired.MainVpnEnabled || !desired.TunEnabled) { lastStructuralRevision = -1; return; }
+        if (!desired.RouterEnabled || !desired.EffectiveTunEnabled) { lastStructuralRevision = -1; return; }
         if (coordinator.MainRouterLifecycle is MainRouterLifecycle.Starting or MainRouterLifecycle.Stopping or MainRouterLifecycle.StoppedByDesired
             || coordinator.MainRouterRetryPending) { lastStructuralRevision = -1; return; }
-        var health = await coordinator.ObserveTunnelAsync("network-monitor", ct).ConfigureAwait(false);
+        var health = await coordinator.ObserveTunnelAsync("network-monitor", ct, TunTracker).ConfigureAwait(false);
         if (health == null) return;
         if (!health.StructuralFailure) { lastStructuralRevision = -1; return; }
         var revision = coordinator.RouterRuntime.SessionRevision;

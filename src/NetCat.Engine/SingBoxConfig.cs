@@ -14,9 +14,11 @@ public static class SingBoxConfig
         if (strategy == "ipv4_only") match["_ipv4_only"] = true;
         return match;
     }
-    public static JsonObject Build(AppSettings s, NetworkSnapshot physical, Profile? main, OpenVpnLink? ovpn, bool tun, int? port = null, int? xrayPort = null, bool zapretRunning = true, int? latencyPort = null, int healthSourcePort = 0, string? geodataDirectory = null, OpenVpnGateway? openVpnGateway = null)
+    public static JsonObject Build(AppSettings s, NetworkSnapshot physical, Profile? main, OpenVpnLink? ovpn, bool tun, int? port = null, int? xrayPort = null, bool zapretRunning = true, int? latencyPort = null, int healthSourcePort = 0, string? geodataDirectory = null, OpenVpnGateway? openVpnGateway = null, string? tunStack = null, bool priorityEnabled = false, int bulkReturnPort = 0, int clashApiPort = 0, string? clashApiSecret = null, IReadOnlyList<PriorityBulkEndpoint>? bulkEndpoints = null, int bulkRelayPort = 0)
     {
         var outbound = new JsonArray(); var route = new JsonArray(); var dnsRules = new JsonArray();
+        // The parameter or the saved setting enables the feature; OFF (both false) must stay a byte-identical no-op.
+        bool priority = priorityEnabled || s.PriorityEnabled;
         void AddDns(JsonObject rule)
         {
             if (rule.Remove("_ipv4_only"))
@@ -45,10 +47,19 @@ public static class SingBoxConfig
         else outbound.Add(directOutbound);
         if (main != null)
         {
+            FrontProxySettings.Validate(main, s.SocksPort);
             var proxy = xrayPort.HasValue ? new JsonObject { ["type"] = "socks", ["server"] = "127.0.0.1", ["server_port"] = xrayPort.Value } : JsonNode.Parse(main.OutboundJson)!.AsObject();
             var localNames = RuleValidation.Domains(s.LocalDomains).Concat(physical.Suffixes).Concat(["local","lan","home.arpa"]);
             var localServer = !main.Host.Contains('.') || localNames.Any(d => main.Host.Equals(d,StringComparison.OrdinalIgnoreCase) || main.Host.EndsWith("."+d,StringComparison.OrdinalIgnoreCase));
             proxy["tag"] = openVpnGateway?.GuardedVpnPort != null ? "vpn-user" : "vpn"; if (!xrayPort.HasValue) { proxy["server"] = main.Host; proxy["server_port"] = main.Port; proxy["bind_interface"] = physical.Name; proxy["domain_resolver"] = localServer ? "dns-direct" : "dns-bootstrap"; }
+            if (main.FrontProxy.Enabled && !xrayPort.HasValue)
+            {
+                outbound.Add(FrontProxyConfig.SingBox(main, physical));
+                // Detour belongs to the remote VPN dial, never the user Direct
+                // outbound or the local sing-box-to-Xray SOCKS bridge.
+                proxy["detour"] = FrontProxyConfig.Tag;
+                foreach (var key in new[] { "bind_interface", "inet4_bind_address", "inet6_bind_address", "domain_resolver", "domain_strategy" }) proxy.Remove(key);
+            }
             outbound.Add(proxy);
             if(openVpnGateway?.GuardedVpnPort is {} vpnGuardPort)
                 outbound.Add(new JsonObject{["type"]="socks",["tag"]="vpn",["server"]="127.0.0.1",["server_port"]=vpnGuardPort,
@@ -62,6 +73,29 @@ public static class SingBoxConfig
         if (openVpnGateway?.TransportKey != null) outbound.Add(new JsonObject { ["type"] = "shadowsocks", ["tag"] = "openvpn-owned", ["server"] = "127.0.0.1",
             ["server_port"] = openVpnGateway.SocksPort, ["method"] = "2022-blake3-aes-256-gcm", ["password"] = openVpnGateway.TransportKey + ":" + openVpnGateway.OwnedRouteKey });
         if (s.TelegramSocks) outbound.Add(new JsonObject { ["type"] = "socks", ["tag"] = "telegram", ["server"] = s.TelegramSocksHost, ["server_port"] = s.TelegramSocksPort, ["domain_resolver"] = "dns-direct", ["bind_interface"] = physical.Name });
+        if (priority)
+        {
+            // Background traffic exits through the bulk relay's loopback port; the catch-all below is its only writer.
+            // bulkRelayPort (T7 ruling 1): the BulkRelay's OWN bound port — the relay forwards shaped traffic
+            // upstream to the bulk-return inbound (bulkReturnPort). 0 preserves the legacy single-port behavior
+            // (T4 tests/callers that do not host the relay stay byte-identical).
+            var bulk = new JsonObject { ["type"] = "socks", ["tag"] = "bulk", ["server"] = "127.0.0.1", ["server_port"] = bulkRelayPort > 0 ? bulkRelayPort : bulkReturnPort };
+            // sing-box 1.14.3 SOCKS outbound schema: client credentials are top-level username/password
+            // (verified with `sing-box check`; the inbound-side `users` array is rejected on outbounds).
+            if (clashApiSecret != null) { bulk["username"] = "netcat-bulk"; bulk["password"] = clashApiSecret; }
+            outbound.Add(bulk);
+            // A capped entry detours through its own shaped relay; without a matching endpoint no outbound
+            // is emitted and its rule falls back to the mode target.
+            foreach (var item in s.PriorityItems.Where(i => i.LimitMbit.HasValue))
+            {
+                var endpoint = bulkEndpoints?.FirstOrDefault(e => e.ItemId == item.Id);
+                if (endpoint == null) continue;
+                var capped = (JsonObject)bulk.DeepClone();
+                capped["tag"] = "bulk-cap-" + item.Id;
+                capped["server_port"] = endpoint.Port;
+                outbound.Add(capped);
+            }
+        }
         string Target(RouteTarget t) => t switch { RouteTarget.Vpn => main == null ? "block" : "vpn", RouteTarget.OpenVpn => ovpn == null && openVpnGateway == null ? "block" : "openvpn", RouteTarget.Block => "block", _ => "direct" };
         string Server(string target) => target switch { "vpn" => "dns-vpn", "openvpn" => "dns-openvpn", "block" => "block", _ => "dns-direct" };
         var dnsServers = new JsonArray(new JsonObject { ["type"] = "udp", ["tag"] = "dns-direct", ["server"] = string.IsNullOrWhiteSpace(s.DirectDns) ? physical.Dns : s.DirectDns, ["bind_interface"] = physical.Name });
@@ -80,9 +114,10 @@ public static class SingBoxConfig
         }
         if (tun && main != null && healthSourcePort > 0)
         {
-            route.Add(Route(new JsonObject { ["inbound"] = Array(["tun"]), ["source_ip_cidr"] = Array(["172.29.255.1/32"]), ["source_port"] = healthSourcePort, ["network"] = "tcp" }, "vpn"));
-            // Current probe owns a fresh OS-assigned TCP source socket. The old
-            // source-port rule remains for callers using the legacy contract.
+            // The probe owns a fresh OS-assigned source socket. A previously
+            // allocated port is not an identity: Windows can reuse it for user
+            // traffic, which must keep its explicit route instead of being
+            // forced into VPN before user rules are evaluated.
             route.Add(Route(new JsonObject { ["inbound"]=Array(["tun"]),["source_ip_cidr"]=Array(["172.29.255.1/32"]),
                 ["ip_cidr"]=Array(["1.1.1.1/32"]),["port"]=443,["network"]="tcp",["process_name"]=Array(["NetCat.exe"]) }, "vpn"));
         }
@@ -91,8 +126,32 @@ public static class SingBoxConfig
         // Sniff first, then reject unrecognized port-53 payloads before the DNS parser.
         route.Add(new JsonObject { ["port"] = 53, ["protocol"] = "dns", ["action"] = "hijack-dns" });
         route.Add(new JsonObject { ["port"] = 53, ["action"] = "reject" });
-        // Core and OpenVPN transport sockets must never route back into the tunnel.
-        route.Add(Route(new JsonObject { ["process_name"] = Array(["NetCat.exe", "sing-box.exe", "xray.exe", "openvpn.exe"]) }, openVpnGateway?.GuardedDirectPort != null ? "direct-user" : "direct"));
+        // TCP transport captured by TUN must not recurse. Public SOCKS traffic
+        // is user traffic, even when its process lookup names a core. Windows
+        // UDP owner lookup may select another wildcard socket on the same port;
+        // that attribution cannot authorize bypassing rules/corporate guards.
+        // UDP transports already use explicit physical interface/socket binding.
+        var frontProcess = main?.FrontProxy is { Enabled: true,IsBuiltInTor:false } front ? front.EffectiveProcessPath : "";
+        // These canonical binaries are verified from the embedded Tor inventory.
+        // Install TCP egress protection before bootstrap, even while a previous
+        // profile is active, so changing transport never depends on the VPN it
+        // is trying to establish. The destination ownership guard stays active.
+        string[] torProcesses=[];
+        if(tun&&geodataDirectory!=null)
+        {
+            try{torProcesses=TorBundleTrust.ProcessPaths(geodataDirectory);}
+            catch(Exception error)when(main?.FrontProxy.IsBuiltInTor!=true && error is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException)
+            {
+                // A broken optional Tor module grants no egress exception and
+                // must not take down a profile that does not use Tor.
+            }
+        }
+        if(torProcesses.Length>0)
+            route.Add(Route(new JsonObject{["inbound"]=Array(["tun"]),["network"]="tcp",["process_path"]=Array(torProcesses)},"direct"));
+        if (tun && frontProcess.Length > 0)
+            route.Add(Route(new JsonObject { ["inbound"] = Array(["tun"]),["network"]="tcp", ["process_path"] = Array([frontProcess]) }, "direct"));
+        route.Add(Route(new JsonObject { ["inbound"] = Array(["tun"]), ["network"] = "tcp",
+            ["process_name"] = Array(["NetCat.exe", "sing-box.exe", "xray.exe", "openvpn.exe"]) }, openVpnGateway?.GuardedDirectPort != null ? "direct-user" : "direct"));
         bool connectionSpecificRuleBefore = false;
         void AddDomains(IEnumerable<string> domains, string target)
         {
@@ -144,6 +203,13 @@ public static class SingBoxConfig
             connectionSpecificRuleBefore |= connectionSpecific;
         }
         // User rules precede service defaults, including the WS worker and corporate domains.
+        if (tun && frontProcess.Length > 0)
+            AddDns(Dns(new JsonObject { ["process_path"] = Array([frontProcess]),["network"]="tcp" }, "dns-direct"));
+        // Tor/PT resolve bridge and relay hostnames before any circuit exists, so their
+        // DNS must not detour through the Tor SOCKS resolver (dns-vpn) or bootstrap deadlocks.
+        // This is the physical-DNS equivalent of the retired carrier ResolvePtHostAsync path.
+        if(torProcesses.Length>0)
+            AddDns(Dns(new JsonObject { ["process_path"] = Array(torProcesses) }, "dns-direct"));
         if (openVpnGateway?.TransportKey != null)
             route.Add(Route(new JsonObject { ["rule_set"] = Array(["openvpn-owned"]) }, "openvpn-owned"));
         route.Add(Route(new JsonObject { ["process_name"] = Array(["NetCat.Telegram.exe", "TgWsProxy_windows.exe"]) }, "direct"));
@@ -152,7 +218,7 @@ public static class SingBoxConfig
             route.Add(Route(new JsonObject { ["rule_set"] = Array(["openvpn-domains"]) }, "openvpn"));
             AddDns(Dns(new JsonObject { ["rule_set"] = Array(["openvpn-domains"]) }, "dns-openvpn", "ipv4_only"));
         }
-        else AddDomains(RuleValidation.Domains(s.OpenVpnDomains), Target(RouteTarget.OpenVpn));
+        else if (openVpnGateway != null || ovpn != null) AddDomains(RuleValidation.Domains(s.OpenVpnDomains), Target(RouteTarget.OpenVpn));
         AddDomains(RuleValidation.Domains(s.LocalDomains).Concat(physical.Suffixes).Concat(["local", "lan", "localdomain", "home.arpa"]), "direct");
         route.Add(Route(new JsonObject { ["domain_regex"] = Array(["^[^.]+$"]) }, "direct"));
         AddDns(Dns(new JsonObject { ["domain_regex"] = Array(["^[^.]+$"]) }, "dns-direct", physical.HasIpv6DefaultRoute ? null : "ipv4_only"));
@@ -178,14 +244,32 @@ public static class SingBoxConfig
             .ToArray();
         if (openVpnGateway is { TransportKey: null })
             route.Add(Route(new JsonObject { ["rule_set"] = Array(["openvpn-owned"]) }, "openvpn"));
-        else if (openVpnGateway == null && openVpnOwnedCidrs.Length > 0)
+        else if (openVpnGateway == null && ovpn != null && openVpnOwnedCidrs.Length > 0)
         {
             var target = ovpn != null ? "openvpn" : "block";
             route.Add(Route(new JsonObject { ["ip_cidr"] = Array(openVpnOwnedCidrs) }, target));
         }
         route.Add(Route(new JsonObject { ["ip_is_private"] = true }, "direct"));
         // Resolve direct domains through adapter DNS BEFORE remote default. No FakeIP for LAN.
-        var fallback = s.Mode is RoutingMode.Global or RoutingMode.SelectiveDirect ? Target(RouteTarget.Vpn) : "direct";
+        // Global is a main-VPN policy. Without that transport, the OpenVPN-only
+        // carrier sends ordinary traffic directly; explicit VPN rules still reject.
+        var fallback = main != null && s.Mode is RoutingMode.Global or RoutingMode.SelectiveDirect ? Target(RouteTarget.Vpn) : "direct";
+        if (priority)
+        {
+            // Priority-list rules precede the catch-all: protected entries keep the mode's fallback route;
+            // capped entries detour through their dedicated shaped outbound (a missing endpoint falls back
+            // defensively). Match() supplies the same key mapping user rules use.
+            foreach (var item in s.PriorityItems)
+            {
+                var target = fallback;
+                if (item.LimitMbit.HasValue && bulkEndpoints?.FirstOrDefault(e => e.ItemId == item.Id) != null) target = "bulk-cap-" + item.Id;
+                route.Add(Route(Match(new RoutingRule { Kind = item.Type == PriorityItemType.Domain ? RuleKind.Domain : RuleKind.Process, Value = PriorityListEditor.MatchValue(item) }), target));
+            }
+            // Catch-all: unmatched public traffic from user inbounds is background. The bulk-return tag is
+            // neither tun nor local, so relayed traffic never re-matches this rule and falls to final.
+            if (s.PriorityItems.Any(item => !item.LimitMbit.HasValue))
+                route.Add(Route(new JsonObject { ["inbound"] = Array(["tun", "local"]) }, "bulk"));
+        }
         if (fallback == "block") route.Add(new JsonObject { ["action"] = "reject" });
         var inbounds = new JsonArray(new JsonObject { ["type"] = "mixed", ["tag"] = "local", ["listen"] = "127.0.0.1", ["listen_port"] = port ?? s.SocksPort });
         if(main != null && openVpnGateway?.VpnReturnPort is {} vpnReturn)
@@ -196,6 +280,15 @@ public static class SingBoxConfig
             // Ordinary DNS already passed the synchronous DNS guard (or an
             // intentional user-domain rule). Avoid recursively guarding DoH.
             dnsServers.First(n=>n?["tag"]?.ToString()=="dns-vpn")!["detour"]="vpn-user";
+        }
+        if (priority)
+        {
+            // Loop-breaker: bulk-return is authenticated like vpn-return, but its tag is neither tun nor
+            // local, so relayed traffic skips the catch-all; the rule below sends it straight to final.
+            var bulkReturn = new JsonObject { ["type"] = "socks", ["tag"] = "bulk-return", ["listen"] = "127.0.0.1", ["listen_port"] = bulkReturnPort };
+            if (clashApiSecret != null) bulkReturn["users"] = new JsonArray(new JsonObject { ["username"] = "netcat-bulk", ["password"] = clashApiSecret });
+            inbounds.Add(bulkReturn);
+            route.Insert(0, Route(new JsonObject { ["inbound"] = Array(["bulk-return"]) }, fallback));
         }
         if (latencyPort.HasValue) inbounds.Add(new JsonObject { ["type"] = "mixed", ["tag"] = "latency", ["listen"] = "127.0.0.1", ["listen_port"] = latencyPort.Value });
         if(openVpnGateway?.GuardedDirectDnsPort is {} dnsGuardPort)
@@ -214,7 +307,7 @@ public static class SingBoxConfig
         var tunAddresses = physical.HasIpv6DefaultRoute
             ? new[] { "172.29.255.1/30", "fdfe:dcba:1984::1/126" }
             : new[] { "172.29.255.1/30" };
-        if (tun) inbounds.Add(new JsonObject { ["type"] = "tun", ["tag"] = "tun", ["interface_name"] = "NetCat-TUN", ["address"] = Array(tunAddresses), ["auto_route"] = true, ["strict_route"] = false, ["stack"] = "mixed", ["udp_mapping"] = "address_and_port_dependent", ["mtu"] = 1400 });
+        if (tun) inbounds.Add(new JsonObject { ["type"] = "tun", ["tag"] = "tun", ["interface_name"] = "NetCat-TUN", ["address"] = Array(tunAddresses), ["auto_route"] = true, ["strict_route"] = false, ["stack"] = tunStack ?? "mixed", ["udp_mapping"] = "address_and_port_dependent", ["udp_timeout"] = "2m", ["udp_nat_max"] = 1024, ["mtu"] = 1400 });
         var dnsStrategy = physical.HasIpv6DefaultRoute ? "prefer_ipv4" : (fallback == "vpn" ? "prefer_ipv4" : "ipv4_only");
         var routeConfig = new JsonObject
         {
@@ -229,13 +322,41 @@ public static class SingBoxConfig
             { ["type"] = "local", ["tag"] = "openvpn-domains", ["format"] = "source", ["path"] = openVpnGateway.DomainsPath });
         if (!string.IsNullOrWhiteSpace(physical.Name)) routeConfig["default_interface"] = physical.Name;
         else routeConfig["auto_detect_interface"] = true;
-        return new JsonObject
+        if(TorRoutingPolicy.IsTorOnly(main))
+        {
+            // Preserve ordered Direct/Block rules. Reject unsupported traffic
+            // at each Proxy match instead of falling through to Direct.
+            var tcpOnly=new JsonArray();
+            foreach(var node in route)
+            {
+                var rule=node!.AsObject();
+                if(rule["outbound"]?.ToString() is "vpn" or "vpn-user")
+                {
+                    var match=(JsonObject)rule.DeepClone();match.Remove("action");match.Remove("outbound");
+                    var checks=new JsonArray();if(match.Count>0)checks.Add(match);
+                    checks.Add(new JsonObject{["network"]="tcp",["invert"]=true});
+                    tcpOnly.Add(new JsonObject{["type"]="logical",["mode"]="and",["rules"]=checks,["action"]="reject"});
+                }
+                tcpOnly.Add(rule.DeepClone());
+            }
+            if(fallback=="vpn")tcpOnly.Add(new JsonObject{["network"]="tcp",["invert"]=true,["action"]="reject"});
+            routeConfig["rules"]=tcpOnly;
+        }
+        var config = new JsonObject
         {
             ["log"] = new JsonObject { ["level"] = "warn", ["timestamp"] = true },
-            ["dns"] = new JsonObject { ["servers"] = dnsServers, ["rules"] = dnsRules, ["final"] = fallback == "vpn" ? "dns-vpn" : "dns-direct", ["strategy"] = dnsStrategy, ["reverse_mapping"] = true, ["disable_cache"] = openVpnGateway?.GuardedDirectDnsPort != null },
+            ["dns"] = new JsonObject { ["servers"] = dnsServers, ["rules"] = dnsRules, ["final"] = fallback == "vpn" ? "dns-vpn" : "dns-direct", ["strategy"] = dnsStrategy, ["reverse_mapping"] = true, ["disable_cache"] = false },
             ["inbounds"] = inbounds, ["outbounds"] = outbound,
             ["route"] = routeConfig
         };
+        if (priority)
+        {
+            // experimental.clash_api is the control loop's sensor; only the ON config carries it.
+            var clashApi = new JsonObject { ["external_controller"] = $"127.0.0.1:{clashApiPort}" };
+            if (clashApiSecret != null) clashApi["secret"] = clashApiSecret;
+            config["experimental"] = new JsonObject { ["clash_api"] = clashApi };
+        }
+        return config;
     }
     private static JsonObject Match(RoutingRule r, bool dns = false)
     {

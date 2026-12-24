@@ -1,0 +1,21 @@
+  ¦Þ¦¬TÀ¦¦¦+¦¦¦¬¦¦¦-¦¬¦¦ ¦¬TÀ¦-¦¦¦¦TÂ¦-¦- ¦+¦¬TÏ ¦-¦-TÁTÁTÂ¦-¦-¦-¦-¦¬¦¦¦-¦¬TÏ...
+  ¦ÒTÁ¦¦ ¦¬TÀ¦-¦¦¦¦TÂTË ¦-¦-¦-¦-¦-¦¬¦¦¦-TË ¦+¦¬TÏ ¦-¦-TÁTÁTÂ¦-¦-¦-¦-¦¬¦¦¦-¦¬TÏ.
+  NetCat.Core -> D:\MyNetCat_v1.0\src\NetCat.Core\bin\Debug\net8.0-windows\NetCat.Core.dll
+  NetCat.Engine -> D:\MyNetCat_v1.0\src\NetCat.Engine\bin\Debug\net8.0-windows\NetCat.Engine.dll
+  NetCat.Network -> D:\MyNetCat_v1.0\src\NetCat.Network\bin\Debug\net8.0-windows\NetCat.Network.dll
+  NetCat.Updater -> D:\MyNetCat_v1.0\src\NetCat.Updater\bin\Debug\net8.0-windows\NetCat.Updater.dll
+  NetCat.UI -> D:\MyNetCat_v1.0\src\NetCat.UI\bin\Debug\net8.0-windows\NetCat.dll
+  NetCat.LifetimeProbe -> D:\MyNetCat_v1.0\tests\NetCat.LifetimeProbe\bin\Debug\net8.0-windows\NetCat.LifetimeProbe.dll
+  NetCat.Tests -> D:\MyNetCat_v1.0\tests\NetCat.Tests\bin\Debug\net8.0-windows\NetCat.Tests.dll
+¦â¦¦TÁTÂ¦-¦-TË¦¦ ¦¬¦-¦¬TÃTÁ¦¦ ¦+¦¬TÏ D:\MyNetCat_v1.0\tests\NetCat.Tests\bin\Debug\net8.0-windows\NetCat.Tests.dll (.NETCoreApp,Version=v8.0)
+¦Þ¦-TÉ¦¦¦¦ ¦¦¦-¦¬¦¬TÇ¦¦TÁTÂ¦-¦- TÂ¦¦TÁTÂ¦-¦-TËTÅ TÄ¦-¦¦¦¬¦-¦- (1), TÁ¦-¦-TÂ¦-¦¦TÂTÁTÂ¦-TÃTÎTÉ¦¬TÅ TÃ¦¦¦-¦¬¦-¦-¦-¦-¦-TÃ TÈ¦-¦-¦¬¦-¦-TÃ.
+[xUnit.net 00:00:02.03]     NetCat.Tests.ReviewFixesTask22Tests.StartupConsumesLastUpdateAfterJournalRecoveryAndShowsIt [FAIL]
+  ¦Ý¦¦ ¦¬TÀ¦-¦¦¦+¦¦¦- NetCat.Tests.ReviewFixesTask22Tests.StartupConsumesLastUpdateAfterJournalRecoveryAndShowsIt [1 ms]
+  ¦á¦-¦-¦-TÉ¦¦¦-¦¬¦¦ ¦-¦- ¦-TÈ¦¬¦-¦¦¦¦:
+   ¦¬¦-¦¦¦-¦¬ TÀ¦¦¦¬TÃ¦¬TÌTÂ¦-TÂ¦- òÀÔ ¦¬¦-TÁ¦¬¦¦ TÇTÂ¦¦¦-¦¬TÏ
+  ¦âTÀ¦-TÁTÁ¦¬TÀ¦-¦-¦¦¦- TÁTÂ¦¦¦¦¦-:
+     at NetCat.Tests.ReviewFixesTask22Tests.StartupConsumesLastUpdateAfterJournalRecoveryAndShowsIt() in D:\MyNetCat_v1.0\tests\NetCat.Tests\ReviewFixesTask22Tests.cs:line 80
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+
+¦Ý¦¦ ¦¬TÀ¦-¦¦¦+¦¦¦-!: ¦-¦¦ ¦¬TÀ¦-¦¦¦+¦¦¦-¦-     1, ¦¬TÀ¦-¦¦¦+¦¦¦-¦-     4, ¦¬TÀ¦-¦¬TÃTÉ¦¦¦-¦-     0, ¦-TÁ¦¦¦¦¦-     5, ¦+¦¬¦¬TÂ¦¦¦¬TÌ¦-¦-TÁTÂTÌ 91 ms. - NetCat.Tests.dll (net8.0)

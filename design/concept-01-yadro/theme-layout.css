@@ -1,0 +1,184 @@
+/* ============================================================
+   theme-layout.css — реальные раскладки вкладок «Подключение»,
+   «Профили» и «Маршрутизация» (инвентаризация §1–§3 и
+   MainWindow.xaml реального приложения).
+
+   Подключается ПОСЛЕ theme.css, поэтому переопределяет только
+   раскладку: стили ауры (.aura*) и перетаскивания правил
+   (.rule-grip, .drop-before, .is-dragging) не трогает — они чужие.
+   Всё офлайн: системные шрифты, без внешних зависимостей.
+   ============================================================ */
+
+/* ---------- «Подключение»: пропорции колонок и размер ядра ----------
+   Левая колонка ~59% ширины (в раскладке 55–60%), правая —
+   плотная сетка карточек модулей 2×2. Кнопка-ядро — 112 px,
+   как HomeVpnSwitch в программе; кольцо/свечение состояний
+   заданы в theme.css и сохранены. */
+
+.home-grid {
+  grid-template-columns: minmax(0, 1.42fr) minmax(0, 1fr);
+}
+
+.core { width: 112px; height: 112px; }
+.core-glyph { font-size: 34px; }
+.core-glyph svg { width: 38px; height: 38px; }
+
+/* ---------- «Профили»: список на всю ширину, панель снизу ----------
+   Карточка профиля повторяет Grid из MainWindow.xaml:
+   имя+протокол (1.3*) | метка автосмены (125 px) | колонка тестов (1.2*). */
+
+.profile-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) 125px minmax(0, 1.2fr);
+  gap: 18px;
+  align-items: start;
+  padding: 12px 16px;
+}
+
+.profile-card .item-name { font-size: 15px; }
+
+.prof-id { min-width: 0; }
+
+.prof-mark {
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+}
+
+.prof-tests {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+}
+
+.prof-result {
+  font-size: 12px;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.prof-actions { margin-top: 8px; }
+
+/* Выбранный профиль — акцентная рамка и подложка */
+#panel-profiles .item-card.is-selected {
+  border-color: rgba(91, 140, 255, 0.55);
+  background: rgba(91, 140, 255, 0.08);
+}
+
+/* Панель автотеста/автосмены: чекбоксы и поля в одну переносимую
+   строку — как WrapPanel в программе */
+.auto-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  margin-top: 10px;
+}
+
+.auto-controls > label:not(.chk-row) {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+/* ---------- «Маршрутизация» ---------- */
+
+/* Красный баннер конфликта: заголовок и текст столбиком */
+.banner--stack { display: block; }
+.banner--stack strong { color: var(--danger); }
+
+/* Список правил — панель с внутренней прокруткой
+   (MaxHeight=280, как RulesGrid в программе) */
+#panel-routes .rule-scroll {
+  max-height: 280px;
+  margin: 0;
+  padding: 10px;
+  border: 1px solid var(--hairline);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+/* ============================================================
+   Раунд B2 — вкладки «Zapret», «Модули», «Настройки», «Журнал»
+   ============================================================ */
+
+/* ---------- «Zapret»: карточки стратегий ----------
+   Grid из MainWindow.xaml: имя+метки+глубина+история (2*) |
+   YouTube (*) | Discord (*). Метки — текст 11px; «● Работает»
+   акцентным. Свежие стратегии — зелёной подсветкой. */
+
+.strat-card {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.strat-id {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.strat-nameline { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+
+.strat-mark { font-size: 11px; color: var(--text-primary); }
+.strat-mark--running { color: var(--accent); }
+
+.strat-col { display: flex; flex-direction: column; gap: 4px; }
+.strat-label { font-size: 11px; color: var(--text-secondary); }
+.strat-value { font-size: 12px; color: var(--text-primary); }
+
+/* Fresh-подсветка: фон #1834C759, рамка #FF34C759 из XAML */
+.strat-card--fresh {
+  background: rgba(52, 199, 89, 0.09);
+  border-color: #34C759;
+}
+
+.strat-scenario { color: var(--accent); }
+.strat-history { align-self: flex-start; }
+
+/* ---------- «Модули»: одноколоночный список, реальные колонки ----------
+   Колонки карточки модуля из XAML: чекбокс 35px | имя+описание |
+   Установлен 135 | Доступен 135 | статус-бейдж справа. */
+
+#panel-modules .mod-list { grid-template-columns: 1fr; gap: 8px; }
+
+#panel-modules .mod-row {
+  grid-template-columns: 35px minmax(0, 1fr) 130px 130px minmax(0, 1.2fr);
+  grid-template-areas: "chk main inst lat right";
+  gap: 10px;
+}
+
+#panel-modules .mod-row .item-sub { white-space: normal; }
+
+.mod-cell { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+#panel-modules .mod-row > .mod-cell:nth-child(3) { grid-area: inst; }
+#panel-modules .mod-row > .mod-cell:nth-child(4) { grid-area: lat; }
+
+.mod-cell-label { font-size: 11px; color: var(--text-secondary); }
+.mod-cell-value { font-size: 12px; color: var(--text-primary); font-variant-numeric: tabular-nums; }
+
+.mod-right {
+  grid-area: right;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+#panel-modules .mod-row .tag { margin-left: 0; }
+
+/* Статичное значение «Локальный адрес» в панели Telegram */
+.static-val { display: block; padding-top: 9px; font-size: 13px; }
+
+/* ---------- «Настройки»: превью цвета ---------- */
+.color-preview {
+  height: 42px;
+  border-radius: 7px;
+  border: 1px solid var(--hairline);
+  margin: 8px 0;
+}
